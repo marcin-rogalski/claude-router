@@ -29,8 +29,16 @@ function isOmlxHelper(model) {
 	return model?.is_helper === true || model?.is_dflash_draft === true;
 }
 
-// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings.
-async function fetchOmlxModelKinds(provider, { apiKey, fetch }) {
+function describeOmlxModel(model) {
+	const details = { canChat: !nonChatEngineTypes.has(model?.engine_type) };
+	if (nonChatEngineTypes.has(model?.engine_type)) details.engineType = model.engine_type;
+	if (Number.isFinite(model?.estimated_size)) details.sizeBytes = model.estimated_size;
+	if (typeof model?.loaded === "boolean") details.isLoaded = model.loaded;
+	return details;
+}
+
+// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings, and how big or loaded they are.
+async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -47,19 +55,19 @@ async function fetchOmlxModelKinds(provider, { apiKey, fetch }) {
 	const models = (await response.json())?.models ?? [];
 	return {
 		helperIds: new Set(models.filter(isOmlxHelper).map((model) => model.id)),
-		nonChatIds: new Set(models.filter((model) => nonChatEngineTypes.has(model?.engine_type)).map((model) => model.id)),
+		detailsById: new Map(models.map((model) => [model.id, describeOmlxModel(model)])),
 	};
 }
 
 export async function fetchProviderModels(provider, { apiKey, fetch }) {
 	const ids = await fetchProviderModelIds(provider, { apiKey, fetch });
-	let kinds = { helperIds: new Set(), nonChatIds: new Set() };
+	let omlx = { helperIds: new Set(), detailsById: new Map() };
 	if (provider.kind === "omlx" && apiKey) {
 		try {
-			kinds = await fetchOmlxModelKinds(provider, { apiKey, fetch });
+			omlx = await fetchOmlxModelDetails(provider, { apiKey, fetch });
 		} catch (error) {
-			console.error(`claude-router: cannot read oMLX model kinds: ${error.message}`);
+			console.error(`claude-router: cannot read oMLX model details: ${error.message}`);
 		}
 	}
-	return ids.filter((id) => !kinds.helperIds.has(id)).map((id) => ({ id, canChat: !kinds.nonChatIds.has(id) }));
+	return ids.filter((id) => !omlx.helperIds.has(id)).map((id) => ({ id, ...(omlx.detailsById.get(id) ?? { canChat: true }) }));
 }

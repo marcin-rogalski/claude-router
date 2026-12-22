@@ -46,9 +46,9 @@ function createOmlxFetch({ isAdminUp = true } = {}) {
 		if (url.endsWith("/admin/api/login")) return new Response("{}", { headers: { "set-cookie": "session=abc; Path=/; HttpOnly" } });
 		return Response.json({
 			models: [
-				{ id: "chat", engine_type: "vlm", is_helper: false },
+				{ id: "chat", engine_type: "vlm", is_helper: false, estimated_size: 51_000_000_000, loaded: true },
 				{ id: "draft", engine_type: "batched", is_helper: true },
-				{ id: "voice", engine_type: "audio_tts" },
+				{ id: "voice", engine_type: "audio_tts", estimated_size: 2_000_000_000, loaded: false },
 				{ id: "vectors", engine_type: "embedding" },
 			],
 		});
@@ -56,13 +56,13 @@ function createOmlxFetch({ isAdminUp = true } = {}) {
 	return { fetch, requests };
 }
 
-test("oMLX helper models are left out and speech and embeddings cannot chat", async () => {
+test("oMLX helper models are left out, speech and embeddings cannot chat, and size and loaded state come along", async () => {
 	const { fetch, requests } = createOmlxFetch();
 	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch });
 	assert.deepEqual(models, [
-		{ id: "chat", canChat: true },
-		{ id: "vectors", canChat: false },
-		{ id: "voice", canChat: false },
+		{ id: "chat", canChat: true, sizeBytes: 51_000_000_000, isLoaded: true },
+		{ id: "vectors", canChat: false, engineType: "embedding" },
+		{ id: "voice", canChat: false, engineType: "audio_tts", sizeBytes: 2_000_000_000, isLoaded: false },
 	]);
 	assert.equal(requests.at(-1).cookie, "session=abc");
 });

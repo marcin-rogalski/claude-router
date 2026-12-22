@@ -1,0 +1,93 @@
+html,
+body {
+	height: 100%;
+}
+
+body {
+	margin: 0;
+	overflow: hidden;
+}
+
+.router-panel {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	padding-top: var(--ds-space-3);
+}
+
+.router-header {
+	display: flex;
+	align-items: center;
+	gap: var(--ds-space-2);
+	padding: 0 var(--ds-space-3);
+}
+
+.router-title {
+	flex: 1;
+	min-width: 0;
+}
+
+.router-tabs {
+	padding: var(--ds-space-3) var(--ds-space-3) 0;
+}
+
+.router-content {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--ds-space-6) 0 0;
+}
+
+/* Room for the tallest floating notice, always reserved, so the last item scrolls clear of it and showing it moves nothing. */
+.router-content::after {
+	content: '';
+	display: block;
+	height: 10rem;
+}
+
+.router-note {
+	margin: var(--ds-space-1) 0 var(--ds-space-2);
+	padding: 0 var(--ds-space-3);
+	color: var(--ds-color-foreground-muted);
+	font-size: var(--ds-font-size-meta);
+}
+
+.router-note[data-tone='danger'] {
+	color: var(--ds-color-danger-text);
+}
+
+.router-note--with-button {
+	display: flex;
+	align-items: center;
+	gap: var(--ds-space-3);
+}
+
+.router-note--with-button > span {
+	flex: 1;
+	min-width: 0;
+}
+
+.router-group-label {
+	display: flex;
+	align-items: center;
+	gap: var(--ds-space-2);
+}
+
+.ds-dialog__status:empty {
+	display: none;
+}
+
+.ds-dialog__status .router-note {
+	margin: 0;
+	padding: 0;
+}
+
+.ds-field[hidden] {
+	display: none;
+}
+
+/* A long failure scrolls inside the notice, so the notice never outgrows the room reserved for it. */
+.ds-notice__text {
+	max-height: 6lh;
+	overflow-y: auto;
+}

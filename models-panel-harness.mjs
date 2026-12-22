@@ -1,0 +1,220 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+import { dirname, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { mountWorker } from "orca/testing";
+import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
+import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
+import { getRouterPaths } from "./router-plugin.mjs";
+import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
+
+// Orca's test loader allows only "orca" and relative imports, so the browser driver, which is a dev tool and never ships, loads through require.
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+
+const panelDir = fileURLToPath(new URL("./panel/", import.meta.url));
+const panelOrigin = "https://plugin.test";
+// Orca's policy for sandboxed-ui panels, as the design system's tests have it.
+const orcaPanelContentSecurityPolicy =
+	"default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const contentTypes = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+export const themes = {
+	dark: {
+		colourScheme: "dark",
+		variables: {
+			"--orca-background": "#1e1e1e",
+			"--orca-foreground": "#d4d4d4",
+			"--orca-popover": "#252526",
+			"--orca-muted-foreground": "#acacac",
+			"--orca-accent": "#404040",
+			"--orca-accent-foreground": "#f0f0f0",
+			"--orca-destructive": "#ff6568",
+			"--orca-border": "#303031",
+			"--orca-ring": "#737373",
+			"--orca-radius": "0.625rem",
+		},
+	},
+	light: {
+		colourScheme: "light",
+		variables: {
+			"--orca-background": "#ffffff",
+			"--orca-foreground": "#0a0a0a",
+			"--orca-popover": "#ffffff",
+			"--orca-muted-foreground": "#737373",
+			"--orca-accent": "#f5f5f5",
+			"--orca-accent-foreground": "#171717",
+			"--orca-destructive": "#e7000b",
+			"--orca-border": "#e5e5e5",
+			"--orca-ring": "#a1a1a1",
+			"--orca-radius": "0.625rem",
+		},
+	},
+};
+
+const connectionRefused = () => Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+
+const omlxModels = [
+	{ id: "Qwen4-35B-A3B-oQ6e-mtp", engine_type: "vlm", estimated_size: 51_000_000_000, loaded: true },
+	{ id: "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp", engine_type: "vlm", estimated_size: 61_000_000_000, loaded: false },
+	{ id: "Muse-Glimmer-1.5-30B-INT4-Q4_K", engine_type: "vlm", estimated_size: 17_000_000_000, loaded: false },
+	{ id: "claude-lookalike-7B", engine_type: "vlm", estimated_size: 4_200_000_000, loaded: false },
+	{ id: "Qwen3-DFlash-draft", engine_type: "batched", is_helper: true },
+	{ id: "whisper-large-v3", engine_type: "audio_stt", estimated_size: 3_000_000_000, loaded: false },
+	{ id: "Qwen3-TTS-12Hz-1.7B-Base-8bit", engine_type: "audio_tts", estimated_size: 2_000_000_000, loaded: false },
+];
+
+/** A fetch that answers from fixtures and refuses every address the test did not name, so no test reaches the network. */
+function createFixtureFetch(scenario) {
+	return async (url, options = {}) => {
+		const { origin, pathname } = new URL(url);
+		if (origin === "http://127.0.0.1:8099") {
+			if (pathname === "/v1/models") return Response.json({ data: omlxModels.map(({ id }) => ({ id })) });
+			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
+			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: omlxModels });
+		}
+		if (origin === "http://127.0.0.1:11434" && pathname === "/v1/models") {
+			if (!scenario.isOllamaUp) throw connectionRefused();
+			return Response.json({ data: [{ id: "gemma4:31b" }, { id: "qwen3-coder:30b" }] });
+		}
+		if (origin === "http://192.168.1.20:11434" && pathname === "/v1/models") {
+			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }] });
+		}
+		if (origin === "http://127.0.0.1:1234" && pathname === "/v1/models") throw connectionRefused();
+		throw new Error(`the test has no answer for ${url}`);
+	};
+}
+
+function createHome(scenario) {
+	const homeDir = mkdtempSync(join(tmpdir(), "models-panel-home-"));
+	const paths = getRouterPaths(homeDir);
+	mkdirSync(join(homeDir, ".omlx"), { recursive: true });
+	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
+	mkdirSync(dirname(paths.claudeSettingsPath), { recursive: true });
+	writeFileSync(paths.claudeSettingsPath, "{}\n");
+	mkdirSync(paths.runtimeDir, { recursive: true });
+	let routes = createDefaultProviderRoutes();
+	for (const provider of scenario.providers) routes = addProvider(routes, provider);
+	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
+	saveProviderRoutes(paths, routes);
+	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model });
+	return { homeDir, paths };
+}
+
+export const defaultScenario = {
+	providers: [
+		{ kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" },
+		{ kind: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234" },
+	],
+	pinned: [
+		{ providerId: "omlx", model: "Qwen4-35B-A3B-oQ6e-mtp" },
+		{ providerId: "omlx", model: "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp" },
+		{ providerId: "ollama", model: "gemma4:31b" },
+	],
+	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
+	isOllamaUp: true,
+	isRestartPending: false,
+	restartFailure: undefined,
+};
+
+let browserPromise;
+const getBrowser = () => (browserPromise ??= chromium.launch());
+export const closeBrowser = async () => (await browserPromise)?.close();
+
+function installFrameStub() {
+	const stored = {};
+	window.orca = {
+		plugin: { request: (name, input) => window.__orcaRequest(name, input), on: () => ({ dispose() {} }) },
+		storage: {
+			get: async (key) => stored[key] ?? null,
+			set: async (key, value) => void (stored[key] = value),
+		},
+		locale: "pl-PL",
+	};
+	let visibility = "visible";
+	Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: () => visibility });
+	window.__setVisibility = (next) => {
+		visibility = next;
+		document.dispatchEvent(new Event("visibilitychange"));
+	};
+}
+
+/**
+ * Opens the built panel in Chromium under Orca's content security policy. Its requests go to the real
+ * worker handlers on a temporary home, with every outside address answered from fixtures.
+ */
+export async function openPanel(overrides = {}, { theme = "dark", clock = false } = {}) {
+	const scenario = { ...defaultScenario, ...overrides };
+	const { homeDir, paths } = createHome(scenario);
+	const router = {
+		isRestartPending: () => scenario.isRestartPending,
+		async restart() {
+			if (scenario.restartFailure) throw new Error(scenario.restartFailure);
+			scenario.isRestartPending = false;
+		},
+	};
+	const worker = await mountWorker({
+		default: (orca) =>
+			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario), getNowMs: () => 0, router }),
+	});
+	const requests = [];
+	const outsideRequests = [];
+	const consoleProblems = [];
+
+	const context = await (await getBrowser()).newContext({ viewport: { width: 340, height: 560 } });
+	const page = await context.newPage();
+	page.on("console", (message) => {
+		if (message.type() === "error" || message.type() === "warning") consoleProblems.push(message.text());
+	});
+	page.on("pageerror", (error) => consoleProblems.push(String(error)));
+	await page.route("**/*", async (route) => {
+		const url = new URL(route.request().url());
+		if (url.origin !== panelOrigin) {
+			outsideRequests.push(url.href);
+			return route.abort();
+		}
+		const file = join(panelDir, url.pathname === "/" ? "index.html" : url.pathname);
+		if (!existsSync(file)) return route.fulfill({ status: 404 });
+		await route.fulfill({
+			body: readFileSync(file),
+			headers: { "content-type": contentTypes[extname(file)] ?? "text/plain", "content-security-policy": orcaPanelContentSecurityPolicy },
+		});
+	});
+	await page.exposeFunction("__orcaRequest", async (name, input) => {
+		requests.push({ name, input });
+		return worker.request(name, input);
+	});
+	await page.addInitScript(installFrameStub);
+	await page.addInitScript(
+		({ colourScheme, variables }) => {
+			const applyTheme = () => {
+				document.documentElement.className = colourScheme;
+				for (const [name, value] of Object.entries(variables)) document.documentElement.style.setProperty(name, value);
+			};
+			if (document.documentElement) return applyTheme();
+			new MutationObserver((_changes, observer) => {
+				if (!document.documentElement) return;
+				observer.disconnect();
+				applyTheme();
+			}).observe(document, { childList: true });
+		},
+		themes[theme],
+	);
+	if (clock) await page.clock.install({ time: 0 });
+	await page.goto(`${panelOrigin}/`);
+	await page.getByRole("heading", { name: "Claude router" }).waitFor();
+
+	return {
+		page,
+		requests,
+		outsideRequests,
+		consoleProblems,
+		scenario,
+		paths,
+		namesOf: () => requests.map((request) => request.name),
+		async close() {
+			await context.close();
+			await worker.deactivate();
+		},
+	};
+}

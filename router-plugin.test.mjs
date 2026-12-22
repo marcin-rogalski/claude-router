@@ -191,7 +191,7 @@ test("the model list names each provider's models, the pinned ones and the haiku
 		assert.deepEqual(list.providers.map((provider) => [provider.id, provider.isDefault, provider.apiKeySource]), [["omlx", true, "omlx"]]);
 		assert.deepEqual(list.catalogs[0].models, [
 			{ id: "Qwen4-35B-A3B-oQ6e-mtp", canChat: true },
-			{ id: "whisper", canChat: false },
+			{ id: "whisper", canChat: false, engineType: "audio_stt" },
 		]);
 		assert.deepEqual(list.pinnedModels.map((pinned) => [pinned.model, pinned.providerName]), [["Muse-Glimmer", "oMLX"]]);
 		assert.deepEqual([list.orcaHaikuModel, list.haikuRoute], ["Qwen4-35B-A3B-oQ6e-mtp", null]);

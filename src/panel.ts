@@ -1,0 +1,128 @@
+import { createIconButton, createTabs } from "orca-plugin-ui";
+import { openAddProviderDialog } from "./add-provider-dialog.ts";
+import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
+import { createModelsView } from "./models-view.ts";
+import { createNote, createNoteWithButton, getFocusedKey, restoreFocus } from "./panel-elements.ts";
+import { createPanelStore, type PanelState, type PanelTab } from "./panel-store.ts";
+import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
+import { startRefreshSchedule } from "./refresh-schedule.ts";
+import { createRestartNotice } from "./restart-notice.ts";
+import type { RouterAdminPort } from "./router-admin-port.ts";
+
+const refreshEveryMs = 60 * 1000;
+const visibilityCheckEveryMs = 1000;
+
+export type PanelOptions = {
+	initialTab?: PanelTab;
+	onTabChange?(tab: PanelTab): void;
+};
+
+function isPanelVisible(): boolean {
+	return document.visibilityState === "visible" && document.documentElement.getClientRects().length > 0;
+}
+
+function createLoadErrorNote(state: PanelState, retry: () => void): HTMLElement | undefined {
+	if (state.loadError === null) return undefined;
+	const advice = "Naciśnij Odśwież. Jeśli błąd wraca, sprawdź log wtyczki w Orca.";
+	if (state.config) return createNote(`Nie udało się odświeżyć listy: ${state.loadError}. ${advice}`, "danger");
+	return createNoteWithButton(`Nie mogę wczytać stanu routera: ${state.loadError}. ${advice}`, "Spróbuj ponownie", retry);
+}
+
+/** Draws the panel into `root`, starts its refresh schedule and returns a function that stops both. */
+export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: PanelOptions = {}): () => void {
+	const store = createPanelStore(admin, options.initialTab);
+
+	const refreshButton = createIconButton({ label: "Odśwież", icon: "refresh", onClick: () => void store.refreshByHand() });
+	const title = document.createElement("h1");
+	title.className = "ds-title router-title";
+	title.textContent = "Claude router";
+	const header = document.createElement("header");
+	header.className = "router-header";
+	header.append(title, refreshButton);
+
+	const tabs = createTabs({
+		label: "Widok panelu",
+		value: store.getState().tab,
+		items: [
+			{ id: "models", label: "Modele" },
+			{ id: "providers", label: "Providerzy" },
+		],
+		onChange: (tab) => {
+			store.selectTab(tab as PanelTab);
+			options.onTabChange?.(tab as PanelTab);
+		},
+	});
+	const tabsBar = document.createElement("div");
+	tabsBar.className = "router-tabs";
+	tabsBar.append(tabs.element);
+
+	const content = document.createElement("main");
+	content.className = "router-content";
+	const panel = document.createElement("div");
+	panel.className = "router-panel";
+	panel.append(header, tabsBar, content);
+	root.append(panel);
+
+	const openAddDialog = () => {
+		const { config } = store.getState();
+		if (config) openAddProviderDialog(config, store, () => restoreFocus(content, addProviderFocusKey));
+	};
+	const modelsActions = {
+		pinModel: (providerId: string, model: string) => void store.pinModel(providerId, model),
+		unpinModel: (model: string) => void store.unpinModel(model),
+		routeHaikuTo: (rowKey: string, haikuRoute: { providerId: string; model: string }) => void store.setHaikuRoute(rowKey, haikuRoute),
+		restoreHaikuToAnthropic: (rowKey: string) => void store.setHaikuRoute(rowKey, undefined),
+		openAddProviderDialog: openAddDialog,
+	};
+	const providersActions = {
+		openAddProviderDialog: openAddDialog,
+		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
+		requestProviderRemoval(provider: { id: string; name: string }) {
+			const pinnedModels = (store.getState().config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => pinned.model);
+			if (pinnedModels.length === 0) return void store.removeProvider(provider.id, provider.name);
+			openConfirmRemovalDialog(
+				provider.name,
+				pinnedModels,
+				() => void store.removeProvider(provider.id, provider.name),
+				() => restoreFocus(content, { row: `provider:${provider.id}`, action: "remove" }),
+			);
+		},
+	};
+
+	const restartNotice = createRestartNotice(() => void store.restartRouter());
+	let lastDrawnKey = "";
+	function draw() {
+		const state = store.getState();
+		refreshButton.disabled = state.isRefreshing;
+		restartNotice.sync(state);
+		// Refreshing or finishing a refresh with the same data must not rebuild the rows under the pointer.
+		const drawnKey = JSON.stringify([state.config, state.catalogs, state.loadError, state.rowErrors, state.busyRowKeys, state.tab]);
+		if (drawnKey === lastDrawnKey) return;
+		lastDrawnKey = drawnKey;
+		const focused = getFocusedKey(content);
+		const loadError = createLoadErrorNote(state, () => void store.refresh());
+		const body = !state.config
+			? []
+			: state.tab === "models"
+				? createModelsView(state, modelsActions)
+				: createProvidersView(state, providersActions);
+		const loading = !state.config && state.loadError === null ? [createNote("Wczytuję modele i providerów…")] : [];
+		content.replaceChildren(...(loadError ? [loadError] : []), ...loading, ...body);
+		restoreFocus(content, focused);
+	}
+	store.subscribe(draw);
+	draw();
+	void store.refresh();
+
+	const stopSchedule = startRefreshSchedule({
+		refresh: () => void store.refresh(),
+		isVisible: isPanelVisible,
+		getNowMs: Date.now,
+		staleAfterMs: refreshEveryMs,
+		checkEveryMs: visibilityCheckEveryMs,
+	});
+	return () => {
+		stopSchedule();
+		panel.remove();
+	};
+}
