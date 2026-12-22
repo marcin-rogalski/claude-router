@@ -50,24 +50,57 @@ async function listTitlesBySection(page) {
 	return page.evaluate(() => {
 		const sections = {};
 		let section = "";
-		for (const node of document.querySelectorAll("h2, .ds-list-row__title")) {
-			if (node.tagName === "H2") section = node.textContent;
+		for (const node of document.querySelectorAll(".ds-section__title, .ds-list-row__title")) {
+			if (node.classList.contains("ds-section__title")) section = node.textContent;
 			else (sections[section] ??= []).push(node.textContent);
 		}
 		return sections;
 	});
 }
 
-test("the models tab lists pinned models, then the rest by provider, then the ones without chat", async () => {
+async function listAvailableTitles(page) {
+	const { Przypięte, ...providerSections } = await listTitlesBySection(page);
+	return Object.values(providerSections).flat();
+}
+
+test("the models tab lists pinned models, then one section per provider", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
-		assert.deepEqual(await page.getByRole("heading", { level: 3 }).allTextContents(), ["oMLX", "Ollama", "LM Studio nie odpowiada", "Bez czatu"]);
-		assert.ok(await page.getByText("widoczne w /model").isVisible());
+		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
+		assert.equal(await page.getByText("widoczne w /model").count(), 0);
 		assert.deepEqual(await listTitlesBySection(page), {
 			Przypięte: [qwen, nemo, "gemma4:31b"],
-			Dostępne: [lookalike, muse, "qwen3-coder:30b", "Qwen3-TTS-12Hz-1.7B-Base-8bit", "whisper-large-v3"],
+			oMLX: [lookalike, muse],
+			Ollama: ["qwen3-coder:30b"],
 		});
 		assert.equal(await page.getByText(/odświeżono/i).count(), 0, "the header shows no last-refreshed time");
+	});
+});
+
+test("in every row the info stays whole inside the row padding, and a long name truncates, even for haiku, in memory and size together", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await rowOf(page, muse).waitFor();
+		const rows = await page.evaluate(() =>
+			[...document.querySelectorAll(".ds-list-row")].map((row) => {
+				const info = row.querySelector(".ds-list-row__info");
+				const title = row.querySelector(".ds-list-row__title");
+				const paddingRight = parseFloat(getComputedStyle(row).paddingRight);
+				return {
+					title: title.textContent,
+					infoOverflowPx: info ? info.getBoundingClientRect().right - (row.getBoundingClientRect().right - paddingRight) : 0,
+					rowOverflowPx: row.getBoundingClientRect().right - row.closest(".ds-section").getBoundingClientRect().right,
+					isTitleTruncated: title.scrollWidth > title.clientWidth,
+					infoText: info?.innerText.replace(/\n/g, " "),
+				};
+			}),
+		);
+		const widest = rows.find((row) => row.title === qwen);
+		assert.equal(widest.infoText, "haiku w pamięci 51 GB");
+		assert.ok(widest.isTitleTruncated, "the long name gives way");
+		for (const row of rows) {
+			assert.ok(row.infoOverflowPx <= 0.5, `${row.title}: info passes the row padding by ${row.infoOverflowPx}px`);
+			assert.ok(row.rowOverflowPx <= 0, `${row.title}: the row passes its section by ${row.rowOverflowPx}px`);
+		}
 	});
 });
 
@@ -77,8 +110,6 @@ test("each row shows a haiku badge, whether the model is in memory, and its size
 		assert.equal(await infoOf(rowOf(page, qwen)).innerText(), "haiku\nw pamięci\n51 GB");
 		assert.equal(await infoOf(rowOf(page, nemo)).innerText(), "61 GB");
 		assert.equal(await infoOf(rowOf(page, muse)).innerText(), "17 GB");
-		assert.equal(await infoOf(rowOf(page, "whisper-large-v3")).innerText(), "mowa na tekst");
-		assert.equal(await infoOf(rowOf(page, "Qwen3-TTS-12Hz-1.7B-Base-8bit")).innerText(), "tekst na mowę");
 		assert.equal(await rowOf(page, "qwen3-coder:30b").locator(".ds-list-row__info").count(), 0, "Ollama gives no size");
 		assert.equal(await rowOf(page, "gemma4:31b").locator(".ds-list-row__info").count(), 0);
 	});
@@ -154,7 +185,7 @@ test("pinning moves a model to the pinned list, and unpinning returns it", async
 
 		await pressRowAction(page, "gemma4:31b", "Odepnij");
 		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.unpin", input: { model: "gemma4:31b" } }));
-		await eventually(async () => assert.ok((await listTitlesBySection(page)).Dostępne.includes("gemma4:31b")));
+		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes("gemma4:31b")));
 	});
 });
 
@@ -164,17 +195,57 @@ test("a failed pin shows the reason and what to do under its own row", async () 
 		const alert = rowOf(page, lookalike).locator("xpath=..").getByRole("alert");
 		await alert.waitFor();
 		assert.match(await alert.innerText(), /Nie udało się przypiąć claude-lookalike-7B: .*zaczyna się od „claude”.*Sprawdź prawa do zapisu w ~\/\.claude\/settings\.json i spróbuj ponownie\./);
-		assert.ok((await listTitlesBySection(page)).Dostępne.includes(lookalike));
+		assert.ok((await listAvailableTitles(page)).includes(lookalike));
 	});
 });
 
 test("a provider that does not answer says so in its group, with its reason, and its pinned model stays", async () => {
 	await runWithPanel({ isOllamaUp: false }, {}, async ({ page }) => {
-		const group = page.getByRole("heading", { level: 3, name: "Ollama nie odpowiada" });
+		const group = page.getByRole("button", { name: /^Ollama\s*nie odpowiada$/ });
 		await group.waitFor();
-		assert.match(await page.getByRole("alert").first().innerText(), /ECONNREFUSED.*Uruchom Ollama/);
-		assert.match(await infoOf(rowOf(page, "gemma4:31b")).innerText(), /nie odpowiada/);
+		const icon = page.locator(".ds-section__header").getByRole("img", { name: /^Ollama nie odpowiada/ });
+		assert.match(await icon.getAttribute("aria-label"), /Ollama nie odpowiada pod .*ECONNREFUSED.*Uruchom Ollama.*sprawdź jego adres.*Przypięte modele zostają/);
+		assert.equal(await icon.locator(".ds-tooltip").textContent(), await icon.getAttribute("aria-label"), "the tooltip carries the same text");
+		assert.equal(await page.getByRole("alert").count(), 0, "no red error text inline");
+		assert.equal(await page.getByText(/ECONNREFUSED/).filter({ visible: true }).count(), 0, "the error shows only in the tooltip when hovered");
+		const pinnedIcon = rowOf(page, "gemma4:31b").getByRole("img");
+		assert.match(await pinnedIcon.getAttribute("aria-label"), /Ollama nie odpowiada pod .*ECONNREFUSED.*Uruchom Ollama.*Przypięte modele zostają/);
+		assert.equal(await pinnedIcon.locator(".ds-tooltip").textContent(), await pinnedIcon.getAttribute("aria-label"));
+		assert.equal(await rowOf(page, "gemma4:31b").locator(".ds-list-row__info").count(), 0, "no chip text beside the icon");
+		assert.equal(await page.locator(".ds-status").count(), 0, "every error shows as an icon");
 		assert.equal(await rowOf(page, "gemma4:31b").getByRole("button", { name: "Odepnij" }).count(), 1);
+	});
+});
+
+test("oMLX helper, speech and embedding models appear nowhere, also when the oMLX admin API fails", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await rowOf(page, muse).waitFor();
+		for (const name of ["Qwen3-DFlash-draft", "whisper-large-v3", "Qwen3-TTS-12Hz-1.7B-Base-8bit", "Bez czatu"]) {
+			assert.equal(await page.getByText(name).count(), 0, name);
+		}
+	});
+	await runWithPanel({ isOmlxAdminUp: false }, {}, async ({ page }) => {
+		await page.getByRole("button", { name: /^oMLX\s*nie odpowiada$/ }).waitFor();
+		assert.match(await page.locator(".ds-section__header").getByRole("img", { name: /modeli pomocniczych/ }).getAttribute("aria-label"), /oMLX: nie da się odfiltrować/);
+		assert.equal(await page.getByRole("alert").count(), 0);
+		assert.equal(await page.getByText("Qwen3-DFlash-draft").count(), 0);
+		assert.equal(await page.getByText("whisper-large-v3").count(), 0);
+	});
+});
+
+test("a pinned model its provider no longer offers shows the same red icon, with the reason in its tooltip", async () => {
+	await runWithPanel({ pinned: [{ providerId: "omlx", model: "ghost-model" }] }, {}, async ({ page }) => {
+		const row = rowOf(page, "ghost-model");
+		await row.waitFor();
+		const icon = row.getByRole("img");
+		assert.equal(await icon.getAttribute("aria-label"), "oMLX nie podaje już tego modelu. Odepnij go albo uruchom go u providera.");
+		assert.equal(await icon.locator(".ds-tooltip").textContent(), await icon.getAttribute("aria-label"));
+		assert.equal(await page.locator(".ds-status").count(), 0);
+		await row.hover();
+		await icon.hover();
+		await icon.locator(".ds-tooltip").waitFor({ state: "visible" });
+		const box = await icon.locator(".ds-tooltip").boundingBox();
+		assert.ok(box.x >= 0 && box.x + box.width <= 340, "the tooltip stays inside the panel");
 	});
 });
 
@@ -183,10 +254,127 @@ test("the providers tab shows each provider's address, default badge and status"
 		await page.getByRole("tab", { name: "Providerzy" }).click();
 		assert.ok(await page.getByRole("heading", { name: "Providerzy" }).isVisible());
 		assert.equal(await page.getByText("127.0.0.1:8099", { exact: true }).count(), 1);
-		assert.equal(await infoOf(rowOf(page, "oMLX")).innerText(), "domyślny\n6 modeli");
+		assert.equal(await infoOf(rowOf(page, "oMLX")).innerText(), "domyślny\n4 modele");
 		assert.equal(await infoOf(rowOf(page, "Ollama")).innerText(), "2 modele");
-		assert.equal(await infoOf(rowOf(page, "LM Studio")).innerText(), "nie odpowiada");
-		assert.match(await page.getByRole("alert").innerText(), /ECONNREFUSED.*Uruchom LM Studio/);
+		assert.equal(await rowOf(page, "LM Studio").locator(".ds-list-row__info").count(), 0, "a failing provider shows no text on the right");
+	});
+});
+
+test("every provider row has a status icon at its left, green when it works and red with the full error in its tooltip when it fails", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await rowOf(page, "LM Studio").waitFor();
+		const works = rowOf(page, "oMLX").getByRole("img");
+		const fails = rowOf(page, "LM Studio").getByRole("img");
+		assert.equal(await works.getAttribute("aria-label"), "oMLX działa, 4 modele");
+		assert.equal(await works.locator(".ds-tooltip").textContent(), "oMLX działa, 4 modele");
+		assert.equal(await fails.getAttribute("aria-label"), "LM Studio nie odpowiada pod http://127.0.0.1:1234 (ECONNREFUSED). Uruchom LM Studio albo popraw jego adres: usuń go i dodaj jeszcze raz.");
+		assert.equal(await fails.locator(".ds-tooltip").textContent(), await fails.getAttribute("aria-label"));
+		assert.equal(await rowOf(page, "Ollama").getByRole("img").count(), 1);
+		const [iconBox, titleBox] = await Promise.all([fails.boundingBox(), rowOf(page, "LM Studio").locator(".ds-list-row__title").boundingBox()]);
+		assert.ok(iconBox.x + iconBox.width <= titleBox.x, "the icon sits before the name");
+		const colours = await page.evaluate(() => [...document.querySelectorAll(".ds-status-icon")].map((icon) => getComputedStyle(icon).color));
+		assert.equal(new Set(colours).size, 2, "green for working providers, red for the failing one");
+
+		assert.equal(await page.getByRole("alert").count(), 0, "no red error text inline");
+		assert.equal(await page.getByText(/ECONNREFUSED/).filter({ visible: true }).count(), 0);
+		await fails.hover();
+		await fails.locator(".ds-tooltip").waitFor({ state: "visible" });
+		assert.match(await fails.locator(".ds-tooltip").innerText(), /ECONNREFUSED.*Uruchom LM Studio/);
+		const tooltipBox = await fails.locator(".ds-tooltip").boundingBox();
+		assert.ok(tooltipBox.x >= 0 && tooltipBox.x + tooltipBox.width <= 340, "the tooltip stays inside the panel");
+	});
+});
+
+test("a failing provider in the models tab shows the same red icon in its section header, with the tooltip, and no red text", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		const header = page.locator(".ds-section__header").filter({ hasText: "LM Studio" });
+		await header.waitFor();
+		const icon = header.getByRole("img");
+		assert.match(await icon.getAttribute("aria-label"), /ECONNREFUSED.*Uruchom LM Studio.*Przypięte modele zostają/);
+		assert.equal(await icon.locator(".ds-tooltip").textContent(), await icon.getAttribute("aria-label"));
+		assert.equal(await page.getByRole("alert").count(), 0);
+		const toggle = header.getByRole("button", { name: /^LM Studio/ });
+		assert.equal(await toggle.getAttribute("aria-expanded"), "true", "the icon does not toggle the section");
+		await icon.hover();
+		assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+		await icon.locator(".ds-tooltip").waitFor({ state: "visible" });
+		const tooltipBox = await icon.locator(".ds-tooltip").boundingBox();
+		assert.ok(tooltipBox.x >= 0 && tooltipBox.x + tooltipBox.width <= 340, "the tooltip stays inside the panel");
+		assert.equal(await page.evaluate(() => document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth), true, "the tooltip adds no sideways scroll");
+	});
+});
+
+test("the gap between the tabs and the first element below them is the same on both tabs, from one token", async () => {
+	const measureGap = (page) =>
+		page.evaluate(() => {
+			const tabsBottom = document.querySelector(".router-tabs .ds-tabs").getBoundingClientRect().bottom;
+			return document.querySelector("main").firstElementChild.getBoundingClientRect().top - tabsBottom;
+		});
+	// A haiku route to a model nobody lists puts a note first on the models tab, the case that used to add a margin.
+	await runWithPanel({ haikuModel: "ghost-model" }, {}, async ({ page }) => {
+		await page.getByText(/którego teraz nie widać/).waitFor();
+		const tokenPx = await page.evaluate(() => {
+			const probe = document.createElement("i");
+			probe.style.cssText = "display:block;height:var(--router-tabs-gap)";
+			document.body.append(probe);
+			return probe.getBoundingClientRect().height;
+		});
+		const modelsGap = await measureGap(page);
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await rowOf(page, "oMLX").waitFor();
+		const providersGap = await measureGap(page);
+		assert.equal(modelsGap, tokenPx, "models tab, note first");
+		assert.equal(providersGap, tokenPx, "providers tab, section first");
+	});
+});
+
+test("a hint below the providers section says where an unpinned model goes, with clear space above it", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		const hint = page.getByRole("note");
+		await hint.waitFor();
+		assert.equal(await hint.innerText(), "Model bez przypięcia idzie do providera domyślnego.");
+		assert.equal(await page.locator(".ds-section .ds-hint").count(), 0, "the hint sits outside the section");
+		const sectionBox = await page.locator(".ds-section").boundingBox();
+		const hintBox = await hint.boundingBox();
+		assert.ok(hintBox.y - (sectionBox.y + sectionBox.height) >= 16, "at least 16 px between the section and the hint");
+	});
+});
+
+test("collapsing a section hides its content, and the choice survives a redraw and a reload", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		const ollama = page.getByRole("button", { name: /^Ollama/ });
+		await rowOf(page, "qwen3-coder:30b").waitFor();
+		await ollama.click();
+		await rowOf(page, "qwen3-coder:30b").waitFor({ state: "hidden" });
+		assert.equal(await ollama.getAttribute("aria-expanded"), "false");
+		assert.equal(await page.getByRole("button", { name: /^oMLX/ }).getAttribute("aria-expanded"), "true");
+
+		await pressRowAction(page, muse, "Przypnij");
+		await eventually(async () => assert.ok((await listTitlesBySection(page)).Przypięte.includes(muse)));
+		assert.equal(await ollama.getAttribute("aria-expanded"), "false", "a redraw keeps the section collapsed");
+
+		await page.reload();
+		await rowOf(page, lookalike).waitFor();
+		assert.equal(await page.getByRole("button", { name: /^Ollama/ }).getAttribute("aria-expanded"), "false", "a reload keeps it collapsed");
+		await page.getByRole("button", { name: /^Ollama/ }).click();
+		await rowOf(page, "qwen3-coder:30b").waitFor();
+		await page.reload();
+		await rowOf(page, lookalike).waitFor();
+		assert.equal(await page.getByRole("button", { name: /^Ollama/ }).getAttribute("aria-expanded"), "true", "expanding it again is remembered too");
+	});
+});
+
+test("the providers section collapses without moving the add button into the toggle", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByRole("button", { name: "Dodaj providera" }).click();
+		assert.equal(await page.getByRole("button", { name: /^Providerzy/ }).getAttribute("aria-expanded"), "true", "an action never toggles the section");
+		await page.getByRole("dialog").getByRole("button", { name: /Anuluj|Zamknij/ }).first().click();
+		await page.getByRole("button", { name: /^Providerzy/ }).click();
+		await rowOf(page, "oMLX").waitFor({ state: "hidden" });
+		assert.equal(await page.getByRole("note").isVisible(), true, "the hint stays below a collapsed section");
 	});
 });
 

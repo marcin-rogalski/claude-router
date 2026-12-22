@@ -29,15 +29,18 @@ function isOmlxHelper(model) {
 	return model?.is_helper === true || model?.is_dflash_draft === true;
 }
 
+function isOmlxChatModel(model) {
+	return !nonChatEngineTypes.has(model?.engine_type);
+}
+
 function describeOmlxModel(model) {
-	const details = { canChat: !nonChatEngineTypes.has(model?.engine_type) };
-	if (nonChatEngineTypes.has(model?.engine_type)) details.engineType = model.engine_type;
+	const details = {};
 	if (Number.isFinite(model?.estimated_size)) details.sizeBytes = model.estimated_size;
 	if (typeof model?.loaded === "boolean") details.isLoaded = model.loaded;
 	return details;
 }
 
-// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings, and how big or loaded they are.
+// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings, which the panel never lists, and how big or loaded they are.
 async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",
@@ -55,19 +58,25 @@ async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
 	const models = (await response.json())?.models ?? [];
 	return {
 		helperIds: new Set(models.filter(isOmlxHelper).map((model) => model.id)),
-		detailsById: new Map(models.map((model) => [model.id, describeOmlxModel(model)])),
+		detailsById: new Map(models.filter(isOmlxChatModel).map((model) => [model.id, describeOmlxModel(model)])),
 	};
+}
+
+async function fetchOmlxModels(provider, { ids, apiKey, fetch }) {
+	if (!apiKey) throw new Error(`${provider.name}: brak klucza API, nie da się odfiltrować modeli pomocniczych`);
+	let details;
+	try {
+		details = await fetchOmlxModelDetails(provider, { apiKey, fetch });
+	} catch (error) {
+		throw new Error(`${provider.name}: nie da się odfiltrować modeli pomocniczych (${error.cause?.code ?? error.message})`);
+	}
+	return ids
+		.filter((id) => details.detailsById.has(id) && !details.helperIds.has(id))
+		.map((id) => ({ id, ...details.detailsById.get(id) }));
 }
 
 export async function fetchProviderModels(provider, { apiKey, fetch }) {
 	const ids = await fetchProviderModelIds(provider, { apiKey, fetch });
-	let omlx = { helperIds: new Set(), detailsById: new Map() };
-	if (provider.kind === "omlx" && apiKey) {
-		try {
-			omlx = await fetchOmlxModelDetails(provider, { apiKey, fetch });
-		} catch (error) {
-			console.error(`claude-router: cannot read oMLX model details: ${error.message}`);
-		}
-	}
-	return ids.filter((id) => !omlx.helperIds.has(id)).map((id) => ({ id, ...(omlx.detailsById.get(id) ?? { canChat: true }) }));
+	if (provider.kind === "omlx") return fetchOmlxModels(provider, { ids, apiKey, fetch });
+	return ids.map((id) => ({ id }));
 }

@@ -10,6 +10,17 @@ type OrcaFrame = {
 };
 
 const selectedTabKey = "selectedTab";
+const collapsedSectionsKey = "collapsedSections";
+
+async function findCollapsedSectionIds(frame: OrcaFrame): Promise<string[]> {
+	try {
+		const saved = await frame.storage.get(collapsedSectionsKey);
+		const ids: unknown = typeof saved === "string" ? JSON.parse(saved) : [];
+		return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+	} catch {
+		return [];
+	}
+}
 
 async function findSavedTab(frame: OrcaFrame): Promise<PanelTab | undefined> {
 	try {
@@ -25,6 +36,8 @@ async function start() {
 	mountPanel(document.body, createOrcaFrameRouterAdmin(frame.plugin), {
 		initialTab: await findSavedTab(frame),
 		onTabChange: (tab) => void frame.storage.set(selectedTabKey, tab).catch(() => undefined),
+		initialCollapsedSectionIds: await findCollapsedSectionIds(frame),
+		onCollapsedSectionsChange: (ids) => void frame.storage.set(collapsedSectionsKey, JSON.stringify(ids)).catch(() => undefined),
 	});
 }
 

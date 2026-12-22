@@ -56,20 +56,32 @@ function createOmlxFetch({ isAdminUp = true } = {}) {
 	return { fetch, requests };
 }
 
-test("oMLX helper models are left out, speech and embeddings cannot chat, and size and loaded state come along", async () => {
+test("oMLX helper, speech and embedding models are left out, and size and loaded state come along", async () => {
 	const { fetch, requests } = createOmlxFetch();
 	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch });
 	assert.deepEqual(models, [
-		{ id: "chat", canChat: true, sizeBytes: 51_000_000_000, isLoaded: true },
-		{ id: "vectors", canChat: false, engineType: "embedding" },
-		{ id: "voice", canChat: false, engineType: "audio_tts", sizeBytes: 2_000_000_000, isLoaded: false },
+		{ id: "chat", sizeBytes: 51_000_000_000, isLoaded: true },
 	]);
 	assert.equal(requests.at(-1).cookie, "session=abc");
 });
 
-test("when the oMLX admin API fails every model still shows as a chat model", async () => {
-	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch: createOmlxFetch({ isAdminUp: false }).fetch });
-	assert.ok(models.every((model) => model.canChat));
+test("when the oMLX admin API fails the provider fails and no helper model is listed", async () => {
+	const { fetch } = createOmlxFetch({ isAdminUp: false });
+	await assert.rejects(fetchProviderModels(omlx, { apiKey: "k", fetch }), /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
+});
+
+test("an oMLX provider without a key fails before any model is listed", async () => {
+	const { fetch } = createOmlxFetch();
+	await assert.rejects(fetchProviderModels(omlx, { fetch }), /oMLX: brak klucza API/);
+});
+
+test("an oMLX model the admin API does not know is left out", async () => {
+	const fetch = async (url) => {
+		if (url.endsWith("/v1/models")) return Response.json({ data: [{ id: "chat" }, { id: "stranger" }] });
+		if (url.endsWith("/admin/api/login")) return new Response("{}", { headers: { "set-cookie": "session=abc" } });
+		return Response.json({ models: [{ id: "chat", engine_type: "vlm" }] });
+	};
+	assert.deepEqual((await fetchProviderModels(omlx, { apiKey: "k", fetch })).map((model) => model.id), ["chat"]);
 });
 
 test("other providers are listed without asking an admin API", async () => {

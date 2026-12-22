@@ -48,7 +48,7 @@ function createFetch({ isRouterUp = true, isOllamaUp = true } = {}) {
 		}
 		if (url === "http://127.0.0.1:8099/v1/models") return Response.json({ data: [{ id: "Qwen4-35B-A3B-oQ6e-mtp" }, { id: "whisper" }] });
 		if (url === "http://127.0.0.1:8099/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1" } });
-		if (url === "http://127.0.0.1:8099/admin/api/models") return Response.json({ models: [{ id: "whisper", engine_type: "audio_stt" }] });
+		if (url === "http://127.0.0.1:8099/admin/api/models") return Response.json({ models: [{ id: "Qwen4-35B-A3B-oQ6e-mtp", engine_type: "vlm" }, { id: "whisper", engine_type: "audio_stt" }] });
 		if (!isRouterUp) throw connectionRefused();
 		if (url.endsWith("/health")) return Response.json({ isHealthy: true, omlx: { port: 8099, isReachable: true } });
 		return new Response(null, { status: 204 });
@@ -190,8 +190,7 @@ test("the model list names each provider's models, the pinned ones and the haiku
 		const list = await worker.request("models.list");
 		assert.deepEqual(list.providers.map((provider) => [provider.id, provider.isDefault, provider.apiKeySource]), [["omlx", true, "omlx"]]);
 		assert.deepEqual(list.catalogs[0].models, [
-			{ id: "Qwen4-35B-A3B-oQ6e-mtp", canChat: true },
-			{ id: "whisper", canChat: false, engineType: "audio_stt" },
+			{ id: "Qwen4-35B-A3B-oQ6e-mtp" },
 		]);
 		assert.deepEqual(list.pinnedModels.map((pinned) => [pinned.model, pinned.providerName]), [["Muse-Glimmer", "oMLX"]]);
 		assert.deepEqual([list.orcaHaikuModel, list.haikuRoute], ["Qwen4-35B-A3B-oQ6e-mtp", null]);

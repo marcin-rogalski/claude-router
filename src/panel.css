@@ -1,3 +1,8 @@
+/* The space between the tabs and whatever comes first below them, on every tab. */
+:root {
+	--router-tabs-gap: var(--ds-space-4);
+}
+
 html,
 body {
 	height: 100%;
@@ -35,7 +40,11 @@ body {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: var(--ds-space-6) 0 0;
+	padding: var(--router-tabs-gap) var(--ds-space-3) 0;
+}
+
+.router-content > :first-child {
+	margin-top: 0;
 }
 
 /* Room for the tallest floating notice, always reserved, so the last item scrolls clear of it and showing it moves nothing. */
@@ -54,6 +63,14 @@ body {
 
 .router-note[data-tone='danger'] {
 	color: var(--ds-color-danger-text);
+}
+
+.router-content > .router-note {
+	padding-inline: 0;
+}
+
+.router-hint {
+	margin-top: var(--ds-space-6);
 }
 
 .router-note--with-button {

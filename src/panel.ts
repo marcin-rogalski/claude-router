@@ -6,6 +6,7 @@ import { createNote, createNoteWithButton, getFocusedKey, restoreFocus } from ".
 import { createPanelStore, type PanelState, type PanelTab } from "./panel-store.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
 import { startRefreshSchedule } from "./refresh-schedule.ts";
+import { createSectionMemory } from "./section-memory.ts";
 import { createRestartNotice } from "./restart-notice.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
@@ -15,6 +16,8 @@ const visibilityCheckEveryMs = 1000;
 export type PanelOptions = {
 	initialTab?: PanelTab;
 	onTabChange?(tab: PanelTab): void;
+	initialCollapsedSectionIds?: string[];
+	onCollapsedSectionsChange?(collapsedSectionIds: string[]): void;
 };
 
 function isPanelVisible(): boolean {
@@ -31,6 +34,7 @@ function createLoadErrorNote(state: PanelState, retry: () => void): HTMLElement 
 /** Draws the panel into `root`, starts its refresh schedule and returns a function that stops both. */
 export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: PanelOptions = {}): () => void {
 	const store = createPanelStore(admin, options.initialTab);
+	const sections = createSectionMemory(options.initialCollapsedSectionIds ?? [], (collapsedSectionIds) => options.onCollapsedSectionsChange?.(collapsedSectionIds));
 
 	const refreshButton = createIconButton({ label: "Odśwież", icon: "refresh", onClick: () => void store.refreshByHand() });
 	const title = document.createElement("h1");
@@ -104,8 +108,8 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 		const body = !state.config
 			? []
 			: state.tab === "models"
-				? createModelsView(state, modelsActions)
-				: createProvidersView(state, providersActions);
+				? createModelsView(state, modelsActions, sections)
+				: createProvidersView(state, providersActions, sections);
 		const loading = !state.config && state.loadError === null ? [createNote("Wczytuję modele i providerów…")] : [];
 		content.replaceChildren(...(loadError ? [loadError] : []), ...loading, ...body);
 		restoreFocus(content, focused);

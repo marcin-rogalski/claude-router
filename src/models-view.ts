@@ -1,7 +1,8 @@
-import { createBadge, createIconButton, createList, createListGroupLabel, createListHead, createListRow, createMeta, createStatus } from "orca-plugin-ui";
-import { describeEngineType, formatModelSize } from "./format.ts";
-import { createGroupLabelWithStatus, createNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
+import { createBadge, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
+import { formatModelCount, formatModelSize } from "./format.ts";
+import { createNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
 import { getModelRowKey, haikuNoteKey, type PanelState } from "./panel-store.ts";
+import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 import type { CatalogModel, HaikuRoute, Provider, ProviderCatalog, RouterConfig } from "./protocol.ts";
 
 export type ModelsViewActions = {
@@ -31,7 +32,6 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
 	if (isHaikuModel) info.push(createBadge("haiku"));
-	if (input.problem) info.push(createStatus({ state: "down", text: input.problem }));
 	if (input.catalogModel?.isLoaded) info.push(createMeta("w pamięci"));
 	if (input.catalogModel?.sizeBytes !== undefined) info.push(createMeta(formatModelSize(input.catalogModel.sizeBytes)));
 
@@ -57,7 +57,7 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 		rowActions.push(setFocusKey(createIconButton({ label: "Przypnij", icon: "pin", isDisabled: isBusy, onClick: () => actions.pinModel(providerId, input.model) }), rowKey, "pin"));
 	}
 
-	const row = createListRow({ title: input.model, info, actions: rowActions });
+	const row = createListRow({ title: input.model, leading: input.problem ? createStatusIcon({ state: "down", text: input.problem }) : undefined, info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));
 	const wrapper = document.createElement("div");
 	wrapper.append(row);
@@ -66,15 +66,20 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 	return wrapper;
 }
 
-function describePinnedProblem(pinned: RouterConfig["pinnedModels"][number], catalog: ProviderCatalog | undefined): string | undefined {
-	if (pinned.providerId === undefined) return "brak providera";
+function describePinnedProblem(pinned: RouterConfig["pinnedModels"][number], providers: Provider[], catalog: ProviderCatalog | undefined): string | undefined {
+	if (pinned.providerId === undefined) return "Ten model jest przypięty do providera, którego już nie ma. Odepnij go albo dodaj providera jeszcze raz.";
 	if (!catalog) return undefined;
-	if (!catalog.isReachable) return "nie odpowiada";
-	return catalog.models.some((model) => model.id === pinned.model) ? undefined : "brak u providera";
+	const providerName = providers.find((provider) => provider.id === pinned.providerId)?.name ?? "Provider";
+	if (!catalog.isReachable) return describeUnreachableProvider(providerName, catalog.error);
+	return catalog.models.some((model) => model.id === pinned.model) ? undefined : `${providerName} nie podaje już tego modelu. Odepnij go albo uruchom go u providera.`;
 }
 
-function createUnreachableNote(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>): HTMLElement {
-	return createNote(`${catalog.error}. Uruchom ${provider.name} albo sprawdź jego adres na karcie Providerzy. Przypięte modele zostają.`, "danger");
+function describeUnreachableProvider(providerName: string, error: string): string {
+	return `${error}. Uruchom ${providerName} albo sprawdź jego adres na karcie Providerzy. Przypięte modele zostają.`;
+}
+
+function createUnreachableStatusIcon(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>): HTMLElement {
+	return createStatusIcon({ state: "down", text: describeUnreachableProvider(provider.name, catalog.error), tooltipAlign: "end" });
 }
 
 function createEmptyProvidersView(actions: ModelsViewActions): HTMLElement[] {
@@ -83,7 +88,7 @@ function createEmptyProvidersView(actions: ModelsViewActions): HTMLElement[] {
 	];
 }
 
-export function createModelsView(state: PanelState, actions: ModelsViewActions): HTMLElement[] {
+export function createModelsView(state: PanelState, actions: ModelsViewActions, sections: SectionMemory): HTMLElement[] {
 	const { config, catalogs } = state;
 	if (!config) return [];
 	if (config.providers.length === 0) return createEmptyProvidersView(actions);
@@ -107,31 +112,35 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions):
 			providerId: pinned.providerId,
 			isPinned: true,
 			catalogModel: catalog?.models.find((model) => model.id === pinned.model),
-			problem: describePinnedProblem(pinned, catalog),
+			problem: describePinnedProblem(pinned, config.providers, catalog),
 			canRouteHaiku: catalog?.isReachable === true,
 		});
 	});
 
 	const availableElements: HTMLElement[] = [];
-	const nonChatRows: HTMLElement[] = [];
 	for (const provider of config.providers) {
 		const catalog = catalogsByProviderId.get(provider.id);
 		if (!catalog) continue;
+		const sectionId = `provider:${provider.id}`;
 		if (!catalog.isReachable) {
-			availableElements.push(createGroupLabelWithStatus(provider.name, "nie odpowiada"), createUnreachableNote(provider, catalog));
+			availableElements.push(
+				createRememberedSection(sections, {
+					sectionId,
+					title: provider.name,
+					meta: "nie odpowiada",
+					actions: [createUnreachableStatusIcon(provider, catalog)],
+					content: [createNote("Przypięte modele zostają.")],
+				}),
+			);
 			continue;
 		}
-		const unpinnedModels = catalog.models.filter((model) => !pinnedModelIds.has(model.id));
-		const chatRows = unpinnedModels
-			.filter((model) => model.canChat)
+		const chatRows = catalog.models
+			.filter((model) => !pinnedModelIds.has(model.id))
 			.map((model) => createRow({ model: model.id, providerId: provider.id, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
-		if (chatRows.length > 0) availableElements.push(createListGroupLabel(provider.name), createList(chatRows));
-		for (const model of unpinnedModels.filter((candidate) => !candidate.canChat)) {
-			const description = describeEngineType(model.engineType);
-			nonChatRows.push(createListRow({ title: model.id, info: description ? [createMeta(description)] : [] }));
+		if (chatRows.length > 0) {
+			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length), content: [createList(chatRows)] }));
 		}
 	}
-	if (nonChatRows.length > 0) availableElements.push(createListGroupLabel("Bez czatu"), createList(nonChatRows));
 	if (catalogs === null) availableElements.push(createNote("Wczytuję modele od providerów…"));
 	else if (availableElements.length === 0) availableElements.push(createNote("Wszystkie modele są przypięte albo providerzy nie mają innych."));
 
@@ -148,9 +157,15 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions):
 		const error = createRowError(state, rowKey);
 		if (error) elements.push(error);
 	}
-	elements.push(createListHead({ title: "Przypięte", meta: "widoczne w /model" }));
-	if (pinnedRows.length === 0) elements.push(createNote("Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model."));
-	else elements.push(createList(pinnedRows));
-	elements.push(createListHead({ title: "Dostępne" }), ...availableElements);
+	const pinnedContent = pinnedRows.length === 0 ? createNote("Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model.") : createList(pinnedRows);
+	elements.push(
+		createRememberedSection(sections, {
+			sectionId: "pinned",
+			title: "Przypięte",
+			meta: pinnedRows.length === 0 ? undefined : formatModelCount(pinnedRows.length),
+			content: [pinnedContent],
+		}),
+		...availableElements,
+	);
 	return elements;
 }

@@ -33,8 +33,6 @@ export type RouterConfig = {
 
 export type CatalogModel = {
 	id: string;
-	canChat: boolean;
-	engineType?: string;
 	sizeBytes?: number;
 	isLoaded?: boolean;
 };

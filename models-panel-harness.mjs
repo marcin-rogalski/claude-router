@@ -26,6 +26,7 @@ export const themes = {
 			"--orca-background": "#1e1e1e",
 			"--orca-foreground": "#d4d4d4",
 			"--orca-popover": "#252526",
+			"--orca-muted": "#262626",
 			"--orca-muted-foreground": "#acacac",
 			"--orca-accent": "#404040",
 			"--orca-accent-foreground": "#f0f0f0",
@@ -41,6 +42,7 @@ export const themes = {
 			"--orca-background": "#ffffff",
 			"--orca-foreground": "#0a0a0a",
 			"--orca-popover": "#ffffff",
+			"--orca-muted": "#f5f5f5",
 			"--orca-muted-foreground": "#737373",
 			"--orca-accent": "#f5f5f5",
 			"--orca-accent-foreground": "#171717",
@@ -70,6 +72,7 @@ function createFixtureFetch(scenario) {
 		const { origin, pathname } = new URL(url);
 		if (origin === "http://127.0.0.1:8099") {
 			if (pathname === "/v1/models") return Response.json({ data: omlxModels.map(({ id }) => ({ id })) });
+			if (pathname.startsWith("/admin/") && !scenario.isOmlxAdminUp) return new Response("", { status: 500 });
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
 			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: omlxModels });
 		}
@@ -113,6 +116,7 @@ export const defaultScenario = {
 	],
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
 	isOllamaUp: true,
+	isOmlxAdminUp: true,
 	isRestartPending: false,
 	restartFailure: undefined,
 };
@@ -122,12 +126,11 @@ const getBrowser = () => (browserPromise ??= chromium.launch());
 export const closeBrowser = async () => (await browserPromise)?.close();
 
 function installFrameStub() {
-	const stored = {};
 	window.orca = {
 		plugin: { request: (name, input) => window.__orcaRequest(name, input), on: () => ({ dispose() {} }) },
 		storage: {
-			get: async (key) => stored[key] ?? null,
-			set: async (key, value) => void (stored[key] = value),
+			get: async (key) => localStorage.getItem(`orca-storage:${key}`),
+			set: async (key, value) => void localStorage.setItem(`orca-storage:${key}`, value),
 		},
 		locale: "pl-PL",
 	};
