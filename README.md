@@ -127,8 +127,8 @@ npm run test:node      # the tests that do not need Orca
 
 - Orca has no build step and does not resolve bare imports, so the built `panel/dist` is committed. Rebuild it after
   every change in `src/` and commit the result. CI rebuilds it and fails on a difference.
-- The panel uses the design system `orca-plugin-ui`. Until it is published, building the panel needs it checked out
-  next to this folder (`../orca-plugin-ui`). The tests need only the committed `panel/dist`.
+- The panel uses the design system `orca-plugin-ui`, which comes from `github:marcin-rogalski/orca-plugin-ui#v0.1.0`.
+  The tests need only the committed `panel/dist`.
 - The panel tests drive a real Chromium through `playwright-core`. Install the browser once:
   `npx playwright-core install chromium`.
 - No test reaches the network: providers, the router's upstreams and the launch agent are stubbed or run on local ports.
