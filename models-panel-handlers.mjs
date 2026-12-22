@@ -10,12 +10,14 @@ import {
 	getProviderKind,
 	listModelsRoutedTo,
 	parseProviderBaseUrl,
+	ProviderError,
 	providerKinds,
 	removeProvider,
 	setDefaultProvider,
 	setHaikuRoute,
 	updateProvider,
 } from "./runtime/providers.mjs";
+import { getMessageFromError } from "./worker-language.mjs";
 
 function getApiKeySource(provider) {
 	if (provider.apiKey) return "own";
@@ -41,34 +43,47 @@ async function getModelsConfig(paths, homeDir, router) {
 	};
 }
 
-async function fetchCatalog(provider, { homeDir, fetch }) {
+async function fetchCatalog(provider, { homeDir, fetch, translate }) {
 	try {
-		const models = await fetchProviderModels(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch });
+		const models = await fetchProviderModels(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch, translate });
 		return { providerId: provider.id, isReachable: true, models };
 	} catch (error) {
-		return { providerId: provider.id, isReachable: false, error: error.message, models: [] };
+		return { providerId: provider.id, isReachable: false, error: getMessageFromError(error, translate), models: [] };
 	}
 }
 
-export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router }) {
+export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router, language }) {
+	const { translate } = language;
 	const getConfig = () => getModelsConfig(paths, homeDir, router);
+	const handle = (name, handler) =>
+		orca.panels.handle(name, async (input, context) => {
+			try {
+				return await handler(input, context);
+			} catch (error) {
+				throw error instanceof ProviderError ? new Error(getMessageFromError(error, translate), { cause: error }) : error;
+			}
+		});
 
-	orca.panels.handle("models.list", async () => {
-		const catalogs = await Promise.all(getProviderRoutes(paths).providers.map((provider) => fetchCatalog(provider, { homeDir, fetch })));
+	handle("language.set", async ({ locale }) => {
+		await language.changeLocale(locale);
+	});
+
+	handle("models.list", async () => {
+		const catalogs = await Promise.all(getProviderRoutes(paths).providers.map((provider) => fetchCatalog(provider, { homeDir, fetch, translate })));
 		return { ...(await getConfig()), catalogs, refreshedAtMs: getNowMs() };
 	});
 
-	orca.panels.handle("models.pin", async ({ providerId, model }) => {
-		pinModel(paths, { providerId, model });
+	handle("models.pin", async ({ providerId, model }) => {
+		pinModel(paths, { providerId, model, translate });
 		return getConfig();
 	});
 
-	orca.panels.handle("models.unpin", async ({ model }) => {
+	handle("models.unpin", async ({ model }) => {
 		unpinModels(paths, [model]);
 		return getConfig();
 	});
 
-	orca.panels.handle("providers.check", async ({ providerId, kind, baseUrl, apiKey }) => {
+	handle("providers.check", async ({ providerId, kind, baseUrl, apiKey }) => {
 		const storedProvider = providerId ? getProvider(getProviderRoutes(paths), providerId) : undefined;
 		if (storedProvider) assertStoredKeyStaysAtAddress(storedProvider, { baseUrl, apiKey });
 		else assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey });
@@ -79,22 +94,22 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 			baseUrl: parseProviderBaseUrl(baseUrl ?? ""),
 			apiKey: apiKey?.trim() || storedProvider?.apiKey,
 		};
-		const catalog = await fetchCatalog(provider, { homeDir, fetch });
+		const catalog = await fetchCatalog(provider, { homeDir, fetch, translate });
 		if (!catalog.isReachable) throw new Error(catalog.error);
 		return { modelCount: catalog.models.length };
 	});
 
-	orca.panels.handle("providers.add", async (input) => {
+	handle("providers.add", async (input) => {
 		saveProviderRoutes(paths, addProvider(getProviderRoutes(paths), input));
 		return getConfig();
 	});
 
-	orca.panels.handle("providers.update", async (input) => {
+	handle("providers.update", async (input) => {
 		saveProviderRoutes(paths, updateProvider(getProviderRoutes(paths), input));
 		return getConfig();
 	});
 
-	orca.panels.handle("providers.remove", async ({ providerId }) => {
+	handle("providers.remove", async ({ providerId }) => {
 		const routes = getProviderRoutes(paths);
 		// Checked before anything is written, so refusing the default provider leaves its models pinned.
 		removeProvider(routes, providerId);
@@ -103,18 +118,18 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		return getConfig();
 	});
 
-	orca.panels.handle("providers.setDefault", async ({ providerId }) => {
+	handle("providers.setDefault", async ({ providerId }) => {
 		saveProviderRoutes(paths, setDefaultProvider(getProviderRoutes(paths), providerId));
 		return getConfig();
 	});
 
-	orca.panels.handle("haiku.set", async ({ providerId, model } = {}) => {
+	handle("haiku.set", async ({ providerId, model } = {}) => {
 		const haikuRoute = model ? { providerId, model } : undefined;
 		saveProviderRoutes(paths, setHaikuRoute(getProviderRoutes(paths), haikuRoute));
 		return getConfig();
 	});
 
-	orca.panels.handle("router.restart", async () => {
+	handle("router.restart", async () => {
 		await router.restart();
 		return getConfig();
 	});

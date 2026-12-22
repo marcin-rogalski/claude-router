@@ -5,7 +5,7 @@ function trimBaseUrl(provider) {
 	return provider.baseUrl.replace(/\/$/, "");
 }
 
-export async function fetchProviderModelIds(provider, { apiKey, fetch }) {
+export async function fetchProviderModelIds(provider, { apiKey, fetch, translate }) {
 	const url = `${trimBaseUrl(provider)}/v1/models`;
 	let response;
 	try {
@@ -14,11 +14,11 @@ export async function fetchProviderModelIds(provider, { apiKey, fetch }) {
 			signal: AbortSignal.timeout(requestTimeoutMs),
 		});
 	} catch (error) {
-		throw new Error(`${provider.name} nie odpowiada pod ${provider.baseUrl} (${error.cause?.code ?? error.message})`);
+		throw new Error(translate("catalog.noAnswer", { provider: provider.name, address: provider.baseUrl, reason: error.cause?.code ?? error.message }));
 	}
-	if (!response.ok) throw new Error(`${provider.name} odpowiedział ${response.status} na ${url}`);
+	if (!response.ok) throw new Error(translate("catalog.badStatus", { provider: provider.name, status: response.status, url }));
 	const body = await response.json();
-	if (!Array.isArray(body?.data)) throw new Error(`${provider.name} nie podał listy modeli w polu data`);
+	if (!Array.isArray(body?.data)) throw new Error(translate("catalog.noList", { provider: provider.name }));
 	return body.data
 		.map((model) => model?.id)
 		.filter((id) => typeof id === "string" && id.length > 0)
@@ -41,20 +41,20 @@ function describeOmlxModel(model) {
 }
 
 // Only the oMLX admin API tells helper, draft, speech and embedding models from chat models, and gives size and load state.
-async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
+async function fetchOmlxModelDetails(provider, { apiKey, fetch, translate }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ api_key: apiKey }),
 		signal: AbortSignal.timeout(requestTimeoutMs),
 	});
-	if (!login.ok) throw new Error(`oMLX admin login answered ${login.status}`);
+	if (!login.ok) throw new Error(translate("catalog.omlxLogin", { status: login.status }));
 	const cookie = login.headers.getSetCookie().map((header) => header.split(";")[0]).join("; ");
 	const response = await fetch(`${trimBaseUrl(provider)}/admin/api/models`, {
 		headers: { cookie },
 		signal: AbortSignal.timeout(requestTimeoutMs),
 	});
-	if (!response.ok) throw new Error(`oMLX admin models answered ${response.status}`);
+	if (!response.ok) throw new Error(translate("catalog.omlxModels", { status: response.status }));
 	const models = (await response.json())?.models ?? [];
 	return {
 		helperIds: new Set(models.filter(isOmlxHelper).map((model) => model.id)),
@@ -62,21 +62,21 @@ async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
 	};
 }
 
-async function fetchOmlxModels(provider, { ids, apiKey, fetch }) {
-	if (!apiKey) throw new Error(`${provider.name}: brak klucza API, nie da się odfiltrować modeli pomocniczych`);
+async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
+	if (!apiKey) throw new Error(translate("catalog.omlxNoKey", { provider: provider.name }));
 	let details;
 	try {
-		details = await fetchOmlxModelDetails(provider, { apiKey, fetch });
+		details = await fetchOmlxModelDetails(provider, { apiKey, fetch, translate });
 	} catch (error) {
-		throw new Error(`${provider.name}: nie da się odfiltrować modeli pomocniczych (${error.cause?.code ?? error.message})`);
+		throw new Error(translate("catalog.omlxFilterFailed", { provider: provider.name, reason: error.cause?.code ?? error.message }));
 	}
 	return ids
 		.filter((id) => details.detailsById.has(id) && !details.helperIds.has(id))
 		.map((id) => ({ id, ...details.detailsById.get(id) }));
 }
 
-export async function fetchProviderModels(provider, { apiKey, fetch }) {
-	const ids = await fetchProviderModelIds(provider, { apiKey, fetch });
-	if (provider.kind === "omlx") return fetchOmlxModels(provider, { ids, apiKey, fetch });
+export async function fetchProviderModels(provider, { apiKey, fetch, translate }) {
+	const ids = await fetchProviderModelIds(provider, { apiKey, fetch, translate });
+	if (provider.kind === "omlx") return fetchOmlxModels(provider, { ids, apiKey, fetch, translate });
 	return ids.map((id) => ({ id }));
 }

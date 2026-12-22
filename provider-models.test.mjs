@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fetchProviderModelIds, fetchProviderModels } from "./provider-models.mjs";
+import { createTranslator } from "./runtime/i18n/translator.mjs";
+
+const { translate } = createTranslator("pl");
 
 const ollama = { id: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/" };
 
 test("model ids come back sorted from the provider's /v1/models", async () => {
 	const fetch = async () => Response.json({ data: [{ id: "qwen3" }, { id: "gemma4:31b" }, { object: "model" }] });
-	assert.deepEqual(await fetchProviderModelIds(ollama, { fetch }), ["gemma4:31b", "qwen3"]);
+	assert.deepEqual(await fetchProviderModelIds(ollama, { fetch, translate }), ["gemma4:31b", "qwen3"]);
 });
 
 test("the request goes to /v1/models and carries the key only when there is one", async () => {
@@ -15,8 +18,8 @@ test("the request goes to /v1/models and carries the key only when there is one"
 		requests.push({ url, headers: options.headers });
 		return Response.json({ data: [] });
 	};
-	await fetchProviderModelIds(ollama, { fetch });
-	await fetchProviderModelIds(ollama, { fetch, apiKey: "k" });
+	await fetchProviderModelIds(ollama, { fetch, translate });
+	await fetchProviderModelIds(ollama, { fetch, apiKey: "k", translate });
 	assert.deepEqual(requests, [
 		{ url: "http://127.0.0.1:11434/v1/models", headers: {} },
 		{ url: "http://127.0.0.1:11434/v1/models", headers: { authorization: "Bearer k" } },
@@ -27,12 +30,12 @@ test("a provider that is not running is named with its address", async () => {
 	const fetch = async () => {
 		throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
 	};
-	await assert.rejects(fetchProviderModelIds(ollama, { fetch }), /Ollama nie odpowiada pod .*11434.*ECONNREFUSED/);
+	await assert.rejects(fetchProviderModelIds(ollama, { fetch, translate }), /Ollama nie odpowiada pod .*11434.*ECONNREFUSED/);
 });
 
 test("an error status and an answer without a model list are refused", async () => {
-	await assert.rejects(fetchProviderModelIds(ollama, { fetch: async () => new Response("", { status: 401 }) }), /401/);
-	await assert.rejects(fetchProviderModelIds(ollama, { fetch: async () => Response.json({ models: [] }) }), /listy modeli/);
+	await assert.rejects(fetchProviderModelIds(ollama, { fetch: async () => new Response("", { status: 401 }), translate }), /401/);
+	await assert.rejects(fetchProviderModelIds(ollama, { fetch: async () => Response.json({ models: [] }), translate }), /listy modeli/);
 });
 
 const omlx = { id: "omlx", name: "oMLX", kind: "omlx", baseUrl: "http://127.0.0.1:8099" };
@@ -58,7 +61,7 @@ function createOmlxFetch({ isAdminUp = true } = {}) {
 
 test("oMLX helper, speech and embedding models are left out, and size and loaded state come along", async () => {
 	const { fetch, requests } = createOmlxFetch();
-	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch });
+	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch, translate });
 	assert.deepEqual(models, [
 		{ id: "chat", sizeBytes: 51_000_000_000, isLoaded: true },
 	]);
@@ -67,12 +70,12 @@ test("oMLX helper, speech and embedding models are left out, and size and loaded
 
 test("when the oMLX admin API fails the provider fails and no helper model is listed", async () => {
 	const { fetch } = createOmlxFetch({ isAdminUp: false });
-	await assert.rejects(fetchProviderModels(omlx, { apiKey: "k", fetch }), /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
+	await assert.rejects(fetchProviderModels(omlx, { apiKey: "k", fetch, translate }), /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
 });
 
 test("an oMLX provider without a key fails before any model is listed", async () => {
 	const { fetch } = createOmlxFetch();
-	await assert.rejects(fetchProviderModels(omlx, { fetch }), /oMLX: brak klucza API/);
+	await assert.rejects(fetchProviderModels(omlx, { fetch, translate }), /oMLX: brak klucza API/);
 });
 
 test("an oMLX model the admin API does not know is left out", async () => {
@@ -81,11 +84,11 @@ test("an oMLX model the admin API does not know is left out", async () => {
 		if (url.endsWith("/admin/api/login")) return new Response("{}", { headers: { "set-cookie": "session=abc" } });
 		return Response.json({ models: [{ id: "chat", engine_type: "vlm" }] });
 	};
-	assert.deepEqual((await fetchProviderModels(omlx, { apiKey: "k", fetch })).map((model) => model.id), ["chat"]);
+	assert.deepEqual((await fetchProviderModels(omlx, { apiKey: "k", fetch, translate })).map((model) => model.id), ["chat"]);
 });
 
 test("other providers are listed without asking an admin API", async () => {
 	const { fetch, requests } = createOmlxFetch();
-	await fetchProviderModels({ ...ollama, kind: "ollama" }, { fetch });
+	await fetchProviderModels({ ...ollama, kind: "ollama" }, { fetch, translate });
 	assert.deepEqual(requests.map((request) => request.url), ["http://127.0.0.1:11434/v1/models"]);
 });

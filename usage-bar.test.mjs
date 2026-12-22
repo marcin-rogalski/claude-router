@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateTone, calculateWindowProgress, createStatusBarItem, renderBar } from "./usage-bar.mjs";
+import { createTranslator } from "./runtime/i18n/translator.mjs";
+import { calculateTone, calculateWindowProgress, createStatusBarItem as createStatusBarItemIn, renderBar } from "./usage-bar.mjs";
+
+function createStatusBarItem(window, observedAtMs, nowMs, locale = "pl-PL") {
+	const translator = createTranslator(locale);
+	return createStatusBarItemIn(window, observedAtMs, nowMs, { translate: translator.translate, getLocale: () => translator.locale });
+}
 
 const hourMs = 60 * 60 * 1000;
 const nowMs = Date.UTC(2026, 11, 7, 10, 0);
@@ -50,4 +56,17 @@ test("the status bar item shows the window, the bar and the used percent", () =>
 test("the tooltip names the data age once it is older than 15 minutes", () => {
 	const item = createStatusBarItem(createWindow({}), nowMs - 20 * 60 * 1000, nowMs);
 	assert.match(item.tooltip, /Dane z /);
+});
+
+test("the tooltip reads in English, with the clock in the English format", () => {
+	const item = createStatusBarItem(createWindow({}), nowMs, nowMs, "en-GB");
+	assert.match(item.tooltip, /Window 5h: 20% of the limit used, 40% of the window elapsed\./);
+	assert.match(item.tooltip, /\nReset: [A-Z][a-z]{2} \d{2}:\d{2}\.$/);
+});
+
+test("the tooltip of a window past its reset and of old data reads in English", () => {
+	const item = createStatusBarItem(createWindow({}), nowMs - 20 * 60 * 1000, nowMs + 10 * 60 * 60 * 1000, "en-GB");
+	assert.match(item.tooltip, /^Window 5h reset at /);
+	assert.match(item.tooltip, /New data after the next Claude request in Orca\./);
+	assert.match(item.tooltip, /Data from .*, from the last request through claude-router\.$/);
 });

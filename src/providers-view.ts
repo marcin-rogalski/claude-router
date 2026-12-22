@@ -1,3 +1,4 @@
+import type { Translate } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
 import { formatAddress, formatModelCount } from "./format.ts";
 import { createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
@@ -14,35 +15,35 @@ export type ProvidersViewActions = {
 
 export const addProviderFocusKey = { row: "providers-head", action: "add" };
 
-function describeProviderFailure(provider: Provider, error: string): string {
-	return `${error}. Uruchom ${provider.name} albo popraw jego adres: usuń go i dodaj jeszcze raz.`;
+function describeProviderFailure(provider: Provider, error: string, translate: Translate): string {
+	return translate("providers.failure", { error, provider: provider.name });
 }
 
-function createProviderStatusIcon(provider: Provider, catalog: ProviderCatalog | undefined): HTMLElement {
-	if (!catalog) return createStatusIcon({ state: "pending", text: `Sprawdzam ${provider.name}…` });
-	if (!catalog.isReachable) return createStatusIcon({ state: "down", text: describeProviderFailure(provider, catalog.error) });
-	return createStatusIcon({ state: "ok", text: `${provider.name} działa, ${formatModelCount(catalog.models.length)}` });
+function createProviderStatusIcon(provider: Provider, catalog: ProviderCatalog | undefined, translate: Translate): HTMLElement {
+	if (!catalog) return createStatusIcon({ state: "pending", text: translate("providers.checking", { provider: provider.name }) });
+	if (!catalog.isReachable) return createStatusIcon({ state: "down", text: describeProviderFailure(provider, catalog.error, translate) });
+	return createStatusIcon({ state: "ok", text: translate("providers.working", { provider: provider.name, models: formatModelCount(catalog.models.length, translate) }) });
 }
 
-function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefined, state: PanelState, actions: ProvidersViewActions): HTMLElement {
+function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefined, state: PanelState, actions: ProvidersViewActions, translate: Translate): HTMLElement {
 	const rowKey = getProviderRowKey(provider.id);
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
-	if (provider.isDefault) info.push(createBadge({ text: "domyślny" }));
-	if (catalog?.isReachable) info.push(createMeta({ text: formatModelCount(catalog.models.length) }));
+	if (provider.isDefault) info.push(createBadge({ text: translate("providers.default") }));
+	if (catalog?.isReachable) info.push(createMeta({ text: formatModelCount(catalog.models.length, translate) }));
 
 	const rowActions = [
 		setFocusKey(
-			createIconButton({ label: `Edytuj ${provider.name}`, icon: "edit", isDisabled: isBusy, onClick: () => actions.openEditProviderDialog(provider) }),
+			createIconButton({ label: translate("providers.edit", { provider: provider.name }), icon: "edit", isDisabled: isBusy, onClick: () => actions.openEditProviderDialog(provider) }),
 			rowKey,
 			"edit",
 		),
 		setFocusKey(
 			createIconButton({
-				label: `Ustaw ${provider.name} jako domyślny`,
+				label: translate("providers.makeDefault", { provider: provider.name }),
 				icon: "star",
 				isDisabled: isBusy,
-				unavailableReason: provider.isDefault ? `${provider.name} jest już domyślny.` : undefined,
+				unavailableReason: provider.isDefault ? translate("providers.alreadyDefault", { provider: provider.name }) : undefined,
 				onClick: () => actions.setDefaultProvider(provider),
 			}),
 			rowKey,
@@ -50,11 +51,11 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 		),
 		setFocusKey(
 			createIconButton({
-				label: `Usuń ${provider.name}`,
+				label: translate("providers.remove", { provider: provider.name }),
 				icon: "trash",
 				variant: "danger",
 				isDisabled: isBusy,
-				unavailableReason: provider.isDefault ? "Domyślnego providera nie da się usunąć. Najpierw ustaw jako domyślny innego." : undefined,
+				unavailableReason: provider.isDefault ? translate("providers.cannotRemoveDefault") : undefined,
 				onClick: () => actions.requestProviderRemoval(provider),
 			}),
 			rowKey,
@@ -62,7 +63,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 		),
 	];
 
-	const row = createListRow({ title: provider.name, subtitle: formatAddress(provider.baseUrl), leading: createProviderStatusIcon(provider, catalog), info, actions: rowActions });
+	const row = createListRow({ title: provider.name, subtitle: formatAddress(provider.baseUrl), leading: createProviderStatusIcon(provider, catalog, translate), info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));
 	const wrapper = document.createElement("div");
 	wrapper.append(row);
@@ -71,22 +72,22 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	return wrapper;
 }
 
-export function createProvidersView(state: PanelState, actions: ProvidersViewActions, sections: SectionMemory): HTMLElement[] {
+export function createProvidersView(state: PanelState, actions: ProvidersViewActions, sections: SectionMemory, translate: Translate): HTMLElement[] {
 	const { config, catalogs } = state;
 	if (!config) return [];
 	const addButton = setFocusKey(
-		createIconButton({ label: "Dodaj providera", icon: "plus", onClick: actions.openAddProviderDialog }),
+		createIconButton({ label: translate("providers.add"), icon: "plus", onClick: actions.openAddProviderDialog }),
 		addProviderFocusKey.row,
 		addProviderFocusKey.action,
 	);
 	const sectionId = "providers";
 	if (config.providers.length === 0) {
-		const emptyNote = createNoProviderNote(actions.openAddProviderDialog);
-		return [createRememberedSection(sections, { sectionId, title: "Providerzy", actions: [addButton], content: [emptyNote] })];
+		const emptyNote = createNoProviderNote(translate, actions.openAddProviderDialog);
+		return [createRememberedSection(sections, { sectionId, title: translate("providers.section"), actions: [addButton], content: [emptyNote] })];
 	}
 	const catalogsByProviderId = new Map((catalogs ?? []).map((catalog) => [catalog.providerId, catalog]));
-	const providerList = createList({ rows: config.providers.map((provider) => createProviderRow(provider, catalogsByProviderId.get(provider.id), state, actions)) });
-	const defaultProviderHint = createHint({ text: "Model bez przypięcia idzie do providera domyślnego." });
+	const providerList = createList({ rows: config.providers.map((provider) => createProviderRow(provider, catalogsByProviderId.get(provider.id), state, actions, translate)) });
+	const defaultProviderHint = createHint({ text: translate("providers.defaultHint") });
 	defaultProviderHint.classList.add("router-hint");
-	return [createRememberedSection(sections, { sectionId, title: "Providerzy", actions: [addButton], content: [providerList] }), defaultProviderHint];
+	return [createRememberedSection(sections, { sectionId, title: translate("providers.section"), actions: [addButton], content: [providerList] }), defaultProviderHint];
 }

@@ -168,6 +168,6 @@ test("health says no provider is configured, and a local model gets a clear erro
 	assert.match(health.message, /no provider is configured/);
 	const refused = await sendRequest(routerPort, { body: { model: "local-coder", messages: [] } });
 	assert.equal(refused.status, 500);
-	assert.match(refused.body, /nie ma providera/);
+	assert.match(refused.body, /model local-coder has no provider/);
 	saveRoutes({ "local-coder": "lmstudio" });
 });

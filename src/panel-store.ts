@@ -1,3 +1,4 @@
+import type { Translate } from "../runtime/i18n/translator.mjs";
 import { getErrorMessage } from "./format.ts";
 import type { HaikuRoute, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
@@ -22,12 +23,11 @@ export const haikuNoteKey = "haiku-note";
 export const getModelRowKey = (model: string) => `model:${model}`;
 export const getProviderRowKey = (providerId: string) => `provider:${providerId}`;
 
-const routesFileHint = "Sprawdź prawa do zapisu w ~/.local/share/claude-router/provider-routes.json i spróbuj ponownie.";
-const claudeSettingsHint = "Sprawdź prawa do zapisu w ~/.claude/settings.json i spróbuj ponownie.";
-
 export type PanelStore = ReturnType<typeof createPanelStore>;
 
-export function createPanelStore(admin: RouterAdminPort, initialTab: PanelTab = "models") {
+export function createPanelStore(admin: RouterAdminPort, translate: Translate, initialTab: PanelTab = "models") {
+	const routesFileHint = translate("store.routesFileHint");
+	const claudeSettingsHint = translate("store.claudeSettingsHint");
 	let state: PanelState = {
 		config: null,
 		catalogs: null,
@@ -101,17 +101,17 @@ export function createPanelStore(admin: RouterAdminPort, initialTab: PanelTab = 
 		},
 		selectTab: (tab: PanelTab) => change({ tab }),
 		pinModel: (providerId: string, model: string) =>
-			changeConfig(getModelRowKey(model), `Nie udało się przypiąć ${model}`, claudeSettingsHint, () => admin.pinModel(providerId, model)),
+			changeConfig(getModelRowKey(model), translate("store.pinFailed", { model }), claudeSettingsHint, () => admin.pinModel(providerId, model)),
 		unpinModel: (model: string) =>
-			changeConfig(getModelRowKey(model), `Nie udało się odpiąć ${model}`, claudeSettingsHint, () => admin.unpinModel(model)),
+			changeConfig(getModelRowKey(model), translate("store.unpinFailed", { model }), claudeSettingsHint, () => admin.unpinModel(model)),
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
-			changeConfig(rowKey, "Nie udało się zmienić modelu haiku", routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
+			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
 		setDefaultProvider: (providerId: string, name: string) =>
-			changeConfig(getProviderRowKey(providerId), `Nie udało się ustawić ${name} jako domyślnego`, routesFileHint, () =>
+			changeConfig(getProviderRowKey(providerId), translate("store.defaultFailed", { name }), routesFileHint, () =>
 				admin.setDefaultProvider(providerId),
 			),
 		async removeProvider(providerId: string, name: string) {
-			const isRemoved = await changeConfig(getProviderRowKey(providerId), `Nie udało się usunąć ${name}`, routesFileHint, () =>
+			const isRemoved = await changeConfig(getProviderRowKey(providerId), translate("store.removeFailed", { name }), routesFileHint, () =>
 				admin.removeProvider(providerId),
 			);
 			if (isRemoved) await refresh();

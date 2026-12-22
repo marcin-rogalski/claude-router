@@ -1,18 +1,25 @@
 import { createDialog } from "orca-plugin-ui";
+import type { Translate } from "../runtime/i18n/translator.mjs";
 
-export function openConfirmRemovalDialog(providerName: string, pinnedModels: string[], onConfirm: () => void, onClose: () => void): void {
+export function openConfirmRemovalDialog(
+	translate: Translate,
+	providerName: string,
+	pinnedModels: string[],
+	onConfirm: () => void,
+	onClose: () => void,
+): void {
 	const dialog = createDialog({
-		title: `Usunąć ${providerName}?`,
-		description: `Odepnie też z /model: ${pinnedModels.join(", ")}.`,
+		title: translate("removal.title", { provider: providerName }),
+		description: translate("removal.description", { models: pinnedModels.join(", ") }),
 		content: [],
 		primary: {
-			label: "Usuń i odepnij",
+			label: translate("removal.confirm"),
 			onClick: () => {
 				dialog.close();
 				onConfirm();
 			},
 		},
-		secondary: { label: "Anuluj" },
+		secondary: { label: translate("common.cancel") },
 		onClose,
 	});
 	dialog.open();
