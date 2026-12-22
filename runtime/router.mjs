@@ -4,10 +4,18 @@ import https from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	createDefaultProviderRoutes,
+	findProviderApiKey,
+	getProviderForModel,
+	isClaudeModel,
+	listRoutedProviders,
+	parseProviderRoutes,
+} from "./providers.mjs";
 
 const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? 8098);
-const omlxPort = Number(process.env.CLAUDE_ROUTER_OMLX_PORT ?? 8099);
-const omlxSettingsPath = join(homedir(), ".omlx", "settings.json");
+const runtimeDir = dirname(fileURLToPath(import.meta.url));
+const providerRoutesPath = join(runtimeDir, "provider-routes.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
 	"connection",
@@ -18,11 +26,14 @@ const hopByHopHeaders = new Set([
 	"host",
 ]);
 
-function getOmlxApiKey() {
-	const settings = JSON.parse(readFileSync(omlxSettingsPath, "utf8"));
-	const apiKey = settings?.auth?.api_key;
-	if (!apiKey) throw new Error(`no auth.api_key in ${omlxSettingsPath}`);
-	return apiKey;
+// Read on every request so a model pinned in the plugin panel routes without a restart.
+function findProviderRoutes() {
+	try {
+		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"));
+	} catch (error) {
+		if (error.code !== "ENOENT") console.error(`cannot read ${providerRoutesPath}: ${error.message}`);
+		return createDefaultProviderRoutes();
+	}
 }
 
 function findRequestedModel(body) {
@@ -34,17 +45,13 @@ function findRequestedModel(body) {
 	}
 }
 
-function isLocalModel(model) {
-	return model !== undefined && !model.startsWith("claude");
-}
-
 function listForwardedHeaders(headers) {
 	return Object.fromEntries(
 		Object.entries(headers).filter(([name]) => !hopByHopHeaders.has(name)),
 	);
 }
 
-const usagePath = join(dirname(fileURLToPath(import.meta.url)), "usage.json");
+const usagePath = join(runtimeDir, "usage.json");
 const rateLimitWindows = [
 	{ id: "5h", lengthMs: 5 * 60 * 60 * 1000 },
 	{ id: "7d", lengthMs: 7 * 24 * 60 * 60 * 1000 },
@@ -121,26 +128,44 @@ function createToolUseRecorder(model) {
 	};
 }
 
+function createProviderRequestOptions(provider, path) {
+	const baseUrl = new URL(provider.baseUrl);
+	return {
+		transport: baseUrl.protocol === "https:" ? https : http,
+		options: {
+			host: baseUrl.hostname,
+			port: baseUrl.port || (baseUrl.protocol === "https:" ? 443 : 80),
+			path: `${baseUrl.pathname.replace(/\/$/, "")}${path}`,
+		},
+	};
+}
+
 function forwardRequest(request, response, body, model) {
 	const headers = listForwardedHeaders(request.headers);
 	let transport;
 	let options;
-	if (isLocalModel(model)) {
+	let target = "anthropic";
+	const isLocal = !isClaudeModel(model);
+	if (isLocal) {
+		const provider = getProviderForModel(findProviderRoutes(), model);
+		target = provider.id;
+		const apiKey = findProviderApiKey(provider, homedir());
+		// The Anthropic credential must never reach a local provider.
 		delete headers["x-api-key"];
+		delete headers.authorization;
 		delete headers["accept-encoding"];
-		headers.authorization = `Bearer ${getOmlxApiKey()}`;
-		transport = http;
-		options = { host: "127.0.0.1", port: omlxPort };
+		if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+		({ transport, options } = createProviderRequestOptions(provider, request.url));
 	} else {
 		transport = https;
-		options = { host: anthropicHost, port: 443, servername: anthropicHost };
+		options = { host: anthropicHost, port: 443, servername: anthropicHost, path: request.url };
 		headers.host = anthropicHost;
 	}
 	headers["content-length"] = String(body.length);
 	const upstream = transport.request(
-		{ ...options, method: request.method, path: request.url, headers },
+		{ ...options, method: request.method, headers },
 		(upstreamResponse) => {
-			if (isLocalModel(model)) upstreamResponse.on("data", createToolUseRecorder(model));
+			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(model));
 			else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
 			upstreamResponse.pipe(response);
@@ -149,12 +174,15 @@ function forwardRequest(request, response, body, model) {
 	upstream.on("error", (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`));
 	response.on("close", () => upstream.destroy());
 	upstream.end(body);
+	return target;
 }
 
-function checkOmlx() {
+function checkProvider(provider) {
 	return new Promise((resolve) => {
-		const probe = http.get(
-			{ host: "127.0.0.1", port: omlxPort, path: "/v1/models", headers: { authorization: `Bearer ${getOmlxApiKey()}` }, timeout: 2000 },
+		const apiKey = findProviderApiKey(provider, homedir());
+		const { transport, options } = createProviderRequestOptions(provider, "/v1/models");
+		const probe = transport.get(
+			{ ...options, headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {}, timeout: 2000 },
 			(probeResponse) => {
 				probeResponse.resume();
 				resolve({ isReachable: probeResponse.statusCode === 200, status: probeResponse.statusCode });
@@ -166,14 +194,19 @@ function checkOmlx() {
 }
 
 async function sendHealth(response) {
-	let omlx;
-	try {
-		omlx = await checkOmlx();
-	} catch (error) {
-		omlx = { isReachable: false, error: error.message };
-	}
-	response.writeHead(omlx.isReachable ? 200 : 503, { "content-type": "application/json" });
-	response.end(JSON.stringify({ isHealthy: omlx.isReachable, router: { port: listenPort }, omlx: { port: omlxPort, ...omlx } }));
+	const providers = await Promise.all(
+		listRoutedProviders(findProviderRoutes()).map(async (provider) => {
+			const summary = { id: provider.id, name: provider.name, baseUrl: provider.baseUrl };
+			try {
+				return { ...summary, ...(await checkProvider(provider)) };
+			} catch (error) {
+				return { ...summary, isReachable: false, error: error.message };
+			}
+		}),
+	);
+	const isHealthy = providers.every((provider) => provider.isReachable);
+	response.writeHead(isHealthy ? 200 : 503, { "content-type": "application/json" });
+	response.end(JSON.stringify({ isHealthy, router: { port: listenPort }, providers }));
 }
 
 const server = http.createServer((request, response) => {
@@ -197,15 +230,16 @@ const server = http.createServer((request, response) => {
 	request.on("end", () => {
 		const body = Buffer.concat(chunks);
 		const model = findRequestedModel(body);
+		let target = "error";
 		try {
-			forwardRequest(request, response, body, model);
+			target = forwardRequest(request, response, body, model);
 		} catch (error) {
 			sendRouterError(response, 500, error.message);
 		}
-		console.log(`${new Date().toISOString()} ${request.method} ${request.url} ${model ?? "-"} -> ${isLocalModel(model) ? "omlx" : "anthropic"}`);
+		console.log(`${new Date().toISOString()} ${request.method} ${request.url} ${model ?? "-"} -> ${target}`);
 	});
 });
 
 server.listen(listenPort, "127.0.0.1", () => {
-	console.log(`claude-router on 127.0.0.1:${listenPort}, local models -> 127.0.0.1:${omlxPort}`);
+	console.log(`claude-router on 127.0.0.1:${listenPort}, routes in ${providerRoutesPath}`);
 });

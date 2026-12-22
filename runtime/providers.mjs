@@ -1,0 +1,148 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const providerKinds = [
+	{ kind: "omlx", name: "oMLX", baseUrl: "http://127.0.0.1:8099", apiKeySource: "omlx-settings" },
+	{ kind: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234", apiKeySource: "routes" },
+	{ kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434", apiKeySource: "routes" },
+	{ kind: "compatible", name: "Inny zgodny z Anthropic", baseUrl: "", apiKeySource: "routes" },
+];
+
+export function getProviderKind(kind) {
+	const providerKind = providerKinds.find((candidate) => candidate.kind === kind);
+	if (!providerKind) throw new Error(`nieznany rodzaj providera: ${kind}`);
+	return providerKind;
+}
+
+export function createDefaultProviderRoutes() {
+	const omlx = getProviderKind("omlx");
+	return { providers: [{ id: "omlx", name: omlx.name, kind: "omlx", baseUrl: omlx.baseUrl }], defaultProviderId: "omlx", providerIdsByModel: {} };
+}
+
+function parseProvider(provider) {
+	if (typeof provider?.id !== "string" || typeof provider.baseUrl !== "string") return undefined;
+	if (!providerKinds.some((candidate) => candidate.kind === provider.kind)) return undefined;
+	const parsed = { id: provider.id, name: String(provider.name ?? provider.id), kind: provider.kind, baseUrl: provider.baseUrl };
+	return typeof provider.apiKey === "string" && provider.apiKey ? { ...parsed, apiKey: provider.apiKey } : parsed;
+}
+
+// The first plugin version wrote one provider per catalog id and only the addresses that differed.
+function listLegacyProviders(parsed) {
+	const baseUrlsByProviderId = { ...parsed.baseUrlsByProviderId };
+	const providerIds = new Set(["omlx", ...Object.values({ ...parsed.providerIdsByModel })]);
+	return [...providerIds]
+		.filter((id) => providerKinds.some((candidate) => candidate.kind === id))
+		.map((id) => ({ id, name: getProviderKind(id).name, kind: id, baseUrl: baseUrlsByProviderId[id] ?? getProviderKind(id).baseUrl }));
+}
+
+export function parseProviderRoutes(text) {
+	const parsed = JSON.parse(text);
+	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(parseProvider).filter(Boolean) : listLegacyProviders(parsed ?? {});
+	const isDefaultKnown = providers.some((provider) => provider.id === parsed?.defaultProviderId);
+	return {
+		providers,
+		defaultProviderId: isDefaultKnown ? parsed.defaultProviderId : providers[0]?.id,
+		providerIdsByModel: { ...parsed?.providerIdsByModel },
+	};
+}
+
+export function serialiseProviderRoutes(routes) {
+	return `${JSON.stringify(routes, null, "\t")}\n`;
+}
+
+export function isClaudeModel(model) {
+	return model === undefined || model.startsWith("claude");
+}
+
+export function findProvider(routes, providerId) {
+	return routes.providers.find((provider) => provider.id === providerId);
+}
+
+export function getProvider(routes, providerId) {
+	const provider = findProvider(routes, providerId);
+	if (!provider) throw new Error(`nie ma providera ${providerId}`);
+	return provider;
+}
+
+export function getProviderForModel(routes, model) {
+	const provider = findProvider(routes, routes.providerIdsByModel[model]) ?? findProvider(routes, routes.defaultProviderId);
+	if (!provider) throw new Error(`model ${model} nie ma providera, a domyślnego providera nie ustawiono`);
+	return provider;
+}
+
+export function listRoutedProviders(routes) {
+	const providerIds = new Set([routes.defaultProviderId, ...Object.values(routes.providerIdsByModel)]);
+	return routes.providers.filter((provider) => providerIds.has(provider.id));
+}
+
+export function addModelRoute(routes, { providerId, model }) {
+	getProvider(routes, providerId);
+	return { ...routes, providerIdsByModel: { ...routes.providerIdsByModel, [model]: providerId } };
+}
+
+export function removeModelRoute(routes, model) {
+	const providerIdsByModel = { ...routes.providerIdsByModel };
+	delete providerIdsByModel[model];
+	return { ...routes, providerIdsByModel };
+}
+
+export function parseProviderBaseUrl(text) {
+	let url;
+	try {
+		url = new URL(text.trim());
+	} catch {
+		throw new Error(`„${text}” nie jest adresem, na przykład http://127.0.0.1:11434`);
+	}
+	if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`adres musi zaczynać się od http:// albo https://`);
+	return url.href.replace(/\/$/, "");
+}
+
+function createProviderId(routes, kind) {
+	const takenIds = new Set(routes.providers.map((provider) => provider.id));
+	if (!takenIds.has(kind)) return kind;
+	let suffix = 2;
+	while (takenIds.has(`${kind}-${suffix}`)) suffix += 1;
+	return `${kind}-${suffix}`;
+}
+
+export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
+	const providerKind = getProviderKind(kind);
+	const trimmedName = name?.trim() || providerKind.name;
+	if (routes.providers.some((provider) => provider.name === trimmedName)) throw new Error(`provider o nazwie „${trimmedName}” już jest`);
+	const provider = { id: createProviderId(routes, kind), name: trimmedName, kind, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
+	if (apiKey?.trim() && providerKind.apiKeySource === "routes") provider.apiKey = apiKey.trim();
+	return {
+		...routes,
+		providers: [...routes.providers, provider],
+		defaultProviderId: routes.defaultProviderId ?? provider.id,
+	};
+}
+
+export function listModelsRoutedTo(routes, providerId) {
+	return Object.entries(routes.providerIdsByModel)
+		.filter(([, routedProviderId]) => routedProviderId === providerId)
+		.map(([model]) => model);
+}
+
+export function removeProvider(routes, providerId) {
+	getProvider(routes, providerId);
+	if (providerId === routes.defaultProviderId) throw new Error("domyślnego providera nie da się usunąć: najpierw ustaw jako domyślny innego");
+	const providerIdsByModel = Object.fromEntries(
+		Object.entries(routes.providerIdsByModel).filter(([, routedProviderId]) => routedProviderId !== providerId),
+	);
+	return { ...routes, providers: routes.providers.filter((provider) => provider.id !== providerId), providerIdsByModel };
+}
+
+export function setDefaultProvider(routes, providerId) {
+	getProvider(routes, providerId);
+	return { ...routes, defaultProviderId: providerId };
+}
+
+export function findProviderApiKey(provider, homeDir) {
+	if (provider.apiKey) return provider.apiKey;
+	if (getProviderKind(provider.kind).apiKeySource !== "omlx-settings") return undefined;
+	const settingsPath = join(homeDir, ".omlx", "settings.json");
+	const apiKey = JSON.parse(readFileSync(settingsPath, "utf8"))?.auth?.api_key;
+	if (!apiKey) throw new Error(`no auth.api_key in ${settingsPath}`);
+	return apiKey;
+}

@@ -1,10 +1,10 @@
 {
 	"manifestVersion": 2,
 	"execution": "trusted-worker",
-	"id": "claude-usage-bars",
-	"name": "Claude usage bars",
-	"version": "0.2.0",
-	"description": "Router health icon and two status bar bars: how much of the Claude 5-hour and weekly limits is used, with a marker for how much of each window has passed. Starts claude-router through launchd when it does not answer.",
+	"id": "claude-router",
+	"name": "Claude router",
+	"version": "0.4.0",
+	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. The status bar shows router health and the Claude 5-hour and weekly limits.",
 	"author": {
 		"name": "Marcin Rogalski"
 	},
@@ -12,8 +12,40 @@
 		"orca": ">=1.4.248"
 	},
 	"main": "main.mjs",
-	"capabilities": [],
+	"capabilities": [
+		{
+			"kind": "settings:own"
+		},
+		{
+			"kind": "storage:own"
+		}
+	],
 	"contributes": {
+		"panels": [
+			{
+				"id": "models",
+				"title": "Claude router",
+				"icon": "bot",
+				"entry": "models-panel.jsx",
+				"ui": "components"
+			}
+		],
+		"commands": [
+			{
+				"id": "restart-router",
+				"title": "Claude router: uruchom router ponownie"
+			}
+		],
+		"settings": [
+			{
+				"key": "nodePath",
+				"title": "Ścieżka do node",
+				"type": "string",
+				"default": "",
+				"placeholder": "/Users/…/.nvm/versions/node/v26.8.1/bin/node",
+				"description": "Node, którym launchd uruchamia router. Puste: ścieżka z obecnego pliku launchd."
+			}
+		],
 		"statusBarItems": [
 			{
 				"id": "router-health",
