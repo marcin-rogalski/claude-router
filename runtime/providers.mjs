@@ -35,15 +35,22 @@ function listLegacyProviders(parsed) {
 		.map((id) => ({ id, name: getProviderKind(id).name, kind: id, baseUrl: baseUrlsByProviderId[id] ?? getProviderKind(id).baseUrl }));
 }
 
+function parseHaikuRoute(haikuRoute, providers) {
+	if (typeof haikuRoute?.model !== "string" || !providers.some((provider) => provider.id === haikuRoute.providerId)) return undefined;
+	return { providerId: haikuRoute.providerId, model: haikuRoute.model };
+}
+
 export function parseProviderRoutes(text) {
 	const parsed = JSON.parse(text);
 	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(parseProvider).filter(Boolean) : listLegacyProviders(parsed ?? {});
 	const isDefaultKnown = providers.some((provider) => provider.id === parsed?.defaultProviderId);
-	return {
+	const routes = {
 		providers,
 		defaultProviderId: isDefaultKnown ? parsed.defaultProviderId : providers[0]?.id,
 		providerIdsByModel: { ...parsed?.providerIdsByModel },
 	};
+	const haikuRoute = parseHaikuRoute(parsed?.haikuRoute, providers);
+	return haikuRoute ? { ...routes, haikuRoute } : routes;
 }
 
 export function serialiseProviderRoutes(routes) {
@@ -52,6 +59,28 @@ export function serialiseProviderRoutes(routes) {
 
 export function isClaudeModel(model) {
 	return model === undefined || model.startsWith("claude");
+}
+
+// Claude Code asks for its small model by a Claude Haiku name when no haiku override is set.
+export function isClaudeHaikuModel(model) {
+	return typeof model === "string" && model.startsWith("claude") && model.includes("haiku");
+}
+
+export function findLocalTarget(routes, model) {
+	if (isClaudeHaikuModel(model) && routes.haikuRoute) {
+		return { provider: getProvider(routes, routes.haikuRoute.providerId), model: routes.haikuRoute.model };
+	}
+	if (isClaudeModel(model)) return undefined;
+	return { provider: getProviderForModel(routes, model), model };
+}
+
+export function setHaikuRoute(routes, haikuRoute) {
+	const rest = { ...routes };
+	delete rest.haikuRoute;
+	if (!haikuRoute) return rest;
+	if (isClaudeModel(haikuRoute.model)) throw new Error(`model ${haikuRoute.model} zaczyna się od „claude”, więc haiku zostałby u Anthropic`);
+	getProvider(routes, haikuRoute.providerId);
+	return { ...rest, haikuRoute: { providerId: haikuRoute.providerId, model: haikuRoute.model } };
 }
 
 export function findProvider(routes, providerId) {
@@ -71,7 +100,7 @@ export function getProviderForModel(routes, model) {
 }
 
 export function listRoutedProviders(routes) {
-	const providerIds = new Set([routes.defaultProviderId, ...Object.values(routes.providerIdsByModel)]);
+	const providerIds = new Set([routes.defaultProviderId, routes.haikuRoute?.providerId, ...Object.values(routes.providerIdsByModel)]);
 	return routes.providers.filter((provider) => providerIds.has(provider.id));
 }
 
@@ -130,7 +159,8 @@ export function removeProvider(routes, providerId) {
 	const providerIdsByModel = Object.fromEntries(
 		Object.entries(routes.providerIdsByModel).filter(([, routedProviderId]) => routedProviderId !== providerId),
 	);
-	return { ...routes, providers: routes.providers.filter((provider) => provider.id !== providerId), providerIdsByModel };
+	const remaining = { ...routes, providers: routes.providers.filter((provider) => provider.id !== providerId), providerIdsByModel };
+	return routes.haikuRoute?.providerId === providerId ? setHaikuRoute(remaining, undefined) : remaining;
 }
 
 export function setDefaultProvider(routes, providerId) {

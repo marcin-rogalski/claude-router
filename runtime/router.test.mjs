@@ -77,7 +77,7 @@ function saveRoutes(providerIdsByModel, lmstudioPort = lmstudio.port) {
 		{ id: "lmstudio", name: "LM Studio", kind: "lmstudio", baseUrl: `http://127.0.0.1:${lmstudioPort}` },
 		{ id: "keyed", name: "Keyed", kind: "compatible", baseUrl: `http://127.0.0.1:${lmstudio.port}`, apiKey: "own-provider-key" },
 	];
-	const routes = { providers, defaultProviderId: "omlx", providerIdsByModel };
+	const routes = { providers, defaultProviderId: "omlx", providerIdsByModel, haikuRoute: { providerId: "lmstudio", model: "local-coder" } };
 	writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify(routes));
 }
 
@@ -125,6 +125,14 @@ test("a provider with its own key receives that key and not the Anthropic one", 
 	assert.equal(received.headers.authorization, "Bearer own-provider-key");
 	assert.equal(received.headers["x-api-key"], undefined);
 	saveRoutes({ "local-coder": "lmstudio" });
+});
+
+test("Claude Haiku reaches the chosen local model under that model's name", async () => {
+	await sendRequest(routerPort, { body: { model: "claude-haiku-5-5", messages: [] } });
+	const received = lmstudio.requests.at(-1);
+	assert.equal(JSON.parse(received.body).model, "local-coder");
+	assert.equal(received.headers.authorization, undefined);
+	assert.equal(received.headers["x-api-key"], undefined);
 });
 
 test("a route saved while the router runs applies to the next request", async () => {

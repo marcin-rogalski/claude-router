@@ -56,10 +56,14 @@ function createOmlxFetch({ isAdminUp = true } = {}) {
 	return { fetch, requests };
 }
 
-test("oMLX models that cannot chat are marked from its admin API", async () => {
+test("oMLX helper models are left out and speech and embeddings cannot chat", async () => {
 	const { fetch, requests } = createOmlxFetch();
 	const models = await fetchProviderModels(omlx, { apiKey: "k", fetch });
-	assert.deepEqual(models.filter((model) => model.canChat).map((model) => model.id), ["chat"]);
+	assert.deepEqual(models, [
+		{ id: "chat", canChat: true },
+		{ id: "vectors", canChat: false },
+		{ id: "voice", canChat: false },
+	]);
 	assert.equal(requests.at(-1).cookie, "session=abc");
 });
 

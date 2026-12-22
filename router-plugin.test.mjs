@@ -194,7 +194,7 @@ test("the model list names each provider's models, the pinned ones and the haiku
 			{ id: "whisper", canChat: false },
 		]);
 		assert.deepEqual(list.pinnedModels.map((pinned) => [pinned.model, pinned.providerName]), [["Muse-Glimmer", "oMLX"]]);
-		assert.equal(list.haikuModel, "Qwen4-35B-A3B-oQ6e-mtp");
+		assert.deepEqual([list.orcaHaikuModel, list.haikuRoute], ["Qwen4-35B-A3B-oQ6e-mtp", null]);
 		assert.equal(list.isRestartPending, true);
 		assert.equal(typeof list.refreshedAtMs, "number");
 	});
@@ -273,6 +273,18 @@ test("checking a new provider counts its models or names why it does not answer"
 	});
 	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
 		assert.deepEqual(await worker.request("providers.check", { kind: "ollama", baseUrl: "http://127.0.0.1:11434" }), { modelCount: 2 });
+	});
+});
+
+test("the haiku model chosen in the panel is saved for the router and can go back to Claude", async () => {
+	const { homeDir, paths } = createHome();
+	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
+		await worker.request("providers.add", ollamaInput);
+		const config = await worker.request("haiku.set", { providerId: "ollama", model: "qwen3" });
+		assert.deepEqual(config.haikuRoute, { providerId: "ollama", model: "qwen3" });
+		assert.deepEqual(readRoutes(paths).haikuRoute, { providerId: "ollama", model: "qwen3" });
+		assert.equal((await worker.request("haiku.set", {})).haikuRoute, null);
+		assert.equal(readRoutes(paths).haikuRoute, undefined);
 	});
 });
 

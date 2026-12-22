@@ -25,8 +25,12 @@ export async function fetchProviderModelIds(provider, { apiKey, fetch }) {
 		.sort((left, right) => left.localeCompare(right));
 }
 
-// Only the oMLX admin API says which models cannot chat: speech, embeddings and speculative drafts.
-async function fetchOmlxNonChatModelIds(provider, { apiKey, fetch }) {
+function isOmlxHelper(model) {
+	return model?.is_helper === true || model?.is_dflash_draft === true;
+}
+
+// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings.
+async function fetchOmlxModelKinds(provider, { apiKey, fetch }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -41,22 +45,21 @@ async function fetchOmlxNonChatModelIds(provider, { apiKey, fetch }) {
 	});
 	if (!response.ok) throw new Error(`oMLX admin models answered ${response.status}`);
 	const models = (await response.json())?.models ?? [];
-	return new Set(
-		models
-			.filter((model) => nonChatEngineTypes.has(model?.engine_type) || model?.is_helper === true || model?.is_dflash_draft === true)
-			.map((model) => model.id),
-	);
+	return {
+		helperIds: new Set(models.filter(isOmlxHelper).map((model) => model.id)),
+		nonChatIds: new Set(models.filter((model) => nonChatEngineTypes.has(model?.engine_type)).map((model) => model.id)),
+	};
 }
 
 export async function fetchProviderModels(provider, { apiKey, fetch }) {
 	const ids = await fetchProviderModelIds(provider, { apiKey, fetch });
-	let nonChatModelIds = new Set();
+	let kinds = { helperIds: new Set(), nonChatIds: new Set() };
 	if (provider.kind === "omlx" && apiKey) {
 		try {
-			nonChatModelIds = await fetchOmlxNonChatModelIds(provider, { apiKey, fetch });
+			kinds = await fetchOmlxModelKinds(provider, { apiKey, fetch });
 		} catch (error) {
 			console.error(`claude-router: cannot read oMLX model kinds: ${error.message}`);
 		}
 	}
-	return ids.map((id) => ({ id, canChat: !nonChatModelIds.has(id) }));
+	return ids.filter((id) => !kinds.helperIds.has(id)).map((id) => ({ id, canChat: !kinds.nonChatIds.has(id) }));
 }

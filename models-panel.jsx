@@ -38,6 +38,7 @@ const actionError = atom(null);
 const busyTextByModel = atom({});
 const busyProviderId = atom(null);
 const isRestarting = atom(false);
+const isHaikuSaving = atom(false);
 const providerIdPendingRemoval = atom(null);
 const selectedTab = atom("selectedTab", "models", { persist: "plugin" });
 const query = atom("");
@@ -121,6 +122,20 @@ async function changeProvider(providerId, requestName, failureTitle) {
 	set(busyProviderId, null);
 	set(providerIdPendingRemoval, null);
 	if (isChanged && requestName === "providers.remove") void refreshModels();
+}
+
+const claudeHaikuValue = "claude";
+
+function createHaikuValue(haikuRoute) {
+	return haikuRoute ? `${haikuRoute.providerId}|${haikuRoute.model}` : claudeHaikuValue;
+}
+
+async function chooseHaiku(value) {
+	const separatorIndex = value.indexOf("|");
+	const input = value === claudeHaikuValue ? {} : { providerId: value.slice(0, separatorIndex), model: value.slice(separatorIndex + 1) };
+	set(isHaikuSaving, true);
+	await runAction("Nie udało się zmienić modelu haiku", () => plugin.request("haiku.set", input));
+	set(isHaikuSaving, false);
 }
 
 async function restartRouter() {
@@ -242,6 +257,45 @@ function UnreachableProvidersCallout({ providers, catalogsByProviderId }) {
 	);
 }
 
+function listHaikuOptions(currentConfig, currentCatalogs) {
+	const options = [{ value: claudeHaikuValue, label: "Claude Haiku (Anthropic)" }];
+	for (const provider of currentConfig.providers) {
+		const catalog = (currentCatalogs ?? []).find((candidate) => candidate.providerId === provider.id);
+		for (const model of catalog?.models ?? []) {
+			if (model.canChat) options.push({ value: `${provider.id}|${model.id}`, label: `${model.id} (${provider.name})` });
+		}
+	}
+	const currentValue = createHaikuValue(currentConfig.haikuRoute);
+	if (!options.some((option) => option.value === currentValue)) {
+		options.push({ value: currentValue, label: `${currentConfig.haikuRoute.model} (nie odpowiada)` });
+	}
+	return options;
+}
+
+function HaikuPicker({ currentConfig }) {
+	const orcaHaikuModel = currentConfig.orcaHaikuModel;
+	return (
+		<Stack gap="xs">
+			<Select
+				label="Haiku"
+				value={createHaikuValue(currentConfig.haikuRoute)}
+				options={listHaikuOptions(currentConfig, read(catalogs))}
+				disabled={read(isHaikuSaving)}
+				onChange={chooseHaiku}
+			/>
+			{orcaHaikuModel ? (
+				<Callout tone="warning" title={`Haiku ustawia teraz Orca: ${orcaHaikuModel}`}>
+					Orca podaje agentom Claude zmienną ANTHROPIC_DEFAULT_HAIKU_MODEL, więc Claude Code pyta wprost o ten model i wybór powyżej nie działa. Usuń tę zmienną w ustawieniach Orca, a router weźmie model haiku stąd.
+				</Callout>
+			) : (
+				<Text size="xs" muted>
+					Claude Code pyta o Claude Haiku przy drobnych zadaniach. Router wyśle je do wybranego tu modelu.
+				</Text>
+			)}
+		</Stack>
+	);
+}
+
 function ModelsTab({ currentConfig }) {
 	const currentCatalogs = read(catalogs);
 	const busyTexts = read(busyTextByModel);
@@ -266,9 +320,12 @@ function ModelsTab({ currentConfig }) {
 		.filter((group) => group.chatModels.length > 0 || group.otherModels.length > 0);
 	const availableCount = visibleGroups.reduce((total, group) => total + group.chatModels.length, 0);
 	const otherModels = visibleGroups.flatMap((group) => group.otherModels.map((model) => ({ model, provider: group.provider })));
-	const isHaiku = (model) => model === currentConfig.haikuModel;
+	const haikuModel = currentConfig.orcaHaikuModel ?? currentConfig.haikuRoute?.model;
+	const isHaiku = (model) => model === haikuModel;
 	return (
 		<Stack gap="md">
+			<HaikuPicker currentConfig={currentConfig} />
+			<Separator />
 			<Input label="Szukaj modelu" labelHidden type="search" placeholder="Szukaj modelu" value={read(query)} onChange={(value) => set(query, value)} />
 			<UnreachableProvidersCallout providers={currentConfig.providers} catalogsByProviderId={catalogsByProviderId} />
 			<Stack gap="xs">
@@ -322,7 +379,7 @@ function ModelsTab({ currentConfig }) {
 					))}
 			</Stack>
 			{otherModels.length > 0 ? (
-				<Collapsible title={`Bez czatu: mowa, embedding, drafty · ${otherModels.length}`}>
+				<Collapsible title={`Bez czatu: mowa, embedding · ${otherModels.length}`}>
 					<Stack gap="none">
 						{otherModels.map(({ model, provider }) => (
 							<ModelRow key={`${provider.id}/${model.id}`} model={model.id} name={model.id} detail={provider.name} isMuted />
@@ -390,7 +447,7 @@ function ProviderCard({ provider, catalog, pinnedModels }) {
 						variant="ghost"
 						size="sm"
 						label={`Ustaw ${provider.name} jako domyślny`}
-						tooltip="Ustaw jako domyślny: dostanie modele bez przypięcia, na przykład haiku"
+						tooltip="Ustaw jako domyślny: dostanie modele bez przypięcia"
 						disabled={isBusy}
 						onPress={() => changeProvider(provider.id, "providers.setDefault", `Nie udało się ustawić ${provider.name} jako domyślnego`)}
 					/>
@@ -556,7 +613,7 @@ function ProvidersTab({ currentConfig }) {
 			)}
 			<NewProviderForm currentConfig={currentConfig} />
 			<Text size="xs" muted>
-				Model bez przypięcia, na przykład haiku, idzie do providera domyślnego.
+				Model bez przypięcia idzie do providera domyślnego.
 			</Text>
 		</Stack>
 	);

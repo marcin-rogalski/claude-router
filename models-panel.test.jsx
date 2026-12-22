@@ -13,10 +13,10 @@ const ollama = { id: "ollama", name: "Ollama", kind: "ollama", baseUrl: "http://
 const glimmer = { model: "Muse-Glimmer", label: "Glimmer 1.5 (lokalny)", providerId: "omlx", providerName: "oMLX" };
 const gemma = { model: "gemma4:31b", label: "gemma4:31b (Ollama)", providerId: "ollama", providerName: "Ollama" };
 
-function createWorkerStub({ isOllamaUp = true, isRestartPending = false, failingRequest } = {}) {
+function createWorkerStub({ isOllamaUp = true, isRestartPending = false, failingRequest, orcaHaikuModel = null } = {}) {
 	const requests = [];
-	const state = { providers: [omlx, ollama], pinnedModels: [glimmer, gemma], isRestartPending };
-	const getConfig = () => ({ ...state, providerKinds, haikuModel: "Qwen4-35B-A3B-oQ6e-mtp" });
+	const state = { providers: [omlx, ollama], pinnedModels: [glimmer, gemma], isRestartPending, haikuRoute: { providerId: "omlx", model: "Qwen4-35B-A3B-oQ6e-mtp" } };
+	const getConfig = () => ({ ...state, providerKinds, orcaHaikuModel });
 	const catalogs = () => [
 		{
 			providerId: "omlx",
@@ -54,6 +54,10 @@ function createWorkerStub({ isOllamaUp = true, isRestartPending = false, failing
 		},
 		"providers.setDefault": ({ providerId }) => {
 			state.providers = state.providers.map((provider) => ({ ...provider, isDefault: provider.id === providerId }));
+			return getConfig();
+		},
+		"haiku.set": ({ providerId, model }) => {
+			state.haikuRoute = model ? { providerId, model } : null;
 			return getConfig();
 		},
 		"router.restart": () => {
@@ -100,15 +104,36 @@ test("pinned models come first, then the rest grouped by provider", async () => 
 	});
 });
 
-test("the model Orca uses as haiku carries a haiku badge", async () => {
+test("the haiku model carries a haiku badge", async () => {
 	await runWithPanel({}, async ({ view }) => {
 		assert.ok(view.find({ type: "Badge", text: "haiku" }));
 	});
 });
 
+test("choosing a haiku model sends it with its provider and Claude Haiku clears it", async () => {
+	await runWithPanel({}, async ({ view, requests }) => {
+		assert.equal(view.valueOf({ label: "Haiku" }), "omlx|Qwen4-35B-A3B-oQ6e-mtp");
+		await view.select({ label: "Haiku" }, "ollama|gemma4:31b");
+		assert.deepEqual(requests.at(-1), { name: "haiku.set", input: { providerId: "ollama", model: "gemma4:31b" } });
+		assert.ok(view.find({ type: "Badge", text: "haiku" }));
+		await view.select({ label: "Haiku" }, "claude");
+		assert.deepEqual(requests.at(-1), { name: "haiku.set", input: {} });
+		assert.equal(view.find({ type: "Badge", text: "haiku" }), null);
+	});
+});
+
+test("a haiku model set by Orca is named, with what to change to use the panel's choice", async () => {
+	await runWithPanel({ orcaHaikuModel: "Qwen4-35B-A3B-oQ6e-mtp" }, async ({ view }) => {
+		assert.ok(view.find({ type: "Callout", text: /Haiku ustawia teraz Orca: Qwen4-35B-A3B-oQ6e-mtp.*ANTHROPIC_DEFAULT_HAIKU_MODEL/s }));
+	});
+	await runWithPanel({}, async ({ view }) => {
+		assert.equal(view.find({ type: "Callout", text: /Haiku ustawia teraz Orca/ }), null);
+	});
+});
+
 test("models that cannot chat sit apart and cannot be pinned", async () => {
 	await runWithPanel({}, async ({ view }) => {
-		assert.ok(view.find({ type: "Collapsible", text: /Bez czatu: mowa, embedding, drafty · 1/ }));
+		assert.ok(view.find({ type: "Collapsible", text: /Bez czatu: mowa, embedding · 1/ }));
 		assert.equal(view.find({ label: "Przypnij whisper-large-v3" }), null);
 	});
 });

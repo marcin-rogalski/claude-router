@@ -10,6 +10,7 @@ import {
 	providerKinds,
 	removeProvider,
 	setDefaultProvider,
+	setHaikuRoute,
 } from "./runtime/providers.mjs";
 
 function getApiKeySource(provider) {
@@ -30,7 +31,8 @@ async function getModelsConfig(paths, homeDir, router) {
 		})),
 		providerKinds,
 		pinnedModels: listPinnedModels(paths),
-		haikuModel: await findHaikuModel(getOrcaProfileDatabasePath(homeDir)),
+		haikuRoute: routes.haikuRoute ?? null,
+		orcaHaikuModel: (await findHaikuModel(getOrcaProfileDatabasePath(homeDir))) ?? null,
 		isRestartPending: router.isRestartPending(),
 	};
 }
@@ -85,6 +87,12 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 
 	orca.panels.handle("providers.setDefault", async ({ providerId }) => {
 		saveProviderRoutes(paths, setDefaultProvider(getProviderRoutes(paths), providerId));
+		return getConfig();
+	});
+
+	orca.panels.handle("haiku.set", async ({ providerId, model } = {}) => {
+		const haikuRoute = model ? { providerId, model } : undefined;
+		saveProviderRoutes(paths, setHaikuRoute(getProviderRoutes(paths), haikuRoute));
 		return getConfig();
 	});
 

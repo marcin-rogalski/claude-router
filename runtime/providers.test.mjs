@@ -7,6 +7,7 @@ import {
 	addModelRoute,
 	addProvider,
 	createDefaultProviderRoutes,
+	findLocalTarget,
 	findProviderApiKey,
 	getProvider,
 	getProviderForModel,
@@ -18,6 +19,7 @@ import {
 	removeProvider,
 	serialiseProviderRoutes,
 	setDefaultProvider,
+	setHaikuRoute,
 } from "./providers.mjs";
 
 function createRoutesWithOllama() {
@@ -124,4 +126,23 @@ test("oMLX reads its key from the oMLX settings, others use their own key or non
 	assert.equal(findProviderApiKey(getProvider(routes, "omlx"), homeDir), "test-key");
 	assert.equal(findProviderApiKey(getProvider(routes, "ollama"), homeDir), undefined);
 	assert.equal(findProviderApiKey(getProvider(routes, "lmstudio"), homeDir), "own-key");
+});
+
+test("Claude Haiku goes to the chosen local model, other Claude models stay with Anthropic", () => {
+	const routes = setHaikuRoute(createRoutesWithOllama(), { providerId: "ollama", model: "qwen3" });
+	const target = findLocalTarget(routes, "claude-haiku-5-5");
+	assert.deepEqual([target.provider.id, target.model], ["ollama", "qwen3"]);
+	assert.equal(findLocalTarget(routes, "claude-opus-5-5"), undefined);
+	assert.equal(findLocalTarget(createRoutesWithOllama(), "claude-haiku-5-5"), undefined);
+	assert.equal(findLocalTarget(routes, "Qwen4").provider.id, "omlx");
+});
+
+test("the haiku route survives saving, needs a local model and goes with its provider", () => {
+	const routes = setHaikuRoute(createRoutesWithOllama(), { providerId: "ollama", model: "qwen3" });
+	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(routes)).haikuRoute, { providerId: "ollama", model: "qwen3" });
+	assert.deepEqual(listRoutedProviders(routes).map((provider) => provider.id), ["omlx", "ollama"]);
+	assert.equal(removeProvider(routes, "ollama").haikuRoute, undefined);
+	assert.equal(setHaikuRoute(routes, undefined).haikuRoute, undefined);
+	assert.throws(() => setHaikuRoute(routes, { providerId: "ollama", model: "claude-haiku-5-5" }), /Anthropic/);
+	assert.throws(() => setHaikuRoute(routes, { providerId: "gone", model: "m" }), /nie ma providera/);
 });

@@ -6,9 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	createDefaultProviderRoutes,
+	findLocalTarget,
 	findProviderApiKey,
-	getProviderForModel,
-	isClaudeModel,
 	listRoutedProviders,
 	parseProviderRoutes,
 } from "./providers.mjs";
@@ -140,15 +139,22 @@ function createProviderRequestOptions(provider, path) {
 	};
 }
 
-function forwardRequest(request, response, body, model) {
+function replaceRequestedModel(body, model) {
+	return Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8")), model }));
+}
+
+function forwardRequest(request, response, originalBody, model) {
 	const headers = listForwardedHeaders(request.headers);
 	let transport;
 	let options;
+	let body = originalBody;
 	let target = "anthropic";
-	const isLocal = !isClaudeModel(model);
+	const localTarget = findLocalTarget(findProviderRoutes(), model);
+	const isLocal = localTarget !== undefined;
 	if (isLocal) {
-		const provider = getProviderForModel(findProviderRoutes(), model);
-		target = provider.id;
+		const { provider } = localTarget;
+		target = localTarget.model === model ? provider.id : `${provider.id} as ${localTarget.model}`;
+		if (localTarget.model !== model) body = replaceRequestedModel(originalBody, localTarget.model);
 		const apiKey = findProviderApiKey(provider, homedir());
 		// The Anthropic credential must never reach a local provider.
 		delete headers["x-api-key"];
@@ -165,7 +171,7 @@ function forwardRequest(request, response, body, model) {
 	const upstream = transport.request(
 		{ ...options, method: request.method, headers },
 		(upstreamResponse) => {
-			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(model));
+			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
 			else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
 			upstreamResponse.pipe(response);
