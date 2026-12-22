@@ -104,6 +104,9 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 			changeConfig(getModelRowKey(model), translate("store.pinFailed", { model }), claudeSettingsHint, () => admin.pinModel(providerId, model)),
 		unpinModel: (model: string) =>
 			changeConfig(getModelRowKey(model), translate("store.unpinFailed", { model }), claudeSettingsHint, () => admin.unpinModel(model)),
+		async renameModel(providerId: string, model: string, name: string) {
+			change({ config: await admin.renameModel(providerId, model, name) });
+		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
 		setDefaultProvider: (providerId: string, name: string) =>

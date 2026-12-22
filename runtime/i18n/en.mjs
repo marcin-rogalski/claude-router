@@ -31,6 +31,7 @@ export const en = {
 	"models.loadingCatalogs": "Loading models from the providers…",
 	"models.allPinned": "Every model is pinned, or the providers have no others.",
 	"models.nothingPinned": "Nothing is pinned. Pin a model from the list below and it appears in /model.",
+	"models.rename": "Rename",
 	"models.haikuUnlisted": "Haiku goes to {model}, which is not in the list right now. Start its provider or restore Anthropic.",
 	"models.restoreHaikuButton": "Restore haiku",
 
@@ -81,6 +82,12 @@ export const en = {
 	"dialog.saveFailed": "Could not save {name}",
 	"dialog.saveAdvice": "Check the name and address, then try again.",
 	"dialog.save": "Save",
+	"dialog.renameTitle": "Rename model",
+	"dialog.renameDescription": "Only the lists show this name. Requests still use the model ID {model}.",
+	"dialog.modelName": "Name",
+	"dialog.modelNameResetHint": "An empty name gives the default name back.",
+	"dialog.resetName": "Reset to default",
+	"dialog.renameFailed": "Could not save the name: {error}. Try again.",
 	"dialog.add": "Add",
 
 	"removal.title": "Remove {provider}?",

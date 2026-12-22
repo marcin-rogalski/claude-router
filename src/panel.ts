@@ -1,5 +1,7 @@
 import { createIconButton, createTabs } from "orca-plugin-ui";
 import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
+import { calculateDefaultModelName, getModelName } from "../model-names.mjs";
+import { openRenameModelDialog } from "./rename-model-dialog.ts";
 import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
 import { createModelsView } from "./models-view.ts";
@@ -78,7 +80,19 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const { config } = store.getState();
 		if (config) openProviderDialog(translate, config, provider, store, () => restoreFocus(content, { row: getProviderRowKey(provider.id), action: "edit" }));
 	};
+	const openRenameDialog = (rowKey: string, providerId: string, model: string) => {
+		const { config } = store.getState();
+		if (!config) return;
+		const name = getModelName(config.modelNames, providerId, model);
+		openRenameModelDialog(
+			translate,
+			{ id: model, name, defaultName: calculateDefaultModelName(model) },
+			{ renameModel: (newName) => store.renameModel(providerId, model, newName) },
+			() => restoreFocus(content, { row: rowKey, action: "rename" }),
+		);
+	};
 	const modelsActions = {
+		openRenameModelDialog: openRenameDialog,
 		pinModel: (providerId: string, model: string) => void store.pinModel(providerId, model),
 		unpinModel: (model: string) => void store.unpinModel(model),
 		routeHaikuTo: (rowKey: string, haikuRoute: { providerId: string; model: string }) => void store.setHaikuRoute(rowKey, haikuRoute),
@@ -90,7 +104,8 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		openEditProviderDialog: openEditDialog,
 		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
 		requestProviderRemoval(provider: { id: string; name: string }) {
-			const pinnedModels = (store.getState().config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => pinned.model);
+			const { config } = store.getState();
+			const pinnedModels = (config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => getModelName(config!.modelNames, provider.id, pinned.model));
 			if (pinnedModels.length === 0) return void store.removeProvider(provider.id, provider.name);
 			openConfirmRemovalDialog(
 				translate,

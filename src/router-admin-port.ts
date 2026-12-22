@@ -5,6 +5,8 @@ export type RouterAdminPort = {
 	getRouterState(): Promise<RouterState>;
 	pinModel(providerId: string, model: string): Promise<RouterConfig>;
 	unpinModel(model: string): Promise<RouterConfig>;
+	/** An empty name gives the model its default name back. */
+	renameModel(providerId: string, model: string, name: string): Promise<RouterConfig>;
 	checkProvider(provider: ProviderCheck): Promise<{ modelCount: number }>;
 	addProvider(provider: NewProvider): Promise<RouterConfig>;
 	updateProvider(provider: UpdatedProvider): Promise<RouterConfig>;
