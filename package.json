@@ -2,11 +2,20 @@
 	"name": "claude-router",
 	"version": "0.5.2",
 	"private": true,
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/marcin-rogalski/claude-router.git"
+	},
+	"engines": {
+		"node": ">=22.18"
+	},
 	"type": "module",
 	"scripts": {
 		"build": "node build.mjs",
 		"typecheck": "tsc --noEmit",
-		"test": "orca plugin test ."
+		"test": "orca plugin test .",
+		"test:node": "node --test $(grep -L 'orca/testing' $(git ls-files '*.test.mjs'))"
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0",

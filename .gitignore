@@ -2,3 +2,8 @@ node_modules/
 .orca/
 runtime/usage.json
 runtime/provider-routes.json
+.DS_Store
+*.log
+.env
+.env.*
+test-results/
