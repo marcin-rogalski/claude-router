@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { after } from "node:test";
 import { test } from "orca/testing";
 import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.mjs";
@@ -1011,5 +1011,27 @@ test("a name that cannot be saved says why in the dialog, which stays open and c
 		await dialog.getByRole("alert").getByText("Nie udało się zapisać nazwy: storage unavailable. Spróbuj jeszcze raz.").waitFor();
 		assert.equal(await dialog.getByRole("button", { name: "Zapisz" }).isEnabled(), true);
 		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Glimmer", "the typed name stays");
+	});
+});
+
+const getPickerLabels = (paths) => JSON.parse(readFileSync(paths.claudeSettingsPath, "utf8")).modelPicker.options.map((option) => [option.model, option.label]);
+
+test("a pin takes its picker label from the model's chosen name, and a rename and a reset change it", async () => {
+	await runWithPanel({ modelNames: { omlx: { [museId]: "Glimmer" } } }, {}, async ({ page, paths }) => {
+		await pressRowAction(page, "Glimmer", "Przypnij");
+		await eventually(() => assert.deepEqual(getPickerLabels(paths).at(-1), [museId, "Glimmer (oMLX)"]));
+
+		await pressRowAction(page, qwen, "Zmień nazwę");
+		const dialog = page.getByRole("dialog", { name: "Zmień nazwę modelu" });
+		await dialog.getByLabel("Nazwa").fill("Qwen duży");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		await eventually(() => assert.deepEqual(getPickerLabels(paths)[0], [qwenId, "Qwen duży (oMLX)"]));
+
+		await pressRowAction(page, "Qwen duży", "Zmień nazwę");
+		await dialog.getByRole("button", { name: "Przywróć domyślną" }).click();
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		await eventually(() => assert.deepEqual(getPickerLabels(paths)[0], [qwenId, "Qwen4 35B (oMLX)"]));
 	});
 });

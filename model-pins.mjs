@@ -1,5 +1,6 @@
 import { findFileText, saveFileAtomically } from "./file-store.mjs";
-import { addModelPickerOption, listModelPickerOptions, removeModelPickerOption } from "./model-picker.mjs";
+import { addModelPickerOption, listModelPickerOptions, removeModelPickerOption, setModelPickerLabel } from "./model-picker.mjs";
+import { getModelName } from "./model-names.mjs";
 import {
 	addModelRoute,
 	createDefaultProviderRoutes,
@@ -39,6 +40,25 @@ function saveClaudeSettings(paths, { settings, indent, hasTrailingNewline }) {
 	saveFileAtomically(paths.claudeSettingsPath, `${JSON.stringify(settings, null, indent)}${hasTrailingNewline ? "\n" : ""}`);
 }
 
+const createPickerLabel = (modelName, providerName) => `${modelName} (${providerName})`;
+
+/**
+ * Gives the picker entries the plugin wrote the label of the model's current name. An entry is the plugin's
+ * when its label is exactly what the plugin wrote: the ID or the previous name, then the provider in brackets.
+ * Any other label is the owner's and stays.
+ */
+export function relabelPinnedModels(paths, { previousNames, modelNames }) {
+	const claudeSettings = getClaudeSettings(paths);
+	const settings = listPinnedModels(paths)
+		.filter((pinned) => pinned.providerId !== undefined)
+		.reduce((current, pinned) => {
+			const writtenLabels = [pinned.model, getModelName(previousNames, pinned.providerId, pinned.model)].map((name) => createPickerLabel(name, pinned.providerName));
+			if (!writtenLabels.includes(pinned.label)) return current;
+			return setModelPickerLabel(current, pinned.model, createPickerLabel(getModelName(modelNames, pinned.providerId, pinned.model), pinned.providerName));
+		}, claudeSettings.settings);
+	if (settings !== claudeSettings.settings) saveClaudeSettings(paths, { ...claudeSettings, settings });
+}
+
 export function listPinnedModels(paths) {
 	const routes = getProviderRoutes(paths);
 	return listModelPickerOptions(getClaudeSettings(paths).settings)
@@ -49,7 +69,7 @@ export function listPinnedModels(paths) {
 		});
 }
 
-export function pinModel(paths, { providerId, model, translate }) {
+export function pinModel(paths, { providerId, model, modelName, translate }) {
 	if (isClaudeModel(model)) throw new ProviderError("pinIsClaude", { model });
 	const routes = getProviderRoutes(paths);
 	const provider = getProvider(routes, providerId);
@@ -58,7 +78,7 @@ export function pinModel(paths, { providerId, model, translate }) {
 	const claudeSettings = getClaudeSettings(paths);
 	const settings = addModelPickerOption(claudeSettings.settings, {
 		model,
-		label: `${model} (${provider.name})`,
+		label: createPickerLabel(modelName, provider.name),
 		description: translate("pin.description", { provider: provider.name }),
 	});
 	if (settings !== claudeSettings.settings) saveClaudeSettings(paths, { ...claudeSettings, settings });

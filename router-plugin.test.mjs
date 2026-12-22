@@ -495,3 +495,46 @@ test("a pinned model's entry in the Claude picker is described in the reported l
 		assert.equal(JSON.parse(readFileSync(paths.claudeSettingsPath, "utf8")).modelPicker.options[0].description, "A local model from Ollama, through claude-router.");
 	});
 });
+
+const oldPinnedSettings = {
+	modelPicker: {
+		options: [
+			{ model: "Muse-Glimmer-1.5-30B-INT4-Q4_K", label: "Glimmer 1.5 (lokalny)", description: "Muse Glimmer" },
+			{ model: "Qwen4-35B-A3B-oQ6e-mtp", label: "Qwen4-35B-A3B-oQ6e-mtp (oMLX)", description: "d" },
+		],
+	},
+};
+
+const readPickerLabels = (paths) => JSON.parse(readFileSync(paths.claudeSettingsPath, "utf8")).modelPicker.options.map((option) => option.label);
+
+test("activation renames picker labels written as model IDs to display names, once", async () => {
+	const { homeDir, paths } = createHome();
+	writeFileSync(paths.claudeSettingsPath, JSON.stringify(oldPinnedSettings));
+	const host = createHost();
+	await runWithRouterPlugin(homeDir, { host }, async () => {
+		assert.deepEqual(readPickerLabels(paths), ["Glimmer 1.5 (lokalny)", "Qwen4 35B (oMLX)"]);
+	});
+	writeFileSync(paths.claudeSettingsPath, JSON.stringify(oldPinnedSettings));
+	await runWithRouterPlugin(homeDir, { host }, async () => {
+		assert.deepEqual(readPickerLabels(paths), ["Glimmer 1.5 (lokalny)", "Qwen4-35B-A3B-oQ6e-mtp (oMLX)"], "the second activation leaves the labels as they are");
+	});
+});
+
+test("activation that cannot read the settings file logs it and tries again next time", async () => {
+	const { homeDir, paths } = createHome();
+	writeFileSync(paths.claudeSettingsPath, "{ not json");
+	const host = createHost();
+	const problems = [];
+	const originalError = console.error;
+	console.error = (message) => problems.push(message);
+	try {
+		await runWithRouterPlugin(homeDir, { host }, async () => {});
+	} finally {
+		console.error = originalError;
+	}
+	assert.ok(problems.some((message) => /cannot rename the picker entries/.test(message)));
+	writeFileSync(paths.claudeSettingsPath, JSON.stringify(oldPinnedSettings));
+	await runWithRouterPlugin(homeDir, { host }, async () => {
+		assert.deepEqual(readPickerLabels(paths), ["Glimmer 1.5 (lokalny)", "Qwen4 35B (oMLX)"]);
+	});
+});
