@@ -20,7 +20,7 @@
 	"devDependencies": {
 		"@types/node": "^22.0.0",
 		"esbuild": "^0.25.0",
-		"orca-plugin-ui": "file:../orca-plugin-ui",
+		"orca-plugin-ui": "github:marcin-rogalski/orca-plugin-ui#v0.1.0",
 		"playwright-core": "1.65.2",
 		"typescript": "^5.9.0"
 	}
