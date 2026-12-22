@@ -16,3 +16,9 @@ export function removeModelPickerOption(settings, model) {
 	const options = listOptions(settings).filter((option) => option?.model !== model);
 	return { ...settings, modelPicker: { ...settings?.modelPicker, options } };
 }
+
+export function setModelPickerLabel(settings, model, label) {
+	const options = listOptions(settings);
+	if (!options.some((option) => option?.model === model && option.label !== label)) return settings;
+	return { ...settings, modelPicker: { ...settings.modelPicker, options: options.map((option) => (option?.model === model ? { ...option, label } : option)) } };
+}

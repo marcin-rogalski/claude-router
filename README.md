@@ -32,6 +32,11 @@ orca plugin install <path-to-this-folder>
 
 Or, from GitHub: `orca plugin install marcin-rogalski/claude-router`.
 
+When you install from a working copy, delete `node_modules` first (`rm -rf node_modules`). Orca refuses plugin
+content that holds a symlink, and `node_modules/.bin` is full of them (`symlink not allowed in plugin content:
+node_modules/.bin/esbuild`). Orca has no ignore file and no manifest field that leaves folders out of an install: it
+skips `node_modules` only for `orca plugin dev load`. Run `npm ci` again after the install if you want to develop.
+
 The plugin runs code with your user account, so Orca stops first and prints a fingerprint. Read what it asks
 for, then repeat the command with `--approve <fingerprint>`.
 
@@ -105,7 +110,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | `~/.local/share/claude-router/` | Writes the router, `providers.mjs`, `router-port.mjs`, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
-| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin or unpin a model (the `modelPicker.options` list), keeping its indentation and file mode. |
+| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), keeping its indentation and file mode, and only when something changes. |
 | `~/.omlx/settings.json` | Reads the oMLX API key from it. |
 | `~/Library/Application Support/orca/profiles/local-default/profile-state.db` | Reads, read-only, the Haiku model that Orca injects into Claude agents. |
 | `launchctl` | Runs `kickstart`, `bootstrap` and `bootout` for your own user's agent. |
@@ -130,7 +135,9 @@ The router listens on `127.0.0.1:8098` only.
 - `/usage` and `/tool-uses/<id>` on the router answer without authentication, on the loopback interface only.
 - **`profile-state.db` is Orca's internal file.** The plugin reads its table `profile_state_documents` to show the
   Haiku model in the panel. Orca does not document that schema, so an Orca update can break this read. Nothing else
-  depends on it: the panel then shows no Orca Haiku model.
+  depends on it: the panel then shows no Orca Haiku model. When SQLite answers "unable to open database file"
+  (Orca is replacing or checkpointing the file), the plugin tries again after 150 ms and after 400 ms, and logs one line
+  only when the file stays unreadable. It never opens the file for writing.
 
 ## Glossary
 
@@ -146,7 +153,16 @@ The router listens on `127.0.0.1:8098` only.
   active-parameter tags (`A3B`) and `Preview`, and turns dashes and underscores into spaces. The pencil button of a row
   renames it, and an empty name brings the derived one back. The names are kept per provider and model ID in the plugin's
   storage in Orca, not in `provider-routes.json` or the Claude Code settings, and they go when you remove the provider.
-  The model picker of Claude Code (`/model`) keeps the label written when you pinned the model.
+  The model picker of Claude Code (`/model`) shows the name too: pinning writes the label `<display name> (<provider>)`,
+  for example `Qwen4 35B (oMLX)`, and the entry's `model` field stays the ID. A rename or a reset rewrites the label of
+  that model's entry. The settings carry no marker, so the plugin treats an entry as its own only when its label is
+  exactly `<ID> (<provider>)` or `<previous name> (<provider>)`, the shapes it writes. Any other label, such as a
+  hand-written `Glimmer 1.5 (lokalny)`, and its description stay as they are. The first activation of a version that
+  has this feature renames the labels of the first shape once; a label you edit afterwards is not touched again.
+  The description the plugin writes is in the language Orca reported when you pinned, and a language change does not
+  rewrite it. Claude Code watches its settings files, and its documentation says most edits reach a running session,
+  but it does not say whether `modelPicker` is one of them. Open `/model` in a new session to see a changed label for
+  sure.
 - **Haiku route**: the local model that answers the requests Claude Code makes to its small Haiku model.
 
 ## Development
@@ -161,7 +177,7 @@ npm run test:node      # the tests that do not need Orca
 
 - Orca has no build step and does not resolve bare imports, so the built `panel/dist` is committed. Rebuild it after
   every change in `src/` and commit the result. CI rebuilds it and fails on a difference.
-- The panel uses the design system `orca-plugin-ui`, which comes from `github:marcin-rogalski/orca-plugin-ui#v0.1.0`.
+- The panel uses the design system `orca-plugin-ui`, which comes from `github:marcin-rogalski/orca-plugin-ui#v0.1.1`.
   The tests need only the committed `panel/dist`.
 - The panel tests drive a real Chromium through `playwright-core`. Install the browser once:
   `npx playwright-core install chromium`.

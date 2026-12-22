@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addModelPickerOption, removeModelPickerOption } from "./model-picker.mjs";
-import { getProviderRoutes, listPinnedModels, pinModel, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
+import { addModelPickerOption, removeModelPickerOption, setModelPickerLabel } from "./model-picker.mjs";
+import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import { addProvider, createDefaultProviderRoutes } from "./runtime/providers.mjs";
@@ -39,7 +39,7 @@ test("removing an option keeps the other options and picker fields", () => {
 
 test("pinning a model writes its route and a picker entry and keeps every other setting", () => {
 	const paths = createHome({ model: "sonnet", hooks: { PreToolUse: [] } });
-	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", translate });
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", modelName: "Gemma4 31B", translate });
 	const settings = readJson(paths.claudeSettingsPath);
 	assert.equal(settings.model, "sonnet");
 	assert.deepEqual(settings.hooks, { PreToolUse: [] });
@@ -50,20 +50,20 @@ test("pinning a model writes its route and a picker entry and keeps every other 
 
 test("the routes file is readable only by its owner", () => {
 	const paths = createHome({});
-	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", translate });
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", modelName: "Gemma4 31B", translate });
 	assert.equal(statSync(paths.providerRoutesPath).mode & 0o777, 0o600);
 });
 
 test("the Claude settings file keeps its own mode when a pin rewrites it", () => {
 	const paths = createHome({ model: "sonnet" });
 	chmodSync(paths.claudeSettingsPath, 0o600);
-	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", translate });
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", modelName: "Gemma4 31B", translate });
 	assert.equal(statSync(paths.claudeSettingsPath).mode & 0o777, 0o600);
 });
 
 test("the settings file keeps its indentation and trailing newline", () => {
 	const paths = createHome({ model: "sonnet" });
-	pinModel(paths, { providerId: "ollama", model: "qwen-coder", translate });
+	pinModel(paths, { providerId: "ollama", model: "qwen-coder", modelName: "Qwen Coder", translate });
 	const text = readFileSync(paths.claudeSettingsPath, "utf8");
 	assert.match(text, /^\{\n {2}"model"/);
 	assert.ok(text.endsWith("}\n"));
@@ -71,21 +71,21 @@ test("the settings file keeps its indentation and trailing newline", () => {
 
 test("a missing settings file is created", () => {
 	const paths = createHome(undefined);
-	pinModel(paths, { providerId: "omlx", model: "Qwen4-35B-A3B-oQ6e-mtp", translate });
+	pinModel(paths, { providerId: "omlx", model: "Qwen4-35B-A3B-oQ6e-mtp", modelName: "Qwen4 35B", translate });
 	assert.equal(readJson(paths.claudeSettingsPath).modelPicker.options.length, 1);
 });
 
 test("a model named like Claude or a missing provider is refused and nothing is written", () => {
 	const paths = createHome({ model: "sonnet" });
-	assert.throws(() => pinModel(paths, { providerId: "ollama", model: "claude-clone", translate }), { code: "pinIsClaude" });
-	assert.throws(() => pinModel(paths, { providerId: "gone", model: "m", translate }), { code: "noSuchProvider" });
+	assert.throws(() => pinModel(paths, { providerId: "ollama", model: "claude-clone", modelName: "Claude Clone", translate }), { code: "pinIsClaude" });
+	assert.throws(() => pinModel(paths, { providerId: "gone", model: "m", modelName: "M", translate }), { code: "noSuchProvider" });
 	assert.deepEqual(readJson(paths.claudeSettingsPath), { model: "sonnet" });
 	assert.deepEqual(getProviderRoutes(paths).providerIdsByModel, {});
 });
 
 test("pinned models list local picker entries with their provider and skip Claude entries", () => {
 	const paths = createHome({ modelPicker: { options: [glimmerOption, { model: "claude-opus-5-5" }] } });
-	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", translate });
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", modelName: "Gemma4 31B", translate });
 	assert.deepEqual(
 		listPinnedModels(paths).map((pinned) => [pinned.model, pinned.providerName]),
 		[
@@ -97,8 +97,69 @@ test("pinned models list local picker entries with their provider and skip Claud
 
 test("unpinning a model removes its picker entry and its route", () => {
 	const paths = createHome({ modelPicker: { options: [glimmerOption] } });
-	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", translate });
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b", modelName: "Gemma4 31B", translate });
 	unpinModels(paths, ["gemma4:31b"]);
 	assert.deepEqual(readJson(paths.claudeSettingsPath).modelPicker.options, [glimmerOption]);
 	assert.deepEqual(getProviderRoutes(paths).providerIdsByModel, {});
+});
+
+test("a pinned model's picker label is its display name with the provider in brackets and its ID stays the model", () => {
+	const paths = createHome({});
+	pinModel(paths, { providerId: "omlx", model: "Qwen4-35B-A3B-oQ6e-mtp", modelName: "Qwen4 35B", translate });
+	assert.deepEqual(readJson(paths.claudeSettingsPath).modelPicker.options[0], {
+		model: "Qwen4-35B-A3B-oQ6e-mtp",
+		label: "Qwen4 35B (oMLX)",
+		description: "Model lokalny z oMLX, przez claude-router.",
+	});
+});
+
+const oldLabelSettings = () => ({
+	modelPicker: { options: [glimmerOption, { model: "gemma4:31b", label: "gemma4:31b (Ollama)", description: "d" }, { model: "qwen-coder", label: "qwen coder (Ollama)", description: "d" }] },
+});
+
+function createHomeWithOldPins() {
+	const paths = createHome(oldLabelSettings());
+	saveProviderRoutes(paths, { ...getProviderRoutes(paths), providerIdsByModel: { "gemma4:31b": "ollama", "qwen-coder": "ollama", "Muse-Glimmer-1.5-30B-INT4-Q4_K": "omlx" } });
+	return paths;
+}
+
+const labelsOf = (paths) => readJson(paths.claudeSettingsPath).modelPicker.options.map((option) => option.label);
+
+test("renaming a model relabels the entry the plugin wrote and leaves the owner's hand-written entries alone", () => {
+	const paths = createHomeWithOldPins();
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: { ollama: { "gemma4:31b": "Gemma Big" }, omlx: { "Muse-Glimmer-1.5-30B-INT4-Q4_K": "Other" } } });
+	assert.deepEqual(labelsOf(paths), ["Glimmer 1.5 (lokalny)", "Gemma Big (Ollama)", "qwen coder (Ollama)"]);
+	assert.deepEqual(readJson(paths.claudeSettingsPath).modelPicker.options[0], glimmerOption);
+});
+
+test("a rename relabels from the previous name and a reset goes back to the default name", () => {
+	const paths = createHomeWithOldPins();
+	const named = { ollama: { "qwen-coder": "Coder" } };
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: named });
+	assert.equal(labelsOf(paths)[2], "Coder (Ollama)");
+	relabelPinnedModels(paths, { previousNames: named, modelNames: {} });
+	assert.equal(labelsOf(paths)[2], "qwen coder (Ollama)");
+});
+
+test("an entry whose label the owner changed is not relabelled", () => {
+	const paths = createHomeWithOldPins();
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: { ollama: { "gemma4:31b": "Gemma Big" } } });
+	relabelPinnedModels(paths, { previousNames: { ollama: { "gemma4:31b": "Gemma Big" } }, modelNames: { ollama: { "gemma4:31b": "Gemma Huge" } } });
+	assert.equal(labelsOf(paths)[1], "Gemma Huge (Ollama)");
+	const settings = readJson(paths.claudeSettingsPath);
+	writeFileSync(paths.claudeSettingsPath, JSON.stringify(setModelPickerLabel(settings, "gemma4:31b", "Moj Gemma")));
+	relabelPinnedModels(paths, { previousNames: { ollama: { "gemma4:31b": "Gemma Huge" } }, modelNames: {} });
+	assert.equal(labelsOf(paths)[1], "Moj Gemma");
+});
+
+test("relabelling writes nothing when no label changes and keeps the file's mode when one does", () => {
+	const paths = createHomeWithOldPins();
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: {} });
+	chmodSync(paths.claudeSettingsPath, 0o600);
+	const before = statSync(paths.claudeSettingsPath).mtimeMs;
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: {} });
+	assert.equal(statSync(paths.claudeSettingsPath).mtimeMs, before);
+	relabelPinnedModels(paths, { previousNames: {}, modelNames: { ollama: { "gemma4:31b": "Gemma Big" } } });
+	assert.equal(statSync(paths.claudeSettingsPath).mode & 0o777, 0o600);
+	assert.equal(labelsOf(paths)[1], "Gemma Big (Ollama)");
 });

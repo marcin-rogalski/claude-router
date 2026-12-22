@@ -1,7 +1,7 @@
 import { findHaikuModel, getOrcaProfileDatabasePath } from "./haiku-model.mjs";
 import { getModelNames, saveModelNames } from "./model-name-store.mjs";
-import { setModelName, removeProviderModelNames } from "./model-names.mjs";
-import { getProviderRoutes, listPinnedModels, pinModel, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
+import { getModelName, removeProviderModelNames, setModelName } from "./model-names.mjs";
+import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
 import { fetchProviderModels } from "./provider-models.mjs";
 import {
 	addProvider,
@@ -77,7 +77,7 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 	});
 
 	handle("models.pin", async ({ providerId, model }) => {
-		pinModel(paths, { providerId, model, translate });
+		pinModel(paths, { providerId, model, modelName: getModelName(await getModelNames(orca), providerId, model), translate });
 		return getConfig();
 	});
 
@@ -88,7 +88,11 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 
 	handle("models.rename", async ({ providerId, model, name }) => {
 		getProvider(getProviderRoutes(paths), providerId);
-		await saveModelNames(orca, setModelName(await getModelNames(orca), { providerId, model, name }));
+		const previousNames = await getModelNames(orca);
+		const modelNames = setModelName(previousNames, { providerId, model, name });
+		// The picker goes first: if saving the names fails, a retry still finds the label the names left behind.
+		relabelPinnedModels(paths, { previousNames, modelNames });
+		await saveModelNames(orca, modelNames);
 		return getConfig();
 	});
 

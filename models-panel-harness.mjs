@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { mountWorker } from "orca/testing";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { saveModelNames } from "./model-name-store.mjs";
+import { calculateDefaultModelName } from "./model-names.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
@@ -109,7 +110,7 @@ function createHome(scenario) {
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
 	saveProviderRoutes(paths, routes);
-	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, translate: createTranslator("pl").translate });
+	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, modelName: calculateDefaultModelName(model), translate: createTranslator("pl").translate });
 	return { homeDir, paths };
 }
 

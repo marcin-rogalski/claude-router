@@ -2,6 +2,8 @@ import { join } from "node:path";
 import { isApprovalHookRegistered } from "./claude-settings.mjs";
 import { deleteFile, findFileText, saveFileAtomically } from "./file-store.mjs";
 import { bootOutPreviousRouter, createLaunchAgentPlist, findNodePathInPlist, previousRouterLabel, restartRouter, routerLabel, startRouter } from "./launch-agent.mjs";
+import { getModelNames } from "./model-name-store.mjs";
+import { relabelPinnedModels } from "./model-pins.mjs";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { createHealthItem } from "./router-health.mjs";
 import { routerFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
@@ -13,6 +15,7 @@ const refreshIntervalMs = 30 * 1000;
 const requestTimeoutMs = 5000;
 const itemIdsByWindowId = { "5h": "window-5h", "7d": "window-7d" };
 const restartPendingKey = "isRestartPending";
+const pickerLabelsMigratedKey = "arePickerLabelsMigrated";
 
 export function getRouterPaths(homeDir) {
 	const runtimeDir = join(homeDir, ".local", "share", "claude-router");
@@ -47,6 +50,17 @@ async function deployRouter(orca, paths, { sourceDir, execPath }) {
 		isRestartPending: isRouterChanged || (await orca.storage.get(restartPendingKey)) === true,
 		isApprovalHookRegistered: isApprovalHookRegistered(findFileText(paths.claudeSettingsPath), paths.hookPath),
 	};
+}
+
+// Versions before display names wrote "<model ID> (<provider>)"; the flag keeps a later hand edit of such a label from being undone.
+async function migratePickerLabels(orca, paths) {
+	if ((await orca.storage.get(pickerLabelsMigratedKey)) === true) return;
+	try {
+		relabelPinnedModels(paths, { previousNames: {}, modelNames: await getModelNames(orca) });
+		await orca.storage.set(pickerLabelsMigratedKey, true);
+	} catch (error) {
+		console.error(`claude-router: cannot rename the picker entries to display names: ${error.message}`);
+	}
 }
 
 async function fetchHealth(fetch) {
@@ -124,6 +138,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 		},
 	});
 	saveLocaleForApprovalHook(paths, language.getLocale());
+	await migratePickerLabels(orca, paths);
 
 	async function clearRestartPending() {
 		await orca.storage.set(restartPendingKey, false);
