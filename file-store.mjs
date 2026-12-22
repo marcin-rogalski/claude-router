@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export function findFileText(path) {
@@ -10,12 +10,26 @@ export function findFileText(path) {
 	}
 }
 
-export function saveFileAtomically(path, text, { mode } = {}) {
+export function deleteFile(path) {
+	rmSync(path, { force: true });
+}
+
+function findFileMode(path) {
+	try {
+		return statSync(path).mode & 0o777;
+	} catch (error) {
+		if (error.code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+// Without a mode, a rewrite keeps the mode of the file it replaces.
+export function saveFileAtomically(path, text, { mode = findFileMode(path) } = {}) {
 	mkdirSync(dirname(path), { recursive: true });
 	const temporaryPath = `${path}.${process.pid}.tmp`;
-	writeFileSync(temporaryPath, text);
-	// The mode is set before the rename, so the file never shows its content under looser rights.
-	if (mode !== undefined) chmodSync(temporaryPath, mode);
+	// A leftover temporary file would keep its old mode; a new one is created with the mode, so it never holds the text under looser rights.
+	deleteFile(temporaryPath);
+	writeFileSync(temporaryPath, text, { mode });
 	// A hook starts a new Node process per tool call; a rename never lets one read half a file.
 	renameSync(temporaryPath, path);
 }
