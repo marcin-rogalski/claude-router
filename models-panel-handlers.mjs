@@ -1,4 +1,6 @@
 import { findHaikuModel, getOrcaProfileDatabasePath } from "./haiku-model.mjs";
+import { getModelNames, saveModelNames } from "./model-name-store.mjs";
+import { setModelName, removeProviderModelNames } from "./model-names.mjs";
 import { getProviderRoutes, listPinnedModels, pinModel, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
 import { fetchProviderModels } from "./provider-models.mjs";
 import {
@@ -24,7 +26,7 @@ function getApiKeySource(provider) {
 	return getProviderKind(provider.kind).apiKeySource === "omlx-settings" ? "omlx" : "none";
 }
 
-async function getModelsConfig(paths, homeDir, router) {
+async function getModelsConfig(orca, paths, homeDir, router) {
 	const routes = getProviderRoutes(paths);
 	return {
 		providers: routes.providers.map((provider) => ({
@@ -37,6 +39,7 @@ async function getModelsConfig(paths, homeDir, router) {
 		})),
 		providerKinds,
 		pinnedModels: listPinnedModels(paths),
+		modelNames: await getModelNames(orca),
 		haikuRoute: routes.haikuRoute ?? null,
 		orcaHaikuModel: (await findHaikuModel(getOrcaProfileDatabasePath(homeDir))) ?? null,
 		isRestartPending: router.isRestartPending(),
@@ -54,7 +57,7 @@ async function fetchCatalog(provider, { homeDir, fetch, translate }) {
 
 export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router, language }) {
 	const { translate } = language;
-	const getConfig = () => getModelsConfig(paths, homeDir, router);
+	const getConfig = () => getModelsConfig(orca, paths, homeDir, router);
 	const handle = (name, handler) =>
 		orca.panels.handle(name, async (input, context) => {
 			try {
@@ -80,6 +83,12 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 
 	handle("models.unpin", async ({ model }) => {
 		unpinModels(paths, [model]);
+		return getConfig();
+	});
+
+	handle("models.rename", async ({ providerId, model, name }) => {
+		getProvider(getProviderRoutes(paths), providerId);
+		await saveModelNames(orca, setModelName(await getModelNames(orca), { providerId, model, name }));
 		return getConfig();
 	});
 
@@ -114,6 +123,7 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		// Checked before anything is written, so refusing the default provider leaves its models pinned.
 		removeProvider(routes, providerId);
 		unpinModels(paths, listModelsRoutedTo(routes, providerId));
+		await saveModelNames(orca, removeProviderModelNames(await getModelNames(orca), providerId));
 		saveProviderRoutes(paths, removeProvider(getProviderRoutes(paths), providerId));
 		return getConfig();
 	});

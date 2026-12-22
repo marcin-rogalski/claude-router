@@ -5,10 +5,17 @@ import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.m
 
 after(closeBrowser);
 
-const qwen = "Qwen4-35B-A3B-oQ6e-mtp";
-const nemo = "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp";
-const muse = "Muse-Glimmer-1.5-30B-INT4-Q4_K";
-const lookalike = "claude-lookalike-7B";
+const qwenId = "Qwen4-35B-A3B-oQ6e-mtp";
+const nemoId = "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp";
+const museId = "Muse-Glimmer-1.5-30B-INT4-Q4_K";
+const lookalikeId = "claude-lookalike-7B";
+const qwen = "Qwen4 35B";
+const nemo = "NemoChonk Nano 95B";
+const muse = "Muse Glimmer 1.5 30B";
+const lookalike = "claude lookalike 7B";
+const gemma = "gemma4 31b";
+const coder = "qwen3 coder 30b";
+const ghost = "ghost model";
 
 const rowOf = (page, title) => page.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
 async function pressRowAction(page, title, label) {
@@ -49,11 +56,11 @@ test("the models tab reads in English, with English plurals and decimal marks", 
 		assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
 		const subtitleOf = (title) => rowOf(page, title).locator(".ds-list-row__text .ds-meta").innerText();
 		assert.equal(await subtitleOf(qwen), "oMLX · 51 GB");
-		assert.equal(await subtitleOf("qwen3-coder:30b"), "size unknown");
+		assert.equal(await subtitleOf(coder), "size unknown");
 		assert.deepEqual(await rowOf(page, qwen).locator(".ds-badge").allTextContents(), ["haiku", "in memory"]);
 		assert.equal(await rowOf(page, qwen).getByRole("img", { name: "Pinned" }).count(), 1);
 		await rowOf(page, nemo).hover();
-		assert.deepEqual(await rowOf(page, nemo).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel)), ["Route haiku here", "Unpin"]);
+		assert.deepEqual(await rowOf(page, nemo).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel)), ["Route haiku here", "Unpin", "Rename"]);
 		assert.equal(await rowOf(page, muse).getByRole("button", { name: "Pin" }).count(), 1);
 		await assertPageHasNoPolish(page, "the models tab");
 	});
@@ -107,7 +114,7 @@ test("the dialogs and the removal confirmation read in English", async () => {
 
 		await pressRowAction(page, "Ollama", "Remove Ollama");
 		const confirm = page.getByRole("dialog", { name: "Remove Ollama?" });
-		assert.ok(await confirm.getByText("This also unpins from /model: gemma4:31b.").isVisible());
+		assert.ok(await confirm.getByText("This also unpins from /model: gemma4 31b.").isVisible());
 		await confirm.getByRole("button", { name: "Remove and unpin" }).waitFor();
 		await assertPageHasNoPolish(page, "the removal dialog");
 		await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -160,11 +167,11 @@ test("the restart notice and its failure read in English", async () => {
 test("a provider that is down, and a pinned model its provider dropped, read in English", async () => {
 	await runWithPanel({ locale: "en-US", isOllamaUp: false, pinned: [{ providerId: "omlx", model: "ghost-model" }] }, {}, async ({ page }) => {
 		await page.getByRole("button", { name: /^LM Studio\s*not responding$/ }).waitFor();
-		assert.equal(await rowOf(page, "ghost-model").getByRole("img").getAttribute("aria-label"), "oMLX no longer offers this model. Unpin it or start it at the provider.");
+		assert.equal(await rowOf(page, ghost).getByRole("img").getAttribute("aria-label"), "oMLX no longer offers this model. Unpin it or start it at the provider.");
 		assert.match(await page.locator(".ds-section__header").getByRole("img", { name: /^Ollama does not answer/ }).getAttribute("aria-label"), /Start Ollama or check its address on the Providers tab\. Pinned models stay\.$/);
 	});
 	await runWithPanel({ locale: "en-US", haikuModel: "ghost-model" }, {}, async ({ page }) => {
-		await page.getByText(/^Haiku goes to ghost-model, which is not in the list right now\./).waitFor();
+		await page.getByText(/^Haiku goes to ghost model \(ghost-model\), which is not in the list right now\./).waitFor();
 		assert.equal(await page.getByRole("button", { name: "Restore haiku", exact: true }).count(), 1);
 	});
 });
@@ -227,5 +234,20 @@ test("when Orca's language changes while the panel is open, the panel follows it
 		assert.equal(await page.getByRole("tab", { name: "Providers" }).count(), 0);
 		assert.equal(await page.getByRole("heading", { name: "Claude router" }).count(), 1, "one panel, not two");
 		await eventually(() => assert.deepEqual(requests.filter((request) => request.name === "language.set").map((request) => request.input.locale), ["en-US", "pl-PL"]));
+	});
+});
+
+test("the rename dialog and its failure read in English", async () => {
+	await runWithPanel({ locale: "en-US", workerLocale: "pl-PL" }, {}, async ({ page }) => {
+		await pressRowAction(page, muse, "Rename");
+		const dialog = page.getByRole("dialog", { name: "Rename model" });
+		await dialog.waitFor();
+		assert.ok(await dialog.getByText("Only the lists show this name. Requests still use the model ID Muse-Glimmer-1.5-30B-INT4-Q4_K.").isVisible());
+		assert.ok(await dialog.getByText("An empty name gives the default name back.").isVisible());
+		await dialog.getByLabel("Name").fill("Glimmer");
+		assert.equal(await dialog.getByRole("button", { name: "Reset to default" }).isEnabled(), true);
+		await assertPageHasNoPolish(page, "the rename dialog");
+		await dialog.getByRole("button", { name: "Save" }).click();
+		await rowOf(page, "Glimmer").waitFor();
 	});
 });

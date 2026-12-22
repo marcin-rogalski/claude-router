@@ -30,6 +30,7 @@ export const pl = {
 	"models.loadingCatalogs": "Wczytuję modele od providerów…",
 	"models.allPinned": "Wszystkie modele są przypięte albo providerzy nie mają innych.",
 	"models.nothingPinned": "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model.",
+	"models.rename": "Zmień nazwę",
 	"models.haikuUnlisted": "Haiku idzie do {model}, którego teraz nie widać na liście. Uruchom jego providera albo przywróć Anthropic.",
 	"models.restoreHaikuButton": "Przywróć haiku",
 
@@ -80,6 +81,12 @@ export const pl = {
 	"dialog.saveFailed": "Nie udało się zapisać {name}",
 	"dialog.saveAdvice": "Sprawdź nazwę i adres, potem spróbuj jeszcze raz.",
 	"dialog.save": "Zapisz",
+	"dialog.renameTitle": "Zmień nazwę modelu",
+	"dialog.renameDescription": "Tylko listy pokazują tę nazwę. Żądania nadal używają ID modelu {model}.",
+	"dialog.modelName": "Nazwa",
+	"dialog.modelNameResetHint": "Pusta nazwa przywraca nazwę domyślną.",
+	"dialog.resetName": "Przywróć domyślną",
+	"dialog.renameFailed": "Nie udało się zapisać nazwy: {error}. Spróbuj jeszcze raz.",
 	"dialog.add": "Dodaj",
 
 	"removal.title": "Usunąć {provider}?",

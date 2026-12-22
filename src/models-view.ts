@@ -1,3 +1,4 @@
+import { getModelName } from "../model-names.mjs";
 import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
@@ -9,6 +10,7 @@ import type { CatalogModel, HaikuRoute, Provider, ProviderCatalog, RouterConfig 
 export type ModelsViewActions = {
 	pinModel(providerId: string, model: string): void;
 	unpinModel(model: string): void;
+	openRenameModelDialog(rowKey: string, providerId: string, model: string): void;
 	routeHaikuTo(rowKey: string, haikuRoute: HaikuRoute): void;
 	restoreHaikuToAnthropic(rowKey: string): void;
 	openAddProviderDialog(): void;
@@ -16,6 +18,7 @@ export type ModelsViewActions = {
 
 type ModelRowInput = {
 	model: string;
+	name: string;
 	providerId: string | undefined;
 	providerName: string | undefined;
 	isPinned: boolean;
@@ -23,6 +26,10 @@ type ModelRowInput = {
 	problem: string | undefined;
 	canRouteHaiku: boolean;
 };
+
+function describeModel(name: string, model: string): string {
+	return name === model ? model : `${name} (${model})`;
+}
 
 function createRowError(state: PanelState, rowKey: string): HTMLElement | undefined {
 	const message = state.rowErrors[rowKey];
@@ -71,8 +78,15 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 		rowActions.push(setFocusKey(createIconButton({ label: translate("models.pin"), icon: "pin", isDisabled: isBusy, onClick: () => actions.pinModel(providerId, input.model) }), rowKey, "pin"));
 	}
 
-	const row = createListRow({ title: input.model, subtitle: describeModelRow(input, translator), leading: createModelStatusIcon(input, translate), info, actions: rowActions });
+	if (input.providerId !== undefined) {
+		const providerId = input.providerId;
+		rowActions.push(setFocusKey(createIconButton({ label: translate("models.rename"), icon: "edit", isDisabled: isBusy, onClick: () => actions.openRenameModelDialog(rowKey, providerId, input.model) }), rowKey, "rename"));
+	}
+
+	const row = createListRow({ title: input.name, subtitle: describeModelRow(input, translator), leading: createModelStatusIcon(input, translate), info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));
+	// Only the text carries the ID: a title on the whole row would also show over the action buttons' own tooltips.
+	if (input.name !== input.model) row.querySelector<HTMLElement>(".ds-list-row__text")!.title = input.model;
 	const wrapper = document.createElement("div");
 	wrapper.append(row);
 	const error = createRowError(state, rowKey);
@@ -133,6 +147,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const catalog = pinned.providerId === undefined ? undefined : catalogsByProviderId.get(pinned.providerId);
 		return createRow({
 			model: pinned.model,
+			name: getModelName(config.modelNames, pinned.providerId, pinned.model),
 			providerId: pinned.providerId,
 			providerName: pinned.providerName,
 			isPinned: true,
@@ -161,7 +176,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		}
 		const chatRows = catalog.models
 			.filter((model) => !pinnedModelIds.has(model.id))
-			.map((model) => createRow({ model: model.id, providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
+			.map((model) => createRow({ model: model.id, name: getModelName(config.modelNames, provider.id, model.id), providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
 		if (chatRows.length > 0) {
 			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length, translate), content: [createList({ rows: chatRows })] }));
 		}
@@ -175,7 +190,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const rowKey = haikuNoteKey;
 		elements.push(
 			createNoteWithButton(
-				translate("models.haikuUnlisted", { model: haikuRoute.model }),
+				translate("models.haikuUnlisted", { model: describeModel(getModelName(config.modelNames, haikuRoute.providerId, haikuRoute.model), haikuRoute.model) }),
 				translate("models.restoreHaikuButton"),
 				() => actions.restoreHaikuToAnthropic(rowKey),
 			),
