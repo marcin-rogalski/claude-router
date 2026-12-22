@@ -39,6 +39,7 @@ const rowOf = (page, title) => page.getByRole("listitem").filter({ has: page.get
 const infoOf = (row) => row.locator(".ds-list-row__info");
 const actionsOf = (row) => row.getByRole("group");
 const getOpacity = (locator) => locator.evaluate((element) => getComputedStyle(element).opacity);
+const getColour = (locator) => locator.evaluate((element) => getComputedStyle(element).color);
 const countRequests = (panel, name) => panel.namesOf().filter((candidate) => candidate === name).length;
 
 async function pressRowAction(page, title, label) {
@@ -490,8 +491,12 @@ test("on the default provider delete and star are dimmed, ignore clicks and say 
 		assert.equal(await remove.getAttribute("aria-disabled"), "true");
 		assert.equal(await remove.isDisabled(), true);
 		assert.equal(await star.getAttribute("aria-disabled"), "true");
-		assert.equal(await getOpacity(remove.locator("svg")), "0.5");
+		const ollama = rowOf(page, "Ollama");
+		await ollama.hover();
+		const removeOllama = ollama.getByRole("button", { name: "Usuń Ollama" });
+		assert.notEqual(await getColour(remove), await getColour(removeOllama), "the unavailable button is dimmed");
 		assert.equal(await getOpacity(remove), "1", "the tooltip is not dimmed with the button");
+		await row.hover();
 
 		await remove.hover();
 		await eventually(async () => assert.equal(await getOpacity(remove.locator(".ds-tooltip")), "1"));
@@ -502,9 +507,7 @@ test("on the default provider delete and star are dimmed, ignore clicks and say 
 		assert.equal(namesOf().includes("providers.remove"), false);
 		assert.equal(namesOf().includes("providers.setDefault"), false);
 
-		const ollama = rowOf(page, "Ollama");
-		await ollama.hover();
-		assert.equal(await ollama.getByRole("button", { name: "Usuń Ollama" }).getAttribute("aria-disabled"), null);
+		assert.equal(await removeOllama.getAttribute("aria-disabled"), null);
 	});
 });
 
@@ -600,6 +603,82 @@ test("the default provider can be edited, and its modal has no key field when oM
 		await rowOf(page, "oMLX lokalny").waitFor();
 		assert.equal(getStoredProvider(paths, "omlx").name, "oMLX lokalny");
 		assert.equal(getProviderRoutes(paths).defaultProviderId, "omlx");
+	});
+});
+
+test("with no provider both tabs say so and offer to add one", async () => {
+	const noProvider = { hasOmlx: false, providers: [], pinned: [], haikuModel: undefined };
+	await runWithPanel(noProvider, {}, async ({ page }) => {
+		const text = "Nie ma jeszcze providera, więc modele lokalne nie mają dokąd iść. Dodaj oMLX, LM Studio albo Ollamę.";
+		await page.getByText(text, { exact: true }).waitFor();
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByText(text, { exact: true }).waitFor();
+		await page.getByRole("button", { name: "Dodaj providera" }).first().click();
+		await page.getByRole("dialog", { name: "Dodaj providera" }).waitFor();
+	});
+});
+
+test("changing the address of a provider with a saved key opens a hint to type the key again, and saving without it is refused", async () => {
+	await runWithPanel(keyScenario, {}, async ({ page, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Studio", "Edytuj Studio");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		await dialog.getByLabel("Adres").fill("http://198.51.100.7:11434");
+		assert.match(await dialog.innerText(), /Adres się zmienił, więc wpisz klucz jeszcze raz/);
+		assert.equal(await dialog.getByLabel("Klucz API").getAttribute("placeholder"), "wpisz klucz");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByText(/wpisz klucz API jeszcze raz/).waitFor();
+		assert.equal(getStoredProvider(paths, "lmstudio").baseUrl, "http://192.0.2.10:11434", "nothing was written");
+
+		await dialog.getByLabel("Adres").fill("http://192.0.2.10:11434");
+		assert.match(await dialog.innerText(), /Puste pole zachowuje zapisany klucz/);
+		assert.equal(await dialog.getByLabel("Klucz API").getAttribute("placeholder"), "zapisany");
+	});
+});
+
+test("editing oMLX shows the key field once the address moves, and the key is then required away from this Mac", async () => {
+	await runWithPanel({}, {}, async ({ page, requests, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "oMLX", "Edytuj oMLX");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		const keyInput = dialog.getByLabel("Klucz API");
+		assert.equal(await keyInput.isVisible(), false);
+
+		await dialog.getByLabel("Adres").fill("http://192.0.2.10:8099");
+		assert.equal(await keyInput.isVisible(), true);
+		assert.match(await dialog.innerText(), /Klucz z ustawień oMLX zostaje na tym komputerze/);
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByText(/wpisz klucz API jeszcze raz/).waitFor();
+		assert.equal(getStoredProvider(paths, "omlx").baseUrl, "http://127.0.0.1:8099", "nothing was written");
+
+		await keyInput.fill("studio-secret");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(requests.filter((request) => request.name === "providers.update").at(-1).input.apiKey, "studio-secret");
+		assert.equal(getStoredProvider(paths, "omlx").apiKey, "studio-secret");
+	});
+});
+
+test("adding oMLX away from this Mac asks for its key and the worker refuses an empty one", async () => {
+	await runWithPanel({}, {}, async ({ page, requests, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByRole("button", { name: "Dodaj providera" }).click();
+		const dialog = page.getByRole("dialog", { name: "Dodaj providera" });
+		await dialog.getByRole("radio", { name: "oMLX" }).click();
+		const keyInput = dialog.getByLabel("Klucz API");
+		assert.equal(await keyInput.isVisible(), false);
+
+		await dialog.getByLabel("Adres").fill("http://192.0.2.10:8099");
+		assert.equal(await keyInput.isVisible(), true);
+		await dialog.getByRole("button", { name: "Dodaj" }).click();
+		await dialog.getByText(/własnego klucza API/).waitFor();
+		assert.equal(getProviderRoutes(paths).providers.length, 3, "nothing was added");
+
+		await keyInput.fill("studio-secret");
+		await dialog.getByRole("button", { name: "Dodaj" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(requests.find((request) => request.name === "providers.add" && request.input.apiKey).input.kind, "omlx");
+		assert.equal(getProviderRoutes(paths).providers.at(-1).apiKey, "studio-secret");
 	});
 });
 

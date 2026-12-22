@@ -1,6 +1,6 @@
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
-import { createNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
+import { createNote, createNoProviderNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
 import { getModelRowKey, haikuNoteKey, type PanelState } from "./panel-store.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 import type { CatalogModel, HaikuRoute, Provider, ProviderCatalog, RouterConfig } from "./protocol.ts";
@@ -44,8 +44,8 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 	const rowKey = getModelRowKey(input.model);
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
-	if (isHaikuModel) info.push(createBadge("haiku"));
-	if (input.catalogModel?.isLoaded) info.push(createBadge("w pamięci"));
+	if (isHaikuModel) info.push(createBadge({ text: "haiku" }));
+	if (input.catalogModel?.isLoaded) info.push(createBadge({ text: "w pamięci" }));
 
 	const rowActions: HTMLElement[] = [];
 	if (isHaikuModel) {
@@ -101,9 +101,7 @@ function createSpacedHint(text: string): HTMLElement {
 }
 
 function createEmptyProvidersView(actions: ModelsViewActions): HTMLElement[] {
-	return [
-		createNoteWithButton("Nie ma jeszcze providera. Dodaj oMLX, LM Studio albo Ollamę, żeby zobaczyć ich modele.", "Dodaj providera", actions.openAddProviderDialog),
-	];
+	return [createNoProviderNote(actions.openAddProviderDialog)];
 }
 
 export function createModelsView(state: PanelState, actions: ModelsViewActions, sections: SectionMemory): HTMLElement[] {
@@ -157,7 +155,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			.filter((model) => !pinnedModelIds.has(model.id))
 			.map((model) => createRow({ model: model.id, providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
 		if (chatRows.length > 0) {
-			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length), content: [createList(chatRows)] }));
+			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length), content: [createList({ rows: chatRows })] }));
 		}
 	}
 	const availableHintText = catalogs === null ? "Wczytuję modele od providerów…" : availableElements.length === 0 ? "Wszystkie modele są przypięte albo providerzy nie mają innych." : undefined;
@@ -176,7 +174,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const error = createRowError(state, rowKey);
 		if (error) elements.push(error);
 	}
-	const pinnedContent = pinnedRows.length === 0 ? createHint({ text: "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model." }) : createList(pinnedRows);
+	const pinnedContent = pinnedRows.length === 0 ? createHint({ text: "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model." }) : createList({ rows: pinnedRows });
 	elements.push(
 		createRememberedSection(sections, {
 			sectionId: "pinned",

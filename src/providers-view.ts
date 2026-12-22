@@ -1,6 +1,6 @@
 import { createBadge, createHint, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
 import { formatAddress, formatModelCount } from "./format.ts";
-import { createNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
+import { createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
 import { getProviderRowKey, type PanelState } from "./panel-store.ts";
 import type { Provider, ProviderCatalog } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
@@ -28,8 +28,8 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	const rowKey = getProviderRowKey(provider.id);
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
-	if (provider.isDefault) info.push(createBadge("domyślny"));
-	if (catalog?.isReachable) info.push(createMeta(formatModelCount(catalog.models.length)));
+	if (provider.isDefault) info.push(createBadge({ text: "domyślny" }));
+	if (catalog?.isReachable) info.push(createMeta({ text: formatModelCount(catalog.models.length) }));
 
 	const rowActions = [
 		setFocusKey(
@@ -81,11 +81,11 @@ export function createProvidersView(state: PanelState, actions: ProvidersViewAct
 	);
 	const sectionId = "providers";
 	if (config.providers.length === 0) {
-		const emptyNote = createNoteWithButton("Nie ma jeszcze providera. Dodaj oMLX, LM Studio albo Ollamę, żeby zobaczyć ich modele.", "Dodaj providera", actions.openAddProviderDialog);
+		const emptyNote = createNoProviderNote(actions.openAddProviderDialog);
 		return [createRememberedSection(sections, { sectionId, title: "Providerzy", actions: [addButton], content: [emptyNote] })];
 	}
 	const catalogsByProviderId = new Map((catalogs ?? []).map((catalog) => [catalog.providerId, catalog]));
-	const providerList = createList(config.providers.map((provider) => createProviderRow(provider, catalogsByProviderId.get(provider.id), state, actions)));
+	const providerList = createList({ rows: config.providers.map((provider) => createProviderRow(provider, catalogsByProviderId.get(provider.id), state, actions)) });
 	const defaultProviderHint = createHint({ text: "Model bez przypięcia idzie do providera domyślnego." });
 	defaultProviderHint.classList.add("router-hint");
 	return [createRememberedSection(sections, { sectionId, title: "Providerzy", actions: [addButton], content: [providerList] }), defaultProviderHint];

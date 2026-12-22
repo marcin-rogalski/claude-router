@@ -94,8 +94,10 @@ function createFixtureFetch(scenario, fetched) {
 function createHome(scenario) {
 	const homeDir = mkdtempSync(join(tmpdir(), "models-panel-home-"));
 	const paths = getRouterPaths(homeDir);
-	mkdirSync(join(homeDir, ".omlx"), { recursive: true });
-	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
+	if (scenario.hasOmlx) {
+		mkdirSync(join(homeDir, ".omlx"), { recursive: true });
+		writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
+	}
 	mkdirSync(dirname(paths.claudeSettingsPath), { recursive: true });
 	writeFileSync(paths.claudeSettingsPath, "{}\n");
 	mkdirSync(paths.runtimeDir, { recursive: true });
@@ -108,6 +110,7 @@ function createHome(scenario) {
 }
 
 export const defaultScenario = {
+	hasOmlx: true,
 	providers: [
 		{ kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" },
 		{ kind: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234" },

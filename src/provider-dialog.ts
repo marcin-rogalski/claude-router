@@ -45,7 +45,7 @@ export function openProviderDialog(config: RouterConfig, editedProvider: Provide
 			providerKind = findKind(kind);
 			if (!isNameEdited) nameInput.value = getSuggestedName(config, providerKind);
 			if (!isAddressEdited) addressInput.value = providerKind.baseUrl;
-			apiKeyField.hidden = providerKind.apiKeySource !== "routes";
+			showApiKeyField();
 			showStatus(undefined);
 		},
 	});
@@ -54,24 +54,40 @@ export function openProviderDialog(config: RouterConfig, editedProvider: Provide
 		value: editedProvider?.baseUrl ?? providerKind.baseUrl,
 		type: "url",
 		placeholder: "http://127.0.0.1:11434",
-		onInput: () => (isAddressEdited = true),
+		onInput: () => {
+			isAddressEdited = true;
+			showApiKeyField();
+		},
 	});
 	const hasStoredKey = editedProvider?.apiKeySource === "own";
-	const apiKeyInput = createInput({ type: "password", placeholder: hasStoredKey ? "zapisany" : "brak (lokalny)" });
-	const apiKeyField = createField({
-		label: "Klucz API",
-		control: apiKeyInput,
-		hint: hasStoredKey
-			? "Puste pole zachowuje zapisany klucz. Wpisz nowy, żeby go zastąpić."
-			: "Klucz trafi do pliku tras routera z prawami tylko dla Ciebie.",
-	});
-	apiKeyField.hidden = providerKind.apiKeySource !== "routes";
+	const apiKeyInput = createInput({ type: "password" });
+	// An oMLX provider reads its key from the oMLX settings, so its key field opens only when the address moves.
+	const hasMovedAddress = () => addressInput.value.trim() !== (editedProvider?.baseUrl ?? providerKind.baseUrl);
+	const isApiKeyFieldShown = () => providerKind.apiKeySource === "routes" || hasMovedAddress();
+	const getApiKeyHint = () => {
+		if (providerKind.apiKeySource !== "routes") return "Klucz z ustawień oMLX zostaje na tym komputerze. Pod inny adres wpisz klucz tego serwera.";
+		if (!hasStoredKey) return "Klucz trafi do pliku tras routera z prawami tylko dla Ciebie.";
+		if (hasMovedAddress()) return "Adres się zmienił, więc wpisz klucz jeszcze raz. Zapisany klucz nie trafia pod nowy adres.";
+		return "Puste pole zachowuje zapisany klucz. Wpisz nowy, żeby go zastąpić.";
+	};
+	const getApiKeyPlaceholder = () => {
+		if (hasStoredKey && !hasMovedAddress()) return "zapisany";
+		return providerKind.apiKeySource === "routes" && !hasStoredKey ? "brak (lokalny)" : "wpisz klucz";
+	};
+	const apiKeyField = createField({ label: "Klucz API", control: apiKeyInput, hint: getApiKeyHint() });
+	const apiKeyHint = apiKeyField.querySelector(".ds-field__hint")!;
+	function showApiKeyField() {
+		apiKeyField.hidden = !isApiKeyFieldShown();
+		apiKeyInput.placeholder = getApiKeyPlaceholder();
+		apiKeyHint.textContent = getApiKeyHint();
+	}
+	showApiKeyField();
 
 	const readProvider = () => ({
 		kind: providerKind.kind,
 		name: nameInput.value.trim(),
 		baseUrl: addressInput.value.trim(),
-		apiKey: providerKind.apiKeySource === "routes" ? apiKeyInput.value.trim() : "",
+		apiKey: isApiKeyFieldShown() ? apiKeyInput.value.trim() : "",
 	});
 	const setBusy = (isBusy: boolean) => {
 		checkButton.disabled = isBusy;

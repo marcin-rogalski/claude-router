@@ -20,8 +20,16 @@ export function createNoteWithButton(text: string, buttonLabel: string, onClick:
 	return wrapper;
 }
 
+export function createNoProviderNote(onAddProvider: () => void): HTMLDivElement {
+	return createNoteWithButton(
+		"Nie ma jeszcze providera, więc modele lokalne nie mają dokąd iść. Dodaj oMLX, LM Studio albo Ollamę.",
+		"Dodaj providera",
+		onAddProvider,
+	);
+}
+
 export function createGroupLabelWithStatus(name: string, statusText: string): HTMLHeadingElement {
-	const label = createListGroupLabel(name);
+	const label = createListGroupLabel({ text: name });
 	label.classList.add("router-group-label");
 	label.append(" ", createStatus({ state: "down", text: statusText }));
 	return label;

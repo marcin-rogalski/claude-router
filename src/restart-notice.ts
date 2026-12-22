@@ -1,18 +1,18 @@
 import { attachTooltip, showNotice, type NoticeHandle } from "orca-plugin-ui";
 import type { PanelState } from "./panel-store.ts";
 
-type NoticeKind = { key: string; text: string; tone: "info" | "danger"; actionLabel: string; isActionDisabled: boolean };
+type NoticeKind = { key: string; text: string; variant: "default" | "danger"; actionLabel: string; isActionDisabled: boolean };
 
 function describeNotice(state: PanelState): NoticeKind | undefined {
 	const { restart } = state;
 	if (restart.phase === "running") {
-		return { key: "running", text: "Uruchamiam router ponownie…", tone: "info", actionLabel: "Uruchom ponownie", isActionDisabled: true };
+		return { key: "running", text: "Uruchamiam router ponownie…", variant: "default", actionLabel: "Uruchom ponownie", isActionDisabled: true };
 	}
 	if (restart.phase === "failed") {
 		return {
 			key: `failed:${restart.message}`,
 			text: `Nie udało się uruchomić routera ponownie: ${restart.message}. Sprawdź ~/Library/Logs/claude-router.log i spróbuj jeszcze raz.`,
-			tone: "danger",
+			variant: "danger",
 			actionLabel: "Spróbuj ponownie",
 			isActionDisabled: false,
 		};
@@ -21,7 +21,7 @@ function describeNotice(state: PanelState): NoticeKind | undefined {
 	return {
 		key: "pending",
 		text: "Nowa wersja routera czeka na restart.",
-		tone: "info",
+		variant: "default",
 		actionLabel: "Uruchom ponownie",
 		isActionDisabled: false,
 	};
@@ -40,7 +40,7 @@ export function createRestartNotice(onRestart: () => void) {
 			}
 			if (shown?.key === next.key && shown.handle.element.isConnected) return;
 			shown?.handle.dismiss();
-			const handle = showNotice({ text: next.text, tone: next.tone, action: { label: next.actionLabel, onClick: onRestart } });
+			const handle = showNotice({ text: next.text, variant: next.variant, action: { label: next.actionLabel, onClick: onRestart } });
 			const actionButton = handle.element.querySelector("button")!;
 			actionButton.disabled = next.isActionDisabled;
 			attachTooltip(actionButton, "Restart przerwie zapytania, które właśnie idą przez router.", { align: "end" });
