@@ -4,28 +4,36 @@ import { createHealthItem } from "./router-health.mjs";
 
 const deployed = { nodePath: "/usr/bin/node", isApprovalHookRegistered: true, isRestartPending: false };
 
-test("a healthy router and omlx show a green check", () => {
-	const item = createHealthItem({ kind: "answered", body: { isHealthy: true, omlx: { port: 8099, isReachable: true } } }, deployed);
+const omlxUp = { id: "omlx", name: "oMLX", isReachable: true };
+
+test("a healthy router and its providers show a green check", () => {
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: true, hasProviders: true, providers: [omlxUp] } }, deployed);
 	assert.deepEqual([item.icon, item.tone], ["check", "success"]);
 });
 
-test("a router without omlx shows a warning that names omlx", () => {
-	const item = createHealthItem(
-		{ kind: "answered", body: { isHealthy: false, omlx: { port: 8099, isReachable: false, error: "connect ECONNREFUSED" } } },
-		deployed,
-	);
+test("a provider that does not answer shows a warning that names the error", () => {
+	const providers = [{ ...omlxUp, isReachable: false, error: "connect ECONNREFUSED" }];
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: true, providers } }, deployed);
 	assert.deepEqual([item.icon, item.tone], ["warning", "warning"]);
 	assert.match(item.tooltip, /ECONNREFUSED/);
 });
 
-test("the omlx warning names no particular model", () => {
-	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, omlx: { port: 8099, status: 500 } } }, deployed);
+test("the provider warning names no particular model", () => {
+	const providers = [{ ...omlxUp, isReachable: false, status: 500 }];
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: true, providers } }, deployed);
 	assert.doesNotMatch(item.tooltip, /qwen|glimmer|haiku|sonnet|opus/i);
 });
 
-test("omlx answering with an error status names the status", () => {
-	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, omlx: { port: 8099, isReachable: false, status: 401 } } }, deployed);
+test("a provider answering with an error status names the status", () => {
+	const providers = [{ ...omlxUp, isReachable: false, status: 401 }];
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: true, providers } }, deployed);
 	assert.match(item.tooltip, /HTTP 401/);
+});
+
+test("a router with no provider shows a warning that says so, not a green check", () => {
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: false, providers: [] } }, deployed);
+	assert.deepEqual([item.icon, item.tone], ["warning", "warning"]);
+	assert.match(item.tooltip, /nie ma żadnego providera/);
 });
 
 test("an unreachable router shows a red error", () => {
@@ -34,17 +42,16 @@ test("an unreachable router shows a red error", () => {
 });
 
 test("a healthy router with a pending restart turns into a warning that says so", () => {
-	const item = createHealthItem({ kind: "answered", body: { isHealthy: true, omlx: { port: 8099 } } }, { ...deployed, isRestartPending: true });
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: true, hasProviders: true, providers: [omlxUp] } }, { ...deployed, isRestartPending: true });
 	assert.deepEqual([item.icon, item.tone], ["warning", "warning"]);
 	assert.match(item.tooltip, /uruchom router ponownie/);
 });
 
-test("a missing approval hook and node path are both named", () => {
+test("a missing approval hook is named", () => {
 	const item = createHealthItem(
-		{ kind: "answered", body: { isHealthy: true, omlx: { port: 8099 } } },
-		{ nodePath: undefined, isApprovalHookRegistered: false, isRestartPending: false },
+		{ kind: "answered", body: { isHealthy: true, hasProviders: true, providers: [omlxUp] } },
+		{ nodePath: "/usr/bin/node", isApprovalHookRegistered: false, isRestartPending: false },
 	);
-	assert.match(item.tooltip, /node/);
 	assert.match(item.tooltip, /Hak oceny/);
 });
 
@@ -56,8 +63,8 @@ test("a deployment error keeps a red router red and names the error", () => {
 
 test("the tooltip never exceeds the 256 characters Orca accepts", () => {
 	const item = createHealthItem(
-		{ kind: "answered", body: { isHealthy: false, omlx: { port: 8099, error: "x".repeat(300) } } },
-		{ nodePath: undefined, isApprovalHookRegistered: false, isRestartPending: true },
+		{ kind: "answered", body: { isHealthy: false, hasProviders: true, providers: [{ ...omlxUp, isReachable: false, error: "x".repeat(300) }] } },
+		{ nodePath: "/usr/bin/node", isApprovalHookRegistered: false, isRestartPending: true },
 	);
 	assert.equal(item.tooltip.length, 256);
 });

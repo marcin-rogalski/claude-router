@@ -1,4 +1,5 @@
-export const routerLabel = "com.marcinrogalski.claude-router";
+export const routerLabel = "dev.claude-router";
+export const previousRouterLabel = "com.marcinrogalski.claude-router";
 const bootstrapAttemptCount = 10;
 const bootstrapRetryDelayMs = 300;
 
@@ -42,8 +43,12 @@ export function findNodePathInPlist(plistText) {
 	return match ? unescapeXml(match[1]) : undefined;
 }
 
-function getServiceTarget(userId) {
-	return `gui/${userId}/${routerLabel}`;
+function getServiceTarget(userId, label = routerLabel) {
+	return `gui/${userId}/${label}`;
+}
+
+export async function bootOutPreviousRouter({ userId, runFile }) {
+	await runFile("/bin/launchctl", ["bootout", getServiceTarget(userId, previousRouterLabel)]).catch(() => undefined);
 }
 
 export async function startRouter({ plistPath, userId, runFile }) {

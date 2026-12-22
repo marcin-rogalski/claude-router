@@ -13,18 +13,22 @@ import { runtimeFileNames } from "./runtime-files.mjs";
 const sourceDir = fileURLToPath(new URL("./runtime/", import.meta.url));
 const nodePath = "/opt/node/bin/node";
 
-function createHome({ hasPlist = true, isHookRegistered = true } = {}) {
+const workerNodePath = "/opt/worker/bin/node";
+
+function createHome({ hasPlist = true, hasPreviousPlist = false, hasOmlx = true, isHookRegistered = true } = {}) {
 	const homeDir = mkdtempSync(join(tmpdir(), "router-plugin-home-"));
 	const paths = getRouterPaths(homeDir);
-	if (hasPlist) {
-		mkdirSync(join(homeDir, "Library", "LaunchAgents"), { recursive: true });
-		writeFileSync(paths.plistPath, createLaunchAgentPlist({ nodePath, routerPath: paths.routerPath, logPath: paths.logPath }));
-	}
+	const plist = createLaunchAgentPlist({ nodePath, routerPath: paths.routerPath, logPath: paths.logPath });
+	mkdirSync(join(homeDir, "Library", "LaunchAgents"), { recursive: true });
+	if (hasPlist) writeFileSync(paths.plistPath, plist);
+	if (hasPreviousPlist) writeFileSync(paths.previousPlistPath, plist);
 	mkdirSync(join(homeDir, ".claude"), { recursive: true });
 	const command = isHookRegistered ? `${nodePath} ${paths.hookPath}` : "true";
 	writeFileSync(paths.claudeSettingsPath, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command }] }] } }));
-	mkdirSync(join(homeDir, ".omlx"));
-	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
+	if (hasOmlx) {
+		mkdirSync(join(homeDir, ".omlx"));
+		writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
+	}
 	return { homeDir, paths };
 }
 
@@ -40,7 +44,7 @@ function saveOrcaHaikuModel(homeDir, model) {
 
 const connectionRefused = () => Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
 
-function createFetch({ isRouterUp = true, isOllamaUp = true } = {}) {
+function createFetch({ isRouterUp = true, isOllamaUp = true, hasProviders = true } = {}) {
 	return async (url) => {
 		if (url.startsWith("http://127.0.0.1:11434/")) {
 			if (!isOllamaUp) throw connectionRefused();
@@ -50,7 +54,10 @@ function createFetch({ isRouterUp = true, isOllamaUp = true } = {}) {
 		if (url === "http://127.0.0.1:8099/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1" } });
 		if (url === "http://127.0.0.1:8099/admin/api/models") return Response.json({ models: [{ id: "Qwen4-35B-A3B-oQ6e-mtp", engine_type: "vlm" }, { id: "whisper", engine_type: "audio_stt" }] });
 		if (!isRouterUp) throw connectionRefused();
-		if (url.endsWith("/health")) return Response.json({ isHealthy: true, omlx: { port: 8099, isReachable: true } });
+		if (url.endsWith("/health")) {
+			const providers = hasProviders ? [{ id: "omlx", name: "oMLX", isReachable: true }] : [];
+			return Response.json({ isHealthy: hasProviders, hasProviders, providers });
+		}
 		return new Response(null, { status: 204 });
 	};
 }
@@ -68,15 +75,16 @@ function createHost(settings = { nodePath: "" }) {
 	return mockHost({ capabilities: ["settings:own", "storage:own"], settings });
 }
 
-async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = createHost() } = {}) {
+async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = createHost(), failingCommands = [] } = {}) {
 	const launchctlRuns = [];
 	const runFile = async (file, args) => {
 		launchctlRuns.push(args.join(" "));
+		if (failingCommands.includes(args[0])) throw new Error(`${args[0]} failed`);
 	};
 	let stop;
 	const module = {
 		default: async (orca) => {
-			stop = await startRouterPlugin(orca, { homeDir, sourceDir, userId: 501, runFile, fetch, wait: async () => {}, getNowMs: () => 0 });
+			stop = await startRouterPlugin(orca, { homeDir, sourceDir, execPath: workerNodePath, userId: 501, runFile, fetch, wait: async () => {}, getNowMs: () => 0 });
 		},
 		deactivate: () => stop?.(),
 	};
@@ -143,11 +151,29 @@ test("a node path set in the plugin settings replaces the one in the plist", asy
 	});
 });
 
-test("without a plist or a node path setting the plugin warns and writes no plist", async () => {
+test("on a Mac with no plist and no node path setting the router runs under the worker's node", async () => {
 	const { homeDir, paths } = createHome({ hasPlist: false });
-	await runWithRouterPlugin(homeDir, {}, async ({ host }) => {
-		assert.throws(() => readFileSync(paths.plistPath));
-		assert.match(getLastHealthItem(host).tooltip, /Brak ścieżki do node/);
+	await runWithRouterPlugin(homeDir, {}, async () => {
+		assert.match(readFileSync(paths.plistPath, "utf8"), /<string>\/opt\/worker\/bin\/node<\/string>/);
+	});
+});
+
+test("the node path setting wins over the plist and the worker's node", async () => {
+	const { homeDir, paths } = createHome({ hasPlist: false });
+	await runWithRouterPlugin(homeDir, { host: createHost({ nodePath: "/usr/local/bin/node" }) }, async () => {
+		assert.match(readFileSync(paths.plistPath, "utf8"), /<string>\/usr\/local\/bin\/node<\/string>/);
+	});
+});
+
+test("on a Mac without oMLX the panel lists no provider and the router item says so", async () => {
+	const { homeDir, paths } = createHome({ hasPlist: false, hasOmlx: false });
+	await runWithRouterPlugin(homeDir, { fetch: createFetch({ hasProviders: false }) }, async ({ worker, host }) => {
+		const list = await worker.request("models.list");
+		assert.deepEqual([list.providers, list.catalogs, list.pinnedModels], [[], [], []]);
+		assert.match(getLastHealthItem(host).tooltip, /nie ma żadnego providera/);
+		assert.throws(() => readFileSync(paths.providerRoutesPath));
+		const added = await worker.request("providers.add", ollamaInput);
+		assert.deepEqual(added.providers.map((provider) => [provider.id, provider.isDefault]), [["ollama", true]]);
 	});
 });
 
@@ -162,7 +188,7 @@ test("an unreachable router is started through launchd", async () => {
 	const { homeDir } = createHome();
 	await runWithRouterPlugin(homeDir, { fetch: createFetch({ isRouterUp: false }) }, async ({ host, launchctlRuns }) => {
 		assert.equal(getLastHealthItem(host).tone, "danger");
-		assert.deepEqual(launchctlRuns, ["kickstart gui/501/com.marcinrogalski.claude-router"]);
+		assert.deepEqual(launchctlRuns, ["kickstart gui/501/dev.claude-router"]);
 	});
 });
 
@@ -171,7 +197,7 @@ test("the restart command reloads the router and clears the pending restart", as
 	await runWithRouterPlugin(homeDir, {}, async ({ worker, host, launchctlRuns }) => {
 		const message = await worker.command("restart-router");
 		assert.match(message, /uruchomiony ponownie/);
-		assert.deepEqual(launchctlRuns, ["bootout gui/501/com.marcinrogalski.claude-router", `bootstrap gui/501 ${paths.plistPath}`]);
+		assert.deepEqual(launchctlRuns, ["bootout gui/501/dev.claude-router", `bootstrap gui/501 ${paths.plistPath}`]);
 		assert.equal(getLastHealthItem(host).tone, "success");
 	});
 });
@@ -304,5 +330,87 @@ test("routes written by the panel survive the next deploy", async () => {
 	});
 	await runWithRouterPlugin(homeDir, {}, async () => {
 		assert.equal(readRoutes(paths).providerIdsByModel.qwen3, "ollama");
+	});
+});
+
+test("the previous launch agent is booted out and removed once, and the new one takes over with the same node", async () => {
+	const { homeDir, paths } = createHome({ hasPlist: false, hasPreviousPlist: true });
+	await runWithRouterPlugin(homeDir, {}, async ({ launchctlRuns, host }) => {
+		assert.deepEqual(launchctlRuns, ["bootout gui/501/com.marcinrogalski.claude-router", "kickstart gui/501/dev.claude-router"]);
+		assert.throws(() => readFileSync(paths.previousPlistPath));
+		assert.match(readFileSync(paths.plistPath, "utf8"), /<string>\/opt\/node\/bin\/node<\/string>/);
+		assert.match(readFileSync(paths.plistPath, "utf8"), /<string>dev\.claude-router<\/string>/);
+		assert.equal(getLastHealthItem(host).tone, "success");
+	});
+	await runWithRouterPlugin(homeDir, {}, async ({ launchctlRuns }) => {
+		assert.deepEqual(launchctlRuns, []);
+	});
+});
+
+test("when the new agent is not loaded yet it is bootstrapped from its plist", async () => {
+	const { homeDir, paths } = createHome({ hasPlist: false, hasPreviousPlist: true });
+	await runWithRouterPlugin(homeDir, { failingCommands: ["kickstart"] }, async ({ launchctlRuns }) => {
+		assert.deepEqual(launchctlRuns, [
+			"bootout gui/501/com.marcinrogalski.claude-router",
+			"kickstart gui/501/dev.claude-router",
+			`bootstrap gui/501 ${paths.plistPath}`,
+		]);
+	});
+});
+
+test("an agent that is not loaded does not stop the removal of the previous plist", async () => {
+	const { homeDir, paths } = createHome({ hasPlist: false, hasPreviousPlist: true });
+	await runWithRouterPlugin(homeDir, { failingCommands: ["bootout"] }, async () => {
+		assert.throws(() => readFileSync(paths.previousPlistPath));
+		assert.match(readFileSync(paths.plistPath, "utf8"), /dev\.claude-router/);
+	});
+});
+
+test("without a previous plist nothing is booted out", async () => {
+	const { homeDir } = createHome();
+	await runWithRouterPlugin(homeDir, {}, async ({ launchctlRuns }) => {
+		assert.deepEqual(launchctlRuns, []);
+	});
+});
+
+function createRecordingFetch() {
+	const requestedUrls = [];
+	const fetch = createFetch();
+	return { requestedUrls, fetch: async (url, options) => (requestedUrls.push(String(url)), fetch(url, options)) };
+}
+
+test("a saved key is never sent to a new address: check and update both ask for the key again", async () => {
+	const { homeDir, paths } = createHome();
+	const { fetch, requestedUrls } = createRecordingFetch();
+	await runWithRouterPlugin(homeDir, { fetch }, async ({ worker }) => {
+		await worker.request("providers.add", { kind: "lmstudio", name: "LM", baseUrl: "http://127.0.0.1:1234", apiKey: "stored-key" });
+		const moved = { providerId: "lmstudio", kind: "lmstudio", baseUrl: "http://192.0.2.10:1234", apiKey: "" };
+		await assert.rejects(worker.request("providers.check", moved), /wpisz klucz API jeszcze raz/);
+		await assert.rejects(worker.request("providers.update", { providerId: "lmstudio", name: "LM", baseUrl: moved.baseUrl, apiKey: "" }), /wpisz klucz API jeszcze raz/);
+		assert.equal(requestedUrls.some((url) => url.startsWith("http://192.0.2.10")), false);
+		assert.equal(readRoutes(paths).providers.find((provider) => provider.id === "lmstudio").baseUrl, "http://127.0.0.1:1234");
+		await worker.request("providers.check", { ...moved, apiKey: "typed-key" }).catch(() => undefined);
+		assert.equal(requestedUrls.some((url) => url.startsWith("http://192.0.2.10")), true);
+		const config = await worker.request("providers.update", { providerId: "lmstudio", name: "LM", baseUrl: moved.baseUrl, apiKey: "typed-key" });
+		assert.equal(config.providers.find((provider) => provider.id === "lmstudio").baseUrl, "http://192.0.2.10:1234");
+		assert.equal(readRoutes(paths).providers.find((provider) => provider.id === "lmstudio").apiKey, "typed-key");
+	});
+});
+
+test("the check of an unchanged address still uses the saved key", async () => {
+	const { homeDir } = createHome();
+	const authorizations = [];
+	const fetch = async (url, options) => {
+		if (url.startsWith("http://127.0.0.1:1234/")) {
+			authorizations.push(options.headers.authorization);
+			return Response.json({ data: [{ id: "m" }] });
+		}
+		return createFetch()(url, options);
+	};
+	await runWithRouterPlugin(homeDir, { fetch }, async ({ worker }) => {
+		await worker.request("providers.add", { kind: "lmstudio", name: "LM", baseUrl: "http://127.0.0.1:1234", apiKey: "stored-key" });
+		const answer = await worker.request("providers.check", { providerId: "lmstudio", kind: "lmstudio", baseUrl: "http://127.0.0.1:1234/", apiKey: "" });
+		assert.equal(answer.modelCount, 1);
+		assert.equal(authorizations.at(-1), "Bearer stored-key");
 	});
 });

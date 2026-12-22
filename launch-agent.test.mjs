@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createLaunchAgentPlist, findNodePathInPlist, restartRouter, startRouter } from "./launch-agent.mjs";
+import { bootOutPreviousRouter, createLaunchAgentPlist, findNodePathInPlist, restartRouter, startRouter } from "./launch-agent.mjs";
 
 const plistOptions = { nodePath: "/opt/node & co/bin/node", routerPath: "/home/router.mjs", logPath: "/home/router.log" };
 
@@ -28,7 +28,7 @@ test("a plist without program arguments has no node path", () => {
 test("starting a loaded router kicks it and loads nothing", async () => {
 	const { runs, runFile } = createRunFile();
 	await startRouter({ plistPath: "/p.plist", userId: 501, runFile });
-	assert.deepEqual(runs, ["kickstart gui/501/com.marcinrogalski.claude-router"]);
+	assert.deepEqual(runs, ["kickstart gui/501/dev.claude-router"]);
 });
 
 test("starting an unloaded router loads its plist", async () => {
@@ -42,7 +42,7 @@ test("a restart retries the load while launchd still holds the old job", async (
 	const waits = [];
 	await restartRouter({ plistPath: "/p.plist", userId: 501, runFile, wait: async (ms) => waits.push(ms) });
 	assert.deepEqual(runs, [
-		"bootout gui/501/com.marcinrogalski.claude-router",
+		"bootout gui/501/dev.claude-router",
 		"bootstrap gui/501 /p.plist",
 		"bootstrap gui/501 /p.plist",
 		"bootstrap gui/501 /p.plist",
@@ -53,4 +53,14 @@ test("a restart retries the load while launchd still holds the old job", async (
 test("a restart gives up after ten failed loads", async () => {
 	const { runFile } = createRunFile({ bootstrap: 99 });
 	await assert.rejects(restartRouter({ plistPath: "/p.plist", userId: 501, runFile, wait: async () => {} }), /bootstrap failed/);
+});
+
+test("the previous agent is booted out by its own label, and an agent that is not loaded is no error", async () => {
+	const { runs, runFile } = createRunFile({ bootout: 1 });
+	await bootOutPreviousRouter({ userId: 501, runFile });
+	assert.deepEqual(runs, ["bootout gui/501/com.marcinrogalski.claude-router"]);
+});
+
+test("the plist carries the neutral label", () => {
+	assert.match(createLaunchAgentPlist(plistOptions), /<key>Label<\/key>\s*<string>dev\.claude-router<\/string>/);
 });

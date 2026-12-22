@@ -4,6 +4,7 @@ import https from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
 	findLocalTarget,
@@ -12,7 +13,8 @@ import {
 	parseProviderRoutes,
 } from "./providers.mjs";
 
-const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? 8098);
+// The tests start a router on a free port; the plugin and the hook always use routerPort.
+const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
 const providerRoutesPath = join(runtimeDir, "provider-routes.json");
 const anthropicHost = "api.anthropic.com";
@@ -26,12 +28,12 @@ const hopByHopHeaders = new Set([
 ]);
 
 // Read on every request so a model pinned in the plugin panel routes without a restart.
-function findProviderRoutes() {
+function getProviderRoutes() {
 	try {
 		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"));
 	} catch (error) {
 		if (error.code !== "ENOENT") console.error(`cannot read ${providerRoutesPath}: ${error.message}`);
-		return createDefaultProviderRoutes();
+		return createDefaultProviderRoutes(homedir());
 	}
 }
 
@@ -149,7 +151,7 @@ function forwardRequest(request, response, originalBody, model) {
 	let options;
 	let body = originalBody;
 	let target = "anthropic";
-	const localTarget = findLocalTarget(findProviderRoutes(), model);
+	const localTarget = findLocalTarget(getProviderRoutes(), model);
 	const isLocal = localTarget !== undefined;
 	if (isLocal) {
 		const { provider } = localTarget;
@@ -183,7 +185,7 @@ function forwardRequest(request, response, originalBody, model) {
 	return target;
 }
 
-function checkProvider(provider) {
+function fetchProviderReachability(provider) {
 	return new Promise((resolve) => {
 		const apiKey = findProviderApiKey(provider, homedir());
 		const { transport, options } = createProviderRequestOptions(provider, "/v1/models");
@@ -200,19 +202,22 @@ function checkProvider(provider) {
 }
 
 async function sendHealth(response) {
+	const routes = getProviderRoutes();
 	const providers = await Promise.all(
-		listRoutedProviders(findProviderRoutes()).map(async (provider) => {
+		listRoutedProviders(routes).map(async (provider) => {
 			const summary = { id: provider.id, name: provider.name, baseUrl: provider.baseUrl };
 			try {
-				return { ...summary, ...(await checkProvider(provider)) };
+				return { ...summary, ...(await fetchProviderReachability(provider)) };
 			} catch (error) {
 				return { ...summary, isReachable: false, error: error.message };
 			}
 		}),
 	);
-	const isHealthy = providers.every((provider) => provider.isReachable);
+	const hasProviders = routes.providers.length > 0;
+	const isHealthy = hasProviders && providers.every((provider) => provider.isReachable);
 	response.writeHead(isHealthy ? 200 : 503, { "content-type": "application/json" });
-	response.end(JSON.stringify({ isHealthy, router: { port: listenPort }, providers }));
+	const message = hasProviders ? undefined : "no provider is configured";
+	response.end(JSON.stringify({ isHealthy, hasProviders, message, router: { port: listenPort }, providers }));
 }
 
 const server = http.createServer((request, response) => {

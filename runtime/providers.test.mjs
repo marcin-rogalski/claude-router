@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
 	addModelRoute,
 	addProvider,
+	assertStoredKeyStaysAtAddress,
 	createDefaultProviderRoutes,
 	findLocalTarget,
 	findProviderApiKey,
@@ -23,12 +24,40 @@ import {
 	updateProvider,
 } from "./providers.mjs";
 
-function createRoutesWithOllama() {
-	return addProvider(createDefaultProviderRoutes(), { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/" });
+function createHomeDir({ hasOmlx }) {
+	const homeDir = mkdtempSync(join(tmpdir(), "providers-home-"));
+	if (hasOmlx) {
+		mkdirSync(join(homeDir, ".omlx"));
+		writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "test-key" } }));
+	}
+	return homeDir;
 }
 
+function createRoutesWithOmlx() {
+	return createDefaultProviderRoutes(createHomeDir({ hasOmlx: true }));
+}
+
+function createRoutesWithOllama() {
+	return addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/" });
+}
+
+test("a Mac with oMLX starts with oMLX as the only and default provider", () => {
+	const routes = createRoutesWithOmlx();
+	assert.deepEqual([routes.providers.map((provider) => provider.id), routes.defaultProviderId], [["omlx"], "omlx"]);
+});
+
+test("a Mac without oMLX starts with no provider, and a first added provider becomes the default", () => {
+	const routes = createDefaultProviderRoutes(createHomeDir({ hasOmlx: false }));
+	assert.deepEqual([routes.providers, routes.defaultProviderId], [[], undefined]);
+	assert.throws(() => getProviderForModel(routes, "Qwen4"), /nie ma providera/);
+	assert.deepEqual(listRoutedProviders(routes), []);
+	const added = addProvider(routes, { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" });
+	assert.equal(added.defaultProviderId, "ollama");
+	assert.equal(parseProviderRoutes(serialiseProviderRoutes(routes)).providers.length, 0);
+});
+
 test("with no routes file every local model goes to oMLX", () => {
-	assert.equal(getProviderForModel(createDefaultProviderRoutes(), "Qwen4-35B-A3B-oQ6e-mtp").id, "omlx");
+	assert.equal(getProviderForModel(createRoutesWithOmlx(), "Qwen4-35B-A3B-oQ6e-mtp").id, "omlx");
 });
 
 test("a pinned model goes to its provider and an unpinned one to the default", () => {
@@ -38,22 +67,8 @@ test("a pinned model goes to its provider and an unpinned one to the default", (
 });
 
 test("a model routed to a provider that is gone falls back to the default", () => {
-	const routes = { ...createDefaultProviderRoutes(), providerIdsByModel: { m: "removed" } };
+	const routes = { ...createRoutesWithOmlx(), providerIdsByModel: { m: "removed" } };
 	assert.equal(getProviderForModel(routes, "m").id, "omlx");
-});
-
-test("the first plugin version's routes file keeps its routes and addresses", () => {
-	const legacy = JSON.stringify({
-		baseUrlsByProviderId: { lmstudio: "http://127.0.0.1:4321" },
-		providerIdsByModel: { "Qwen4-35B-A3B-oQ6e-mtp": "omlx", "qwen-coder": "lmstudio" },
-	});
-	const routes = parseProviderRoutes(legacy);
-	assert.deepEqual(routes.providers.map((provider) => [provider.id, provider.baseUrl]), [
-		["omlx", "http://127.0.0.1:8099"],
-		["lmstudio", "http://127.0.0.1:4321"],
-	]);
-	assert.equal(routes.defaultProviderId, "omlx");
-	assert.equal(getProviderForModel(routes, "qwen-coder").id, "lmstudio");
 });
 
 test("saved routes read back the same", () => {
@@ -73,27 +88,27 @@ test("providers of an unknown kind are dropped when read", () => {
 });
 
 test("a second provider of the same kind gets its own id", () => {
-	const routes = addProvider(createRoutesWithOllama(), { kind: "ollama", name: "Ollama (Mac Studio)", baseUrl: "http://192.168.1.20:11434" });
+	const routes = addProvider(createRoutesWithOllama(), { kind: "ollama", name: "Ollama (Studio)", baseUrl: "http://192.0.2.10:11434" });
 	assert.deepEqual(routes.providers.map((provider) => provider.id), ["omlx", "ollama", "ollama-2"]);
 });
 
 test("a provider needs a unique name and an http address", () => {
 	assert.throws(() => addProvider(createRoutesWithOllama(), { kind: "ollama", name: "Ollama", baseUrl: "http://h:1" }), /już jest/);
-	assert.throws(() => addProvider(createDefaultProviderRoutes(), { kind: "ollama", name: "O", baseUrl: "localhost" }), /adres|http/);
-	assert.throws(() => addProvider(createDefaultProviderRoutes(), { kind: "vllm", name: "V", baseUrl: "http://h" }), /nieznany rodzaj/);
+	assert.throws(() => addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "O", baseUrl: "localhost" }), /adres|http/);
+	assert.throws(() => addProvider(createRoutesWithOmlx(), { kind: "vllm", name: "V", baseUrl: "http://h" }), /nieznany rodzaj/);
 });
 
-test("an API key is kept for providers that take one and never for oMLX", () => {
-	const lmstudio = addProvider(createDefaultProviderRoutes(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: " k " });
+test("a typed API key is trimmed and kept, for oMLX too", () => {
+	const lmstudio = addProvider(createRoutesWithOmlx(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: " k " });
 	assert.equal(getProvider(lmstudio, "lmstudio").apiKey, "k");
-	const omlx = addProvider(createDefaultProviderRoutes(), { kind: "omlx", name: "oMLX 2", baseUrl: "http://h:2", apiKey: "k" });
-	assert.equal(getProvider(omlx, "omlx-2").apiKey, undefined);
+	const omlx = addProvider(createRoutesWithOmlx(), { kind: "omlx", name: "oMLX 2", baseUrl: "http://h:2", apiKey: "k" });
+	assert.equal(getProvider(omlx, "omlx-2").apiKey, "k");
 });
 
 test("updating a provider changes its name and address and keeps its id, kind and routes", () => {
 	const routes = addModelRoute(createRoutesWithOllama(), { providerId: "ollama", model: "qwen3" });
-	const updated = updateProvider(routes, { providerId: "ollama", name: "Ollama (Mac Studio)", baseUrl: "http://192.168.1.20:11434/" });
-	assert.deepEqual(getProvider(updated, "ollama"), { id: "ollama", name: "Ollama (Mac Studio)", kind: "ollama", baseUrl: "http://192.168.1.20:11434" });
+	const updated = updateProvider(routes, { providerId: "ollama", name: "Ollama (Studio)", baseUrl: "http://192.0.2.10:11434/" });
+	assert.deepEqual(getProvider(updated, "ollama"), { id: "ollama", name: "Ollama (Studio)", kind: "ollama", baseUrl: "http://192.0.2.10:11434" });
 	assert.deepEqual(listModelsRoutedTo(updated, "ollama"), ["qwen3"]);
 	assert.equal(updated.defaultProviderId, routes.defaultProviderId);
 });
@@ -106,14 +121,41 @@ test("updating a provider validates like adding one, and its own name is not a d
 	assert.throws(() => updateProvider(routes, { providerId: "missing", name: "O", baseUrl: "http://h" }), /missing|nieznany|brak/i);
 });
 
-test("an empty key keeps the stored key, a new key replaces it, and oMLX never stores one", () => {
-	const routes = addProvider(createDefaultProviderRoutes(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "old" });
+test("an empty key keeps the stored key and a new key replaces it", () => {
+	const routes = addProvider(createRoutesWithOmlx(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "old" });
 	const kept = updateProvider(routes, { providerId: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "  " });
 	assert.equal(getProvider(kept, "lmstudio").apiKey, "old");
 	const replaced = updateProvider(routes, { providerId: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: " new " });
 	assert.equal(getProvider(replaced, "lmstudio").apiKey, "new");
-	const omlx = updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://h:3", apiKey: "ignored" });
-	assert.equal(getProvider(omlx, "omlx").apiKey, undefined);
+});
+
+const keyedRoutes = () => addProvider(createRoutesWithOmlx(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "old" });
+
+test("a saved key does not follow a new address: updating without a typed key is refused", () => {
+	const routes = keyedRoutes();
+	for (const baseUrl of ["http://h:2", "http://other:1", "http://127.0.0.1:1234"]) {
+		assert.throws(() => updateProvider(routes, { providerId: "lmstudio", name: "LM", baseUrl, apiKey: "" }), /wpisz klucz API jeszcze raz/);
+		assert.throws(() => assertStoredKeyStaysAtAddress(getProvider(routes, "lmstudio"), { baseUrl, apiKey: "  " }), /wpisz klucz API jeszcze raz/);
+	}
+});
+
+test("a typed key moves a provider to a new address and replaces the saved key", () => {
+	const moved = updateProvider(keyedRoutes(), { providerId: "lmstudio", name: "LM", baseUrl: "http://h:2", apiKey: "typed" });
+	assert.deepEqual([getProvider(moved, "lmstudio").baseUrl, getProvider(moved, "lmstudio").apiKey], ["http://h:2", "typed"]);
+});
+
+test("a provider with no key moves to a new address without one", () => {
+	const routes = createRoutesWithOllama();
+	assert.equal(getProvider(updateProvider(routes, { providerId: "ollama", name: "Ollama", baseUrl: "http://h:2", apiKey: "" }), "ollama").baseUrl, "http://h:2");
+});
+
+test("the oMLX settings key stays on this Mac: another loopback address is fine, another host needs a typed key", () => {
+	const routes = createRoutesWithOmlx();
+	assert.equal(getProvider(updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://localhost:8000", apiKey: "" }), "omlx").baseUrl, "http://localhost:8000");
+	assert.equal(getProvider(updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://[::1]:8000", apiKey: "" }), "omlx").baseUrl, "http://[::1]:8000");
+	assert.throws(() => updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://192.0.2.10:8000", apiKey: "" }), /wpisz klucz API jeszcze raz/);
+	const typed = updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://192.0.2.10:8000", apiKey: "remote-key" });
+	assert.equal(findProviderApiKey(getProvider(typed, "omlx"), "/nowhere"), "remote-key");
 });
 
 test("removing a provider drops its routes and refuses the default", () => {

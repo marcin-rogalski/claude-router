@@ -9,8 +9,8 @@ test("a PreToolUse command that runs the hook counts as registered", () => {
 	assert.equal(isApprovalHookRegistered(JSON.stringify(settings), hookPath), true);
 });
 
-test("the old Qwen-named hook does not count as the approval hook", () => {
-	const settings = { hooks: { PreToolUse: [{ hooks: [{ command: "/bin/node /home/.local/share/claude-router/qwen-approval-hook.mjs" }] }] } };
+test("a hook script with another name does not count as the approval hook", () => {
+	const settings = { hooks: { PreToolUse: [{ hooks: [{ command: "/bin/node /home/.local/share/claude-router/other-hook.mjs" }] }] } };
 	assert.equal(isApprovalHookRegistered(JSON.stringify(settings), hookPath), false);
 });
 

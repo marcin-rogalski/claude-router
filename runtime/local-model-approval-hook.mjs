@@ -1,6 +1,5 @@
 import { decideToolUse } from "./local-model-approval.mjs";
-
-const routerUrl = "http://127.0.0.1:8098";
+import { routerUrl } from "./router-port.mjs";
 
 async function readStdin() {
 	const chunks = [];

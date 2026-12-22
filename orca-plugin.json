@@ -41,8 +41,8 @@
 				"title": "Ścieżka do node",
 				"type": "string",
 				"default": "",
-				"placeholder": "/Users/…/.nvm/versions/node/v26.8.1/bin/node",
-				"description": "Node, którym launchd uruchamia router. Puste: ścieżka z obecnego pliku launchd."
+				"placeholder": "/opt/homebrew/bin/node",
+				"description": "Node, którym launchd uruchamia router. Puste: ścieżka z obecnego pliku launchd, a przy pierwszym uruchomieniu node, w którym działa wtyczka."
 			}
 		],
 		"statusBarItems": [

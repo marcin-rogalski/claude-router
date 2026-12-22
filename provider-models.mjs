@@ -40,7 +40,7 @@ function describeOmlxModel(model) {
 	return details;
 }
 
-// Only the oMLX admin API says which models are drafts and helpers, or speech and embeddings, which the panel never lists, and how big or loaded they are.
+// Only the oMLX admin API tells helper, draft, speech and embedding models from chat models, and gives size and load state.
 async function fetchOmlxModelDetails(provider, { apiKey, fetch }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",

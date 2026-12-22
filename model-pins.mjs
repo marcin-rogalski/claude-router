@@ -17,7 +17,7 @@ const providerRoutesMode = 0o600;
 
 export function getProviderRoutes(paths) {
 	const text = findFileText(paths.providerRoutesPath);
-	return text === undefined ? createDefaultProviderRoutes() : parseProviderRoutes(text);
+	return text === undefined ? createDefaultProviderRoutes(paths.homeDir) : parseProviderRoutes(text);
 }
 
 export function saveProviderRoutes(paths, routes) {

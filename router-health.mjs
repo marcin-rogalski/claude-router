@@ -12,7 +12,14 @@ function createRouterItem(health) {
 			tooltip: `claude-router nie odpowiada: ${health.reason}\nPróbuję go uruchomić przez launchd.`,
 		};
 	}
-	const providers = listHealthProviders(health.body);
+	if (health.body?.hasProviders === false) {
+		return {
+			icon: "warning",
+			tone: "warning",
+			tooltip: "claude-router działa, ale nie ma żadnego providera.\nModele lokalne nie odpowiedzą, modele Claude działają. Dodaj providera w panelu.",
+		};
+	}
+	const providers = Array.isArray(health.body?.providers) ? health.body.providers : [];
 	if (health.body?.isHealthy) {
 		const names = providers.map((provider) => provider.name).join(", ");
 		return { icon: "check", tone: "success", tooltip: `claude-router działa, odpowiadają: ${names}.` };
@@ -27,16 +34,9 @@ function createRouterItem(health) {
 	};
 }
 
-function listHealthProviders(body) {
-	if (Array.isArray(body?.providers)) return body.providers;
-	// A router started before this plugin version reports only oMLX, until its restart.
-	return [{ name: "oMLX", ...body?.omlx }];
-}
-
 export function listDeploymentWarnings(deployment) {
 	if (deployment.error) return [`Nie mogę wdrożyć routera: ${deployment.error}`];
 	const warnings = [];
-	if (!deployment.nodePath) warnings.push("Brak ścieżki do node: ustaw ją w ustawieniach wtyczki.");
 	if (!deployment.isApprovalHookRegistered) warnings.push("Hak oceny nie jest wpięty w ~/.claude/settings.json.");
 	if (deployment.isRestartPending) warnings.push("Nowa wersja routera czeka na polecenie: uruchom router ponownie.");
 	return warnings;

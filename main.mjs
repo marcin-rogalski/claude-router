@@ -11,6 +11,7 @@ export default async function activate(orca) {
 	stopRouterPlugin = await startRouterPlugin(orca, {
 		homeDir: homedir(),
 		sourceDir: fileURLToPath(new URL("./runtime/", import.meta.url)),
+		execPath: process.execPath,
 		userId: process.getuid(),
 		runFile: promisify(execFile),
 		fetch,

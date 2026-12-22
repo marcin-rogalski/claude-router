@@ -1,13 +1,13 @@
 import { join } from "node:path";
 import { isApprovalHookRegistered } from "./claude-settings.mjs";
-import { findFileText, saveFileAtomically } from "./file-store.mjs";
-import { createLaunchAgentPlist, findNodePathInPlist, restartRouter, routerLabel, startRouter } from "./launch-agent.mjs";
+import { deleteFile, findFileText, saveFileAtomically } from "./file-store.mjs";
+import { bootOutPreviousRouter, createLaunchAgentPlist, findNodePathInPlist, previousRouterLabel, restartRouter, routerLabel, startRouter } from "./launch-agent.mjs";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { createHealthItem } from "./router-health.mjs";
 import { routerFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
+import { routerUrl } from "./runtime/router-port.mjs";
 import { createStatusBarItem } from "./usage-bar.mjs";
 
-export const routerUrl = "http://127.0.0.1:8098";
 const refreshIntervalMs = 30 * 1000;
 const requestTimeoutMs = 5000;
 const itemIdsByWindowId = { "5h": "window-5h", "7d": "window-7d" };
@@ -16,28 +16,26 @@ const restartPendingKey = "isRestartPending";
 export function getRouterPaths(homeDir) {
 	const runtimeDir = join(homeDir, ".local", "share", "claude-router");
 	return {
+		homeDir,
 		runtimeDir,
 		routerPath: join(runtimeDir, "router.mjs"),
 		hookPath: join(runtimeDir, "local-model-approval-hook.mjs"),
 		plistPath: join(homeDir, "Library", "LaunchAgents", `${routerLabel}.plist`),
+		previousPlistPath: join(homeDir, "Library", "LaunchAgents", `${previousRouterLabel}.plist`),
 		logPath: join(homeDir, "Library", "Logs", "claude-router.log"),
 		providerRoutesPath: join(runtimeDir, "provider-routes.json"),
 		claudeSettingsPath: join(homeDir, ".claude", "settings.json"),
 	};
 }
 
-async function deployRouter(orca, paths, sourceDir) {
+async function deployRouter(orca, paths, { sourceDir, execPath }) {
 	const changedFileNames = saveChangedRuntimeFiles(sourceDir, paths.runtimeDir);
 	const currentPlist = findFileText(paths.plistPath);
-	const nodePath = (await orca.settings.get("nodePath")) || (currentPlist && findNodePathInPlist(currentPlist));
-	let isLaunchAgentChanged = false;
-	if (nodePath) {
-		const plist = createLaunchAgentPlist({ nodePath, routerPath: paths.routerPath, logPath: paths.logPath });
-		if (plist !== currentPlist) {
-			saveFileAtomically(paths.plistPath, plist);
-			isLaunchAgentChanged = true;
-		}
-	}
+	const plistNodePath = findNodePathInPlist(currentPlist ?? findFileText(paths.previousPlistPath) ?? "");
+	const nodePath = (await orca.settings.get("nodePath")) || plistNodePath || execPath;
+	const plist = createLaunchAgentPlist({ nodePath, routerPath: paths.routerPath, logPath: paths.logPath });
+	const isLaunchAgentChanged = plist !== currentPlist;
+	if (isLaunchAgentChanged) saveFileAtomically(paths.plistPath, plist);
 	// The hook files start fresh on every tool call; only the long-running router needs a restart.
 	const isRouterChanged = changedFileNames.some((fileName) => routerFileNames.includes(fileName)) || isLaunchAgentChanged;
 	// Orca stops an idle worker; the next activation finds the files equal and must still know.
@@ -97,12 +95,12 @@ async function refreshUsage(orca, fetch, nowMs) {
 	);
 }
 
-export async function startRouterPlugin(orca, { homeDir, sourceDir, userId, runFile, fetch, wait, getNowMs }) {
+export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, userId, runFile, fetch, wait, getNowMs }) {
 	const paths = getRouterPaths(homeDir);
 	const launchOptions = { plistPath: paths.plistPath, userId, runFile, wait };
 	let deployment;
 	try {
-		deployment = await deployRouter(orca, paths, sourceDir);
+		deployment = await deployRouter(orca, paths, { sourceDir, execPath });
 	} catch (error) {
 		deployment = { error: error.message };
 	}
@@ -110,6 +108,18 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, userId, runF
 	async function clearRestartPending() {
 		await orca.storage.set(restartPendingKey, false);
 		deployment = { ...deployment, isRestartPending: false };
+	}
+
+	async function replacePreviousLaunchAgent() {
+		if (deployment.error || findFileText(paths.previousPlistPath) === undefined) return;
+		try {
+			await bootOutPreviousRouter(launchOptions);
+			deleteFile(paths.previousPlistPath);
+			await startRouter(launchOptions);
+			await clearRestartPending();
+		} catch (error) {
+			console.error(`claude-router: cannot replace the ${previousRouterLabel} launch agent: ${error.message}`);
+		}
 	}
 
 	async function refreshHealth() {
@@ -152,6 +162,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, userId, runF
 		return "Router uruchomiony ponownie. Zapytania, które właśnie szły przez router, zostały przerwane.";
 	});
 
+	await replacePreviousLaunchAgent();
 	await refresh();
 	const interval = setInterval(refresh, refreshIntervalMs);
 	return () => clearInterval(interval);

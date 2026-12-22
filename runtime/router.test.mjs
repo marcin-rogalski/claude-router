@@ -88,7 +88,7 @@ before(async () => {
 	mkdirSync(join(homeDir, ".omlx"));
 	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
 	runtimeDir = mkdtempSync(join(tmpdir(), "router-test-runtime-"));
-	for (const fileName of ["router.mjs", "providers.mjs"]) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
+	for (const fileName of ["router.mjs", "providers.mjs", "router-port.mjs"]) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
 	saveRoutes({ "local-coder": "lmstudio" });
 	routerPort = await findFreePort();
 	routerProcess = spawn(process.execPath, [join(runtimeDir, "router.mjs")], {
@@ -156,5 +156,18 @@ test("health names every routed provider and fails when one is down", async () =
 	const health = JSON.parse(answer.body);
 	assert.equal(answer.status, 503);
 	assert.equal(health.providers.find((provider) => provider.id === "lmstudio").isReachable, false);
+	saveRoutes({ "local-coder": "lmstudio" });
+});
+
+test("health says no provider is configured, and a local model gets a clear error", async () => {
+	writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify({ providers: [], providerIdsByModel: {} }));
+	const answer = await sendRequest(routerPort, { method: "GET", path: "/health" });
+	const health = JSON.parse(answer.body);
+	assert.equal(answer.status, 503);
+	assert.deepEqual([health.isHealthy, health.hasProviders, health.providers], [false, false, []]);
+	assert.match(health.message, /no provider is configured/);
+	const refused = await sendRequest(routerPort, { body: { model: "local-coder", messages: [] } });
+	assert.equal(refused.status, 500);
+	assert.match(refused.body, /nie ma providera/);
 	saveRoutes({ "local-coder": "lmstudio" });
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,8 +14,10 @@ function createHome(settings) {
 	const homeDir = mkdtempSync(join(tmpdir(), "pins-home-"));
 	const paths = getRouterPaths(homeDir);
 	mkdirSync(join(homeDir, ".claude"));
+	mkdirSync(join(homeDir, ".omlx"));
+	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
 	if (settings !== undefined) writeFileSync(paths.claudeSettingsPath, `${JSON.stringify(settings, null, 2)}\n`);
-	saveProviderRoutes(paths, addProvider(createDefaultProviderRoutes(), { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" }));
+	saveProviderRoutes(paths, addProvider(createDefaultProviderRoutes(homeDir), { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" }));
 	return paths;
 }
 
@@ -48,6 +50,13 @@ test("the routes file is readable only by its owner", () => {
 	const paths = createHome({});
 	pinModel(paths, { providerId: "ollama", model: "gemma4:31b" });
 	assert.equal(statSync(paths.providerRoutesPath).mode & 0o777, 0o600);
+});
+
+test("the Claude settings file keeps its own mode when a pin rewrites it", () => {
+	const paths = createHome({ model: "sonnet" });
+	chmodSync(paths.claudeSettingsPath, 0o600);
+	pinModel(paths, { providerId: "ollama", model: "gemma4:31b" });
+	assert.equal(statSync(paths.claudeSettingsPath).mode & 0o777, 0o600);
 });
 
 test("the settings file keeps its indentation and trailing newline", () => {

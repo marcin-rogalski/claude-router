@@ -508,39 +508,39 @@ test("on the default provider delete and star are dimmed, ignore clicks and say 
 	});
 });
 
-const providerWithKey = { kind: "lmstudio", name: "Mac Studio", baseUrl: "http://192.168.1.20:11434", apiKey: "stored-secret" };
+const providerWithKey = { kind: "lmstudio", name: "Studio", baseUrl: "http://192.0.2.10:11434", apiKey: "stored-secret" };
 const keyScenario = { providers: [providerWithKey], pinned: [], haikuModel: undefined };
 const getStoredProvider = (paths, providerId) => getProviderRoutes(paths).providers.find((provider) => provider.id === providerId);
 
 test("editing a provider opens the modal filled in, and saving keeps the stored key when the key field is empty", async () => {
 	await runWithPanel(keyScenario, {}, async ({ page, requests, responses, fetched, paths }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await pressRowAction(page, "Mac Studio", "Edytuj Mac Studio");
+		await pressRowAction(page, "Studio", "Edytuj Studio");
 		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
 		await dialog.waitFor();
 		assert.equal(await dialog.getByRole("radio").count(), 0, "the kind cannot change");
-		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Mac Studio");
-		assert.equal(await dialog.getByLabel("Adres").inputValue(), "http://192.168.1.20:11434");
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Studio");
+		assert.equal(await dialog.getByLabel("Adres").inputValue(), "http://192.0.2.10:11434");
 		assert.equal(await dialog.getByLabel("Klucz API").inputValue(), "");
 		assert.equal(await dialog.getByLabel("Klucz API").getAttribute("placeholder"), "zapisany");
 		assert.match(await dialog.innerText(), /Puste pole zachowuje zapisany klucz/);
 
-		await dialog.getByLabel("Nazwa").fill("Mac Studio M3");
+		await dialog.getByLabel("Nazwa").fill("Studio M3");
 		await dialog.getByRole("button", { name: "Sprawdź" }).click();
 		await dialog.getByText("działa, 4 modele", { exact: true }).waitFor();
 		assert.equal(requests.find((request) => request.name === "providers.check").input.providerId, "lmstudio");
-		assert.equal(fetched.filter((call) => call.url.startsWith("http://192.168.1.20:11434")).at(-1).authorization, "Bearer stored-secret", "the check used the stored key");
+		assert.equal(fetched.filter((call) => call.url.startsWith("http://192.0.2.10:11434")).at(-1).authorization, "Bearer stored-secret", "the check used the stored key");
 
 		await dialog.getByRole("button", { name: "Zapisz" }).click();
 		await dialog.waitFor({ state: "detached" });
 		assert.deepEqual(requests.find((request) => request.name === "providers.update").input, {
 			providerId: "lmstudio",
-			name: "Mac Studio M3",
-			baseUrl: "http://192.168.1.20:11434",
+			name: "Studio M3",
+			baseUrl: "http://192.0.2.10:11434",
 			apiKey: "",
 		});
-		await rowOf(page, "Mac Studio M3").waitFor();
-		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Mac Studio M3", kind: "lmstudio", baseUrl: "http://192.168.1.20:11434", apiKey: "stored-secret" });
+		await rowOf(page, "Studio M3").waitFor();
+		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Studio M3", kind: "lmstudio", baseUrl: "http://192.0.2.10:11434", apiKey: "stored-secret" });
 		assert.equal(JSON.stringify(responses).includes("stored-secret"), false, "no answer to the panel carries the key");
 		assert.equal((await page.content()).includes("stored-secret"), false);
 	});
@@ -549,14 +549,14 @@ test("editing a provider opens the modal filled in, and saving keeps the stored 
 test("a new key in the edit modal replaces the stored one, and the old key is not shown anywhere", async () => {
 	await runWithPanel(keyScenario, {}, async ({ page, requests, responses, paths }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await pressRowAction(page, "Mac Studio", "Edytuj Mac Studio");
+		await pressRowAction(page, "Studio", "Edytuj Studio");
 		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
 		await dialog.getByLabel("Adres").fill("http://127.0.0.1:11434");
 		await dialog.getByLabel("Klucz API").fill("replacement-secret");
 		await dialog.getByRole("button", { name: "Zapisz" }).click();
 		await dialog.waitFor({ state: "detached" });
 		assert.equal(requests.find((request) => request.name === "providers.update").input.apiKey, "replacement-secret");
-		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Mac Studio", kind: "lmstudio", baseUrl: "http://127.0.0.1:11434", apiKey: "replacement-secret" });
+		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Studio", kind: "lmstudio", baseUrl: "http://127.0.0.1:11434", apiKey: "replacement-secret" });
 		assert.equal(JSON.stringify(responses).includes("replacement-secret"), false);
 		assert.equal(JSON.stringify(responses).includes("stored-secret"), false);
 		await eventually(async () => assert.equal(await page.getByText("127.0.0.1:11434", { exact: true }).count(), 1));
@@ -656,16 +656,16 @@ test("a provider is added through the modal: kind, name and address filled in, c
 		await dialog.getByRole("radio", { name: "Ollama" }).click();
 		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Ollama 2");
 		assert.equal(await dialog.getByLabel("Adres").inputValue(), "http://127.0.0.1:11434");
-		await dialog.getByLabel("Adres").fill("http://192.168.1.20:11434");
+		await dialog.getByLabel("Adres").fill("http://192.0.2.10:11434");
 		await dialog.getByRole("button", { name: "Sprawdź" }).click();
 		await dialog.getByText("działa, 4 modele").waitFor();
 
 		await dialog.getByRole("button", { name: "Dodaj" }).click();
 		await dialog.waitFor({ state: "detached" });
 		const added = requests.find((request) => request.name === "providers.add");
-		assert.deepEqual(added.input, { kind: "ollama", name: "Ollama 2", baseUrl: "http://192.168.1.20:11434", apiKey: "" });
+		assert.deepEqual(added.input, { kind: "ollama", name: "Ollama 2", baseUrl: "http://192.0.2.10:11434", apiKey: "" });
 		await rowOf(page, "Ollama 2").waitFor();
-		assert.equal(await page.getByText("192.168.1.20:11434", { exact: true }).count(), 1);
+		assert.equal(await page.getByText("192.0.2.10:11434", { exact: true }).count(), 1);
 	});
 });
 

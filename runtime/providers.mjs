@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const providerKinds = [
@@ -14,42 +14,39 @@ export function getProviderKind(kind) {
 	return providerKind;
 }
 
-export function createDefaultProviderRoutes() {
-	const omlx = getProviderKind("omlx");
-	return { providers: [{ id: "omlx", name: omlx.name, kind: "omlx", baseUrl: omlx.baseUrl }], defaultProviderId: "omlx", providerIdsByModel: {} };
+export function getOmlxSettingsPath(homeDir) {
+	return join(homeDir, ".omlx", "settings.json");
 }
 
-function parseProvider(provider) {
+// A Mac without oMLX starts with no provider, so nothing points at a server that is not there.
+export function createDefaultProviderRoutes(homeDir) {
+	const omlx = getProviderKind("omlx");
+	const providers = existsSync(getOmlxSettingsPath(homeDir)) ? [{ id: "omlx", name: omlx.name, kind: "omlx", baseUrl: omlx.baseUrl }] : [];
+	return { providers, defaultProviderId: providers[0]?.id, providerIdsByModel: {} };
+}
+
+function findValidProvider(provider) {
 	if (typeof provider?.id !== "string" || typeof provider.baseUrl !== "string") return undefined;
 	if (!providerKinds.some((candidate) => candidate.kind === provider.kind)) return undefined;
 	const parsed = { id: provider.id, name: String(provider.name ?? provider.id), kind: provider.kind, baseUrl: provider.baseUrl };
 	return typeof provider.apiKey === "string" && provider.apiKey ? { ...parsed, apiKey: provider.apiKey } : parsed;
 }
 
-// The first plugin version wrote one provider per catalog id and only the addresses that differed.
-function listLegacyProviders(parsed) {
-	const baseUrlsByProviderId = { ...parsed.baseUrlsByProviderId };
-	const providerIds = new Set(["omlx", ...Object.values({ ...parsed.providerIdsByModel })]);
-	return [...providerIds]
-		.filter((id) => providerKinds.some((candidate) => candidate.kind === id))
-		.map((id) => ({ id, name: getProviderKind(id).name, kind: id, baseUrl: baseUrlsByProviderId[id] ?? getProviderKind(id).baseUrl }));
-}
-
-function parseHaikuRoute(haikuRoute, providers) {
+function findValidHaikuRoute(haikuRoute, providers) {
 	if (typeof haikuRoute?.model !== "string" || !providers.some((provider) => provider.id === haikuRoute.providerId)) return undefined;
 	return { providerId: haikuRoute.providerId, model: haikuRoute.model };
 }
 
 export function parseProviderRoutes(text) {
 	const parsed = JSON.parse(text);
-	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(parseProvider).filter(Boolean) : listLegacyProviders(parsed ?? {});
+	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
 	const isDefaultKnown = providers.some((provider) => provider.id === parsed?.defaultProviderId);
 	const routes = {
 		providers,
 		defaultProviderId: isDefaultKnown ? parsed.defaultProviderId : providers[0]?.id,
 		providerIdsByModel: { ...parsed?.providerIdsByModel },
 	};
-	const haikuRoute = parseHaikuRoute(parsed?.haikuRoute, providers);
+	const haikuRoute = findValidHaikuRoute(parsed?.haikuRoute, providers);
 	return haikuRoute ? { ...routes, haikuRoute } : routes;
 }
 
@@ -139,12 +136,24 @@ export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
 	const trimmedName = name?.trim() || providerKind.name;
 	if (routes.providers.some((provider) => provider.name === trimmedName)) throw new Error(`provider o nazwie „${trimmedName}” już jest`);
 	const provider = { id: createProviderId(routes, kind), name: trimmedName, kind, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
-	if (apiKey?.trim() && providerKind.apiKeySource === "routes") provider.apiKey = apiKey.trim();
+	if (apiKey?.trim()) provider.apiKey = apiKey.trim();
 	return {
 		...routes,
 		providers: [...routes.providers, provider],
 		defaultProviderId: routes.defaultProviderId ?? provider.id,
 	};
+}
+
+const loopbackHostnames = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+// A key the provider holds follows no new address: typing a key again is the owner's confirmation.
+export function assertStoredKeyStaysAtAddress(provider, { baseUrl, apiKey }) {
+	const newBaseUrl = parseProviderBaseUrl(baseUrl ?? "");
+	if (newBaseUrl === provider.baseUrl || apiKey?.trim()) return;
+	const isSettingsKey = !provider.apiKey && getProviderKind(provider.kind).apiKeySource === "omlx-settings";
+	if (!provider.apiKey && !isSettingsKey) return;
+	if (isSettingsKey && loopbackHostnames.has(new URL(newBaseUrl).hostname)) return;
+	throw new Error(`adres ${provider.name} się zmienił, więc wpisz klucz API jeszcze raz: zapisany klucz nie trafi pod nowy adres`);
 }
 
 export function updateProvider(routes, { providerId, name, baseUrl, apiKey }) {
@@ -154,8 +163,9 @@ export function updateProvider(routes, { providerId, name, baseUrl, apiKey }) {
 	if (routes.providers.some((provider) => provider.id !== providerId && provider.name === trimmedName)) {
 		throw new Error(`provider o nazwie „${trimmedName}” już jest`);
 	}
+	assertStoredKeyStaysAtAddress(existing, { baseUrl, apiKey });
 	const updated = { ...existing, name: trimmedName, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
-	if (apiKey?.trim() && providerKind.apiKeySource === "routes") updated.apiKey = apiKey.trim();
+	if (apiKey?.trim()) updated.apiKey = apiKey.trim();
 	return { ...routes, providers: routes.providers.map((provider) => (provider.id === providerId ? updated : provider)) };
 }
 
@@ -183,7 +193,7 @@ export function setDefaultProvider(routes, providerId) {
 export function findProviderApiKey(provider, homeDir) {
 	if (provider.apiKey) return provider.apiKey;
 	if (getProviderKind(provider.kind).apiKeySource !== "omlx-settings") return undefined;
-	const settingsPath = join(homeDir, ".omlx", "settings.json");
+	const settingsPath = getOmlxSettingsPath(homeDir);
 	const apiKey = JSON.parse(readFileSync(settingsPath, "utf8"))?.auth?.api_key;
 	if (!apiKey) throw new Error(`no auth.api_key in ${settingsPath}`);
 	return apiKey;

@@ -83,7 +83,7 @@ function createFixtureFetch(scenario, fetched) {
 			if (!scenario.isOllamaUp) throw connectionRefused();
 			return Response.json({ data: [{ id: "gemma4:31b" }, { id: "qwen3-coder:30b" }] });
 		}
-		if (origin === "http://192.168.1.20:11434" && pathname === "/v1/models") {
+		if (origin === "http://192.0.2.10:11434" && pathname === "/v1/models") {
 			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }] });
 		}
 		if (origin === "http://127.0.0.1:1234" && pathname === "/v1/models") throw connectionRefused();
@@ -99,7 +99,7 @@ function createHome(scenario) {
 	mkdirSync(dirname(paths.claudeSettingsPath), { recursive: true });
 	writeFileSync(paths.claudeSettingsPath, "{}\n");
 	mkdirSync(paths.runtimeDir, { recursive: true });
-	let routes = createDefaultProviderRoutes();
+	let routes = createDefaultProviderRoutes(homeDir);
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
 	saveProviderRoutes(paths, routes);
