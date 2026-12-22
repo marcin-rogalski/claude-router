@@ -21,12 +21,16 @@ export type PinnedModel = {
 	providerName?: string;
 };
 
+/** Names the owner chose, by provider ID and then model ID. A model without one shows its default name. */
+export type ModelNames = Record<string, Record<string, string>>;
+
 export type HaikuRoute = { providerId: string; model: string };
 
 export type RouterConfig = {
 	providers: Provider[];
 	providerKinds: ProviderKind[];
 	pinnedModels: PinnedModel[];
+	modelNames: ModelNames;
 	haikuRoute: HaikuRoute | null;
 	isRestartPending: boolean;
 };
