@@ -1,15 +1,14 @@
-export function formatModelCount(count: number): string {
-	const lastDigit = count % 10;
-	const lastTwoDigits = count % 100;
-	if (count === 1) return "1 model";
-	if (lastDigit >= 2 && lastDigit <= 4 && (lastTwoDigits < 12 || lastTwoDigits > 14)) return `${count} modele`;
-	return `${count} modeli`;
+import type { Translate } from "../runtime/i18n/translator.mjs";
+
+export function formatModelCount(count: number, translate: Translate): string {
+	return translate("models.count", { count });
 }
 
-export function formatModelSize(sizeBytes: number): string {
+export function formatModelSize(sizeBytes: number, locale: string): string {
 	const sizeGb = sizeBytes / 1e9;
 	if (sizeGb < 1) return `${Math.max(1, Math.round(sizeBytes / 1e6))} MB`;
-	return `${sizeGb >= 10 ? Math.round(sizeGb) : sizeGb.toFixed(1).replace(".", ",")} GB`;
+	const digits = sizeGb >= 10 ? 0 : 1;
+	return `${sizeGb.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })} GB`;
 }
 
 export function formatAddress(baseUrl: string): string {

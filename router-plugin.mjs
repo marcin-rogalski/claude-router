@@ -7,6 +7,7 @@ import { createHealthItem } from "./router-health.mjs";
 import { routerFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
 import { routerUrl } from "./runtime/router-port.mjs";
 import { createStatusBarItem } from "./usage-bar.mjs";
+import { startWorkerLanguage } from "./worker-language.mjs";
 
 const refreshIntervalMs = 30 * 1000;
 const requestTimeoutMs = 5000;
@@ -24,6 +25,7 @@ export function getRouterPaths(homeDir) {
 		previousPlistPath: join(homeDir, "Library", "LaunchAgents", `${previousRouterLabel}.plist`),
 		logPath: join(homeDir, "Library", "Logs", "claude-router.log"),
 		providerRoutesPath: join(runtimeDir, "provider-routes.json"),
+		localePath: join(runtimeDir, "locale.txt"),
 		claudeSettingsPath: join(homeDir, ".claude", "settings.json"),
 	};
 }
@@ -71,16 +73,16 @@ function showUsageUnavailable(orca, reason) {
 	);
 }
 
-async function refreshUsage(orca, fetch, nowMs) {
+async function refreshUsage(orca, fetch, nowMs, language) {
 	let usage;
 	try {
 		usage = await fetchUsage(fetch);
 	} catch (error) {
-		await showUsageUnavailable(orca, `Brak połączenia z claude-router (${routerUrl}): ${error.message}`);
+		await showUsageUnavailable(orca, language.translate("usage.noConnection", { url: routerUrl, error: error.message }));
 		return;
 	}
 	if (!usage) {
-		await showUsageUnavailable(orca, "claude-router nie widział jeszcze odpowiedzi Anthropic z limitami.");
+		await showUsageUnavailable(orca, language.translate("usage.noData"));
 		return;
 	}
 	await Promise.all(
@@ -89,13 +91,22 @@ async function refreshUsage(orca, fetch, nowMs) {
 			.map((window) =>
 				orca.host.call("statusBar.update", {
 					id: itemIdsByWindowId[window.id],
-					...createStatusBarItem(window, usage.observedAtMs, nowMs),
+					...createStatusBarItem(window, usage.observedAtMs, nowMs, language),
 				}),
 			),
 	);
 }
 
-export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, userId, runFile, fetch, wait, getNowMs }) {
+// The approval hook runs outside Orca, so it learns the language from this file.
+function saveLocaleForApprovalHook(paths, locale) {
+	try {
+		if (findFileText(paths.localePath) !== locale) saveFileAtomically(paths.localePath, locale);
+	} catch (error) {
+		console.error(`claude-router: cannot save the language for the approval hook: ${error.message}`);
+	}
+}
+
+export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, userId, runFile, fetch, wait, getNowMs, systemLocale }) {
 	const paths = getRouterPaths(homeDir);
 	const launchOptions = { plistPath: paths.plistPath, userId, runFile, wait };
 	let deployment;
@@ -104,6 +115,15 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 	} catch (error) {
 		deployment = { error: error.message };
 	}
+
+	const language = await startWorkerLanguage(orca, {
+		systemLocale,
+		onChange: (translator) => {
+			saveLocaleForApprovalHook(paths, translator.locale);
+			return refresh();
+		},
+	});
+	saveLocaleForApprovalHook(paths, language.getLocale());
 
 	async function clearRestartPending() {
 		await orca.storage.set(restartPendingKey, false);
@@ -124,7 +144,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 
 	async function refreshHealth() {
 		const health = await fetchHealth(fetch);
-		await orca.host.call("statusBar.update", { id: "router-health", text: "router", ...createHealthItem(health, deployment) });
+		await orca.host.call("statusBar.update", { id: "router-health", text: "router", ...createHealthItem(health, deployment, language.translate) });
 		if (health.kind !== "unreachable") return;
 		try {
 			await startRouter(launchOptions);
@@ -135,7 +155,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 	}
 
 	const refresh = () =>
-		Promise.all([refreshHealth(), refreshUsage(orca, fetch, getNowMs())]).catch((error) =>
+		Promise.all([refreshHealth(), refreshUsage(orca, fetch, getNowMs(), language)]).catch((error) =>
 			console.error(`claude-router: ${error.message}`),
 		);
 
@@ -151,15 +171,16 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 		fetch,
 		getNowMs,
 		router: { isRestartPending: () => deployment.isRestartPending === true, restart: restartRouterNow },
+		language,
 	});
 
 	orca.commands.register("restart-router", async () => {
 		try {
 			await restartRouterNow();
 		} catch (error) {
-			return `Nie udało się uruchomić routera ponownie: ${error.message}`;
+			return language.translate("command.restartFailed", { error: error.message });
 		}
-		return "Router uruchomiony ponownie. Zapytania, które właśnie szły przez router, zostały przerwane.";
+		return language.translate("command.restarted");
 	});
 
 	await replacePreviousLaunchAgent();

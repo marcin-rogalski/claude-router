@@ -13,8 +13,8 @@ What it does:
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
   You register that hook yourself (see below).
 
-The interface (panel, status bar, messages) is in Polish. A translation layer is planned as a separate change.
-This README and the code are in English.
+The interface (panel, status bar, messages) is in English or Polish, following the language of Orca. See
+[Language](#language).
 
 ## Requirements
 
@@ -37,6 +37,31 @@ for, then repeat the command with `--approve <fingerprint>`.
 On the first activation the plugin copies the router to `~/.local/share/claude-router`, writes the launch agent
 and starts it. If you had the older agent `com.marcinrogalski.claude-router`, the plugin boots it out and removes
 its plist once, and keeps its Node path.
+
+## Language
+
+The plugin speaks English and Polish. Any other language of Orca gets English.
+
+- **The panel** reads `orca.locale`, the language Orca reports to a panel. If Orca reports none, the panel falls back
+  to `navigator.language`. Orca sends the language once, when it opens the panel. The panel checks it every second, so
+  a change of Orca's language redraws the panel in place and keeps the tab and the collapsed sections.
+- **The worker** has no language API in Orca. The panel therefore sends its language to the worker (`language.set`),
+  and the worker keeps it in the plugin storage. Before any panel has reported a language, the worker uses the
+  language of the system. The status bar, the notices and the error messages follow the worker's language.
+- **The review hook** is a separate process that Claude Code starts. The worker writes the language to
+  `~/.local/share/claude-router/locale.txt`, and the hook reads it. The hook's prompt for the local model stays in
+  English, and only the reason a person reads is in the language.
+- **The manifest** cannot be translated: Orca has no localised strings there. The command title, the setting and the
+  first tooltip of the status bar items are in English. The worker replaces the status bar text and tooltip with
+  translated ones as soon as it runs.
+- **The router's HTTP errors** and its log stay in English.
+
+All texts live in `runtime/i18n/en.mjs` and `runtime/i18n/pl.mjs`, one flat list of keys per language. A test fails
+when a key is missing in one of them, or when a plural form or a `{placeholder}` differs. Plurals use `Intl.PluralRules`,
+so Polish has the forms `1 model`, `2 modele`, `5 modeli`.
+
+To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/translator.mjs` and in the list of
+`runtimeFileNames` in `runtime-files.mjs`, The parity tests then cover it without a change.
 
 ## Steps the plugin does not do
 
@@ -76,7 +101,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 
 | Path | What happens |
 | --- | --- |
-| `~/.local/share/claude-router/` | Writes the router, `providers.mjs`, `router-port.mjs` and the hook files. Writes `provider-routes.json` (mode 0600) and `usage.json`. |
+| `~/.local/share/claude-router/` | Writes the router, `providers.mjs`, `router-port.mjs`, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
 | `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin or unpin a model (the `modelPicker.options` list), keeping its indentation and file mode. |

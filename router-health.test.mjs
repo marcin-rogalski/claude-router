@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHealthItem } from "./router-health.mjs";
+import { createHealthItem as createHealthItemIn } from "./router-health.mjs";
+import { createTranslator } from "./runtime/i18n/translator.mjs";
+
+const createHealthItem = (health, deployment, language = "pl") => createHealthItemIn(health, deployment, createTranslator(language).translate);
 
 const deployed = { nodePath: "/usr/bin/node", isApprovalHookRegistered: true, isRestartPending: false };
 
@@ -85,4 +88,24 @@ test("only the providers that do not answer are named in the warning", () => {
 	const item = createHealthItem({ kind: "answered", body }, deployed);
 	assert.match(item.tooltip, /LM Studio: connect ECONNREFUSED/);
 	assert.doesNotMatch(item.tooltip, /oMLX/);
+});
+
+test("the tooltips read in English for an English translator and keep their structure", () => {
+	const unreachable = createHealthItem({ kind: "unreachable", reason: "ECONNREFUSED" }, deployed, "en");
+	assert.equal(unreachable.tooltip, "claude-router does not answer: ECONNREFUSED\nTrying to start it through launchd.");
+	const noProvider = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: false, providers: [] } }, deployed, "en");
+	assert.match(noProvider.tooltip, /has no provider/);
+	const providers = [{ ...omlxUp, isReachable: false, status: 401 }];
+	const degraded = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: true, providers } }, { ...deployed, isRestartPending: true }, "en");
+	assert.deepEqual(degraded.tooltip.split("\n").slice(0, 1), ["claude-router is running, but oMLX: HTTP 401 does not answer."]);
+	assert.match(degraded.tooltip, /A new router version is waiting: restart the router\.$/);
+	assert.deepEqual([degraded.icon, degraded.tone], ["warning", "warning"]);
+});
+
+test("the tooltip stays within the 256 characters Orca accepts in every language", () => {
+	const providers = Array.from({ length: 12 }, (_, index) => ({ id: `p${index}`, name: `Provider ${index}`, isReachable: false, error: "connect ECONNREFUSED" }));
+	for (const language of ["pl", "en"]) {
+		const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasProviders: true, providers } }, { ...deployed, isApprovalHookRegistered: false, isRestartPending: true }, language);
+		assert.ok(item.tooltip.length <= 256, language);
+	}
 });

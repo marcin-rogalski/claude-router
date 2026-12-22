@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { after } from "node:test";
 import { test } from "orca/testing";
-import { closeBrowser, openPanel } from "./models-panel-harness.mjs";
+import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.mjs";
 import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
@@ -11,29 +11,6 @@ const qwen = "Qwen4-35B-A3B-oQ6e-mtp";
 const nemo = "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp";
 const muse = "Muse-Glimmer-1.5-30B-INT4-Q4_K";
 const lookalike = "claude-lookalike-7B";
-
-async function eventually(check) {
-	const deadline = Date.now() + 5000;
-	for (;;) {
-		try {
-			return await check();
-		} catch (error) {
-			if (Date.now() > deadline) throw error;
-			await new Promise((resolve) => setTimeout(resolve, 40));
-		}
-	}
-}
-
-async function runWithPanel(overrides, options, body) {
-	const panel = await openPanel(overrides, options);
-	try {
-		await body(panel);
-		assert.deepEqual(panel.outsideRequests, [], "requests that would have left the machine");
-		assert.deepEqual(panel.consoleProblems, [], "console errors and warnings");
-	} finally {
-		await panel.close();
-	}
-}
 
 const rowOf = (page, title) => page.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
 const infoOf = (row) => row.locator(".ds-list-row__info");

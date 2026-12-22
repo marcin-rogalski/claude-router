@@ -75,7 +75,7 @@ function createHost(settings = { nodePath: "" }) {
 	return mockHost({ capabilities: ["settings:own", "storage:own"], settings });
 }
 
-async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = createHost(), failingCommands = [] } = {}) {
+async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = createHost(), failingCommands = [], systemLocale = "pl-PL" } = {}) {
 	const launchctlRuns = [];
 	const runFile = async (file, args) => {
 		launchctlRuns.push(args.join(" "));
@@ -84,7 +84,7 @@ async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = create
 	let stop;
 	const module = {
 		default: async (orca) => {
-			stop = await startRouterPlugin(orca, { homeDir, sourceDir, execPath: workerNodePath, userId: 501, runFile, fetch, wait: async () => {}, getNowMs: () => 0 });
+			stop = await startRouterPlugin(orca, { homeDir, sourceDir, execPath: workerNodePath, userId: 501, runFile, fetch, wait: async () => {}, getNowMs: () => 0, systemLocale });
 		},
 		deactivate: () => stop?.(),
 	};
@@ -427,5 +427,71 @@ test("the check of an unchanged address still uses the saved key", async () => {
 		const answer = await worker.request("providers.check", { providerId: "lmstudio", kind: "lmstudio", baseUrl: "http://127.0.0.1:1234/", apiKey: "" });
 		assert.equal(answer.modelCount, 1);
 		assert.equal(authorizations.at(-1), "Bearer stored-key");
+	});
+});
+
+test("with an English system language and no panel yet, the status bar, the hook language file and the command speak English", async () => {
+	const { homeDir, paths } = createHome({ isHookRegistered: false });
+	await runWithRouterPlugin(homeDir, { systemLocale: "en-GB" }, async ({ worker, host }) => {
+		assert.match(getLastHealthItem(host).tooltip, /review hook is not registered/);
+		assert.equal(readFileSync(paths.localePath, "utf8"), "en-GB");
+		assert.match(await worker.command("restart-router"), /The router was restarted/);
+	});
+});
+
+test("a language without a dictionary falls back to English", async () => {
+	const { homeDir } = createHome({ isHookRegistered: false });
+	await runWithRouterPlugin(homeDir, { systemLocale: "de-DE" }, async ({ host }) => {
+		assert.match(getLastHealthItem(host).tooltip, /review hook is not registered/);
+	});
+});
+
+test("a panel that reports its language moves the status bar, the hook language file and the errors to it", async () => {
+	const { homeDir, paths } = createHome({ isHookRegistered: false });
+	await runWithRouterPlugin(homeDir, { systemLocale: "pl-PL" }, async ({ worker, host }) => {
+		assert.match(getLastHealthItem(host).tooltip, /Hak oceny/);
+		await worker.request("language.set", { locale: "en-US" });
+		assert.match(getLastHealthItem(host).tooltip, /review hook is not registered/);
+		assert.equal(readFileSync(paths.localePath, "utf8"), "en-US");
+		await assert.rejects(worker.request("providers.remove", { providerId: "omlx" }), /the default provider cannot be removed/);
+		await worker.request("language.set", { locale: "pl" });
+		assert.match(getLastHealthItem(host).tooltip, /Hak oceny/);
+		await assert.rejects(worker.request("providers.remove", { providerId: "omlx" }), /domyślnego providera nie da się usunąć/);
+	});
+});
+
+test("the language a panel reported outlives the worker, and wins over the system language", async () => {
+	const { homeDir } = createHome({ isHookRegistered: false });
+	const host = createHost();
+	await runWithRouterPlugin(homeDir, { host, systemLocale: "pl-PL" }, async ({ worker }) => {
+		await worker.request("language.set", { locale: "en-US" });
+	});
+	const callCount = host.callsOf("statusBar.update").length;
+	await runWithRouterPlugin(homeDir, { host, systemLocale: "pl-PL" }, async () => {
+		const healthItem = host.callsOf("statusBar.update").slice(callCount).find((params) => params.id === "router-health");
+		assert.match(healthItem.tooltip, /review hook is not registered/);
+	});
+});
+
+test("the status bar limits and catalog failures read in the reported language", async () => {
+	const { homeDir } = createHome();
+	const failingFetch = async (url) => {
+		if (url.startsWith("http://127.0.0.1:11434/")) throw connectionRefused();
+		return createFetch()(url);
+	};
+	await runWithRouterPlugin(homeDir, { fetch: failingFetch, systemLocale: "en-US" }, async ({ worker, host }) => {
+		await worker.request("providers.add", ollamaInput);
+		const { catalogs } = await worker.request("models.list");
+		assert.match(catalogs.find((catalog) => catalog.providerId === "ollama").error, /Ollama does not answer at .*ECONNREFUSED/);
+		assert.match(host.callsOf("statusBar.update").filter((params) => params.id === "window-5h").at(-1).tooltip, /claude-router has not seen an Anthropic response/);
+	});
+});
+
+test("a pinned model's entry in the Claude picker is described in the reported language", async () => {
+	const { homeDir, paths } = createHome();
+	await runWithRouterPlugin(homeDir, { systemLocale: "en-US" }, async ({ worker }) => {
+		await worker.request("providers.add", ollamaInput);
+		await worker.request("models.pin", { providerId: "ollama", model: "gemma4:31b" });
+		assert.equal(JSON.parse(readFileSync(paths.claudeSettingsPath, "utf8")).modelPicker.options[0].description, "A local model from Ollama, through claude-router.");
 	});
 });

@@ -1,4 +1,5 @@
 import { createIconButton, createTabs } from "orca-plugin-ui";
+import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
 import { createModelsView } from "./models-view.ts";
@@ -25,19 +26,20 @@ function isPanelVisible(): boolean {
 	return document.visibilityState === "visible" && document.documentElement.getClientRects().length > 0;
 }
 
-function createLoadErrorNote(state: PanelState, retry: () => void): HTMLElement | undefined {
+function createLoadErrorNote(state: PanelState, retry: () => void, translate: Translate): HTMLElement | undefined {
 	if (state.loadError === null) return undefined;
-	const advice = "Naciśnij Odśwież. Jeśli błąd wraca, sprawdź log wtyczki w Orca.";
-	if (state.config) return createNote(`Nie udało się odświeżyć listy: ${state.loadError}. ${advice}`, "danger");
-	return createNoteWithButton(`Nie mogę wczytać stanu routera: ${state.loadError}. ${advice}`, "Spróbuj ponownie", retry);
+	const params = { error: state.loadError, advice: translate("panel.loadAdvice") };
+	if (state.config) return createNote(translate("panel.refreshFailed", params), "danger");
+	return createNoteWithButton(translate("panel.stateUnavailable", params), translate("panel.retry"), retry);
 }
 
 /** Draws the panel into `root`, starts its refresh schedule and returns a function that stops both. */
-export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: PanelOptions = {}): () => void {
-	const store = createPanelStore(admin, options.initialTab);
+export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator: Translator, options: PanelOptions = {}): () => void {
+	const { translate } = translator;
+	const store = createPanelStore(admin, translate, options.initialTab);
 	const sections = createSectionMemory(options.initialCollapsedSectionIds ?? [], (collapsedSectionIds) => options.onCollapsedSectionsChange?.(collapsedSectionIds));
 
-	const refreshButton = createIconButton({ label: "Odśwież", icon: "refresh", onClick: () => void store.refreshByHand() });
+	const refreshButton = createIconButton({ label: translate("panel.refresh"), icon: "refresh", onClick: () => void store.refreshByHand() });
 	const title = document.createElement("h1");
 	title.className = "ds-title router-title";
 	title.textContent = "Claude router";
@@ -46,11 +48,11 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 	header.append(title, refreshButton);
 
 	const tabs = createTabs({
-		label: "Widok panelu",
+		label: translate("panel.viewLabel"),
 		value: store.getState().tab,
 		items: [
-			{ id: "models", label: "Modele" },
-			{ id: "providers", label: "Providerzy" },
+			{ id: "models", label: translate("panel.tab.models") },
+			{ id: "providers", label: translate("panel.tab.providers") },
 		],
 		onChange: (tab) => {
 			store.selectTab(tab as PanelTab);
@@ -70,11 +72,11 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 
 	const openAddDialog = () => {
 		const { config } = store.getState();
-		if (config) openProviderDialog(config, undefined, store, () => restoreFocus(content, addProviderFocusKey));
+		if (config) openProviderDialog(translate, config, undefined, store, () => restoreFocus(content, addProviderFocusKey));
 	};
 	const openEditDialog = (provider: Provider) => {
 		const { config } = store.getState();
-		if (config) openProviderDialog(config, provider, store, () => restoreFocus(content, { row: getProviderRowKey(provider.id), action: "edit" }));
+		if (config) openProviderDialog(translate, config, provider, store, () => restoreFocus(content, { row: getProviderRowKey(provider.id), action: "edit" }));
 	};
 	const modelsActions = {
 		pinModel: (providerId: string, model: string) => void store.pinModel(providerId, model),
@@ -91,6 +93,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 			const pinnedModels = (store.getState().config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => pinned.model);
 			if (pinnedModels.length === 0) return void store.removeProvider(provider.id, provider.name);
 			openConfirmRemovalDialog(
+				translate,
 				provider.name,
 				pinnedModels,
 				() => void store.removeProvider(provider.id, provider.name),
@@ -99,7 +102,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 		},
 	};
 
-	const restartNotice = createRestartNotice(() => void store.restartRouter());
+	const restartNotice = createRestartNotice(translate, () => void store.restartRouter());
 	let lastDrawnKey = "";
 	function draw() {
 		const state = store.getState();
@@ -110,13 +113,13 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 		if (drawnKey === lastDrawnKey) return;
 		lastDrawnKey = drawnKey;
 		const focused = getFocusedKey(content);
-		const loadError = createLoadErrorNote(state, () => void store.refresh());
+		const loadError = createLoadErrorNote(state, () => void store.refresh(), translate);
 		const body = !state.config
 			? []
 			: state.tab === "models"
-				? createModelsView(state, modelsActions, sections)
-				: createProvidersView(state, providersActions, sections);
-		const loading = !state.config && state.loadError === null ? [createNote("Wczytuję modele i providerów…")] : [];
+				? createModelsView(state, modelsActions, sections, translator)
+				: createProvidersView(state, providersActions, sections, translate);
+		const loading = !state.config && state.loadError === null ? [createNote(translate("panel.loading"))] : [];
 		content.replaceChildren(...(loadError ? [loadError] : []), ...loading, ...body);
 		restoreFocus(content, focused);
 	}
@@ -133,6 +136,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 	});
 	return () => {
 		stopSchedule();
+		restartNotice.dismiss();
 		panel.remove();
 	};
 }

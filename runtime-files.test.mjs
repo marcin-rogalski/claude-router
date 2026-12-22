@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { runtimeFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
 
 function createSourceDir() {
 	const sourceDir = mkdtempSync(join(tmpdir(), "router-source-"));
-	for (const fileName of runtimeFileNames) writeFileSync(join(sourceDir, fileName), `// ${fileName}\n`);
+	for (const fileName of runtimeFileNames) {
+		mkdirSync(dirname(join(sourceDir, fileName)), { recursive: true });
+		writeFileSync(join(sourceDir, fileName), `// ${fileName}\n`);
+	}
 	return sourceDir;
 }
 
@@ -30,7 +33,10 @@ test("only the file that differs is reported and no temporary file stays behind"
 	saveChangedRuntimeFiles(sourceDir, runtimeDir);
 	writeFileSync(join(sourceDir, "local-model-approval.mjs"), "// new review rules\n");
 	assert.deepEqual(saveChangedRuntimeFiles(sourceDir, runtimeDir), ["local-model-approval.mjs"]);
-	assert.deepEqual(readdirSync(runtimeDir).sort(), [...runtimeFileNames].sort());
+	const leftFileNames = readdirSync(runtimeDir, { recursive: true, withFileTypes: true })
+		.filter((entry) => entry.isFile())
+		.map((entry) => relative(runtimeDir, join(entry.parentPath, entry.name)));
+	assert.deepEqual(leftFileNames.sort(), [...runtimeFileNames].sort());
 });
 
 test("files the plugin does not own stay untouched", () => {

@@ -36,22 +36,22 @@ function formatPercent(fraction) {
 	return `${Math.round(fraction * 100)}%`;
 }
 
-function formatClock(ms) {
-	return new Date(ms).toLocaleString("pl-PL", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+function formatClock(ms, locale) {
+	return new Date(ms).toLocaleString(locale, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export function createStatusBarItem(window, observedAtMs, nowMs) {
+export function createStatusBarItem(window, observedAtMs, nowMs, language) {
+	const { translate } = language;
+	const formatTime = (ms) => formatClock(ms, language.getLocale());
 	const progress = calculateWindowProgress(window, nowMs);
 	const tooltipLines = progress.hasReset
-		? [`Okno ${window.id} zresetowane o ${formatClock(window.resetsAtMs)}.`, "Nowe dane po następnym zapytaniu do Claude w Orca."]
+		? [translate("usage.reset", { window: window.id, time: formatTime(window.resetsAtMs) }), translate("usage.resetHint")]
 		: [
-				`Okno ${window.id}: zużyte ${formatPercent(progress.usedFraction)} limitu, minęło ${formatPercent(progress.elapsedFraction)} okna.`,
-				progress.usedFraction > progress.elapsedFraction
-					? "Zużycie wyprzedza czas okna: w tym tempie limit skończy się przed resetem."
-					: "Zużycie nie wyprzedza czasu okna: limit wystarczy do resetu.",
-				`Reset: ${formatClock(window.resetsAtMs)}.`,
+				translate("usage.used", { window: window.id, used: formatPercent(progress.usedFraction), elapsed: formatPercent(progress.elapsedFraction) }),
+				translate(progress.usedFraction > progress.elapsedFraction ? "usage.ahead" : "usage.within"),
+				translate("usage.resetsAt", { time: formatTime(window.resetsAtMs) }),
 			];
-	if (nowMs - observedAtMs > staleAfterMs) tooltipLines.push(`Dane z ${formatClock(observedAtMs)}, z ostatniego zapytania przez claude-router.`);
+	if (nowMs - observedAtMs > staleAfterMs) tooltipLines.push(translate("usage.stale", { time: formatTime(observedAtMs) }));
 	return {
 		text: `${window.id} ${renderBar(progress.usedFraction, progress.elapsedFraction)} ${formatPercent(progress.usedFraction)}`,
 		tone: calculateTone(window, progress),

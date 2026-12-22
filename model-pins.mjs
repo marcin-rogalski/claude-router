@@ -7,6 +7,7 @@ import {
 	getProvider,
 	isClaudeModel,
 	parseProviderRoutes,
+	ProviderError,
 	removeModelRoute,
 	serialiseProviderRoutes,
 } from "./runtime/providers.mjs";
@@ -48,8 +49,8 @@ export function listPinnedModels(paths) {
 		});
 }
 
-export function pinModel(paths, { providerId, model }) {
-	if (isClaudeModel(model)) throw new Error(`model ${model} zaczyna się od „claude”, więc router wysłałby go do Anthropic`);
+export function pinModel(paths, { providerId, model, translate }) {
+	if (isClaudeModel(model)) throw new ProviderError("pinIsClaude", { model });
 	const routes = getProviderRoutes(paths);
 	const provider = getProvider(routes, providerId);
 	// The route goes first: a picker entry without a route would send the model to the default provider.
@@ -58,7 +59,7 @@ export function pinModel(paths, { providerId, model }) {
 	const settings = addModelPickerOption(claudeSettings.settings, {
 		model,
 		label: `${model} (${provider.name})`,
-		description: `Model lokalny z ${provider.name}, przez claude-router.`,
+		description: translate("pin.description", { provider: provider.name }),
 	});
 	if (settings !== claudeSettings.settings) saveClaudeSettings(paths, { ...claudeSettings, settings });
 }
