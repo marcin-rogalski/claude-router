@@ -20,6 +20,7 @@ import {
 	serialiseProviderRoutes,
 	setDefaultProvider,
 	setHaikuRoute,
+	updateProvider,
 } from "./providers.mjs";
 
 function createRoutesWithOllama() {
@@ -87,6 +88,32 @@ test("an API key is kept for providers that take one and never for oMLX", () => 
 	assert.equal(getProvider(lmstudio, "lmstudio").apiKey, "k");
 	const omlx = addProvider(createDefaultProviderRoutes(), { kind: "omlx", name: "oMLX 2", baseUrl: "http://h:2", apiKey: "k" });
 	assert.equal(getProvider(omlx, "omlx-2").apiKey, undefined);
+});
+
+test("updating a provider changes its name and address and keeps its id, kind and routes", () => {
+	const routes = addModelRoute(createRoutesWithOllama(), { providerId: "ollama", model: "qwen3" });
+	const updated = updateProvider(routes, { providerId: "ollama", name: "Ollama (Mac Studio)", baseUrl: "http://192.168.1.20:11434/" });
+	assert.deepEqual(getProvider(updated, "ollama"), { id: "ollama", name: "Ollama (Mac Studio)", kind: "ollama", baseUrl: "http://192.168.1.20:11434" });
+	assert.deepEqual(listModelsRoutedTo(updated, "ollama"), ["qwen3"]);
+	assert.equal(updated.defaultProviderId, routes.defaultProviderId);
+});
+
+test("updating a provider validates like adding one, and its own name is not a duplicate", () => {
+	const routes = createRoutesWithOllama();
+	assert.equal(getProvider(updateProvider(routes, { providerId: "ollama", name: "Ollama", baseUrl: "http://h:2" }), "ollama").baseUrl, "http://h:2");
+	assert.throws(() => updateProvider(routes, { providerId: "ollama", name: routes.providers[0].name, baseUrl: "http://h:1" }), /już jest/);
+	assert.throws(() => updateProvider(routes, { providerId: "ollama", name: "O", baseUrl: "localhost" }), /adres|http/);
+	assert.throws(() => updateProvider(routes, { providerId: "missing", name: "O", baseUrl: "http://h" }), /missing|nieznany|brak/i);
+});
+
+test("an empty key keeps the stored key, a new key replaces it, and oMLX never stores one", () => {
+	const routes = addProvider(createDefaultProviderRoutes(), { kind: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "old" });
+	const kept = updateProvider(routes, { providerId: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: "  " });
+	assert.equal(getProvider(kept, "lmstudio").apiKey, "old");
+	const replaced = updateProvider(routes, { providerId: "lmstudio", name: "LM", baseUrl: "http://h:1", apiKey: " new " });
+	assert.equal(getProvider(replaced, "lmstudio").apiKey, "new");
+	const omlx = updateProvider(routes, { providerId: "omlx", name: "oMLX", baseUrl: "http://h:3", apiKey: "ignored" });
+	assert.equal(getProvider(omlx, "omlx").apiKey, undefined);
 });
 
 test("removing a provider drops its routes and refuses the default", () => {

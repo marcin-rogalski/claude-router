@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { after } from "node:test";
 import { test } from "orca/testing";
 import { closeBrowser, openPanel } from "./models-panel-harness.mjs";
+import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
 
@@ -77,7 +78,7 @@ test("the models tab lists pinned models, then one section per provider", async 
 	});
 });
 
-test("in every row the info stays whole inside the row padding, and a long name truncates, even for haiku, in memory and size together", async () => {
+test("in every row the info stays whole inside the row padding, and a long name truncates, even for the haiku and in-memory badges together", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
 		const rows = await page.evaluate(() =>
@@ -95,7 +96,7 @@ test("in every row the info stays whole inside the row padding, and a long name 
 			}),
 		);
 		const widest = rows.find((row) => row.title === qwen);
-		assert.equal(widest.infoText, "haiku w pamięci 51 GB");
+		assert.equal(widest.infoText, "haiku w pamięci");
 		assert.ok(widest.isTitleTruncated, "the long name gives way");
 		for (const row of rows) {
 			assert.ok(row.infoOverflowPx <= 0.5, `${row.title}: info passes the row padding by ${row.infoOverflowPx}px`);
@@ -104,32 +105,103 @@ test("in every row the info stays whole inside the row padding, and a long name 
 	});
 });
 
-test("each row shows a haiku badge, whether the model is in memory, and its size from oMLX", async () => {
+test("each model is a two-line tile: its name over its size, with badges for haiku and for being in memory", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
-		assert.equal(await infoOf(rowOf(page, qwen)).innerText(), "haiku\nw pamięci\n51 GB");
-		assert.equal(await infoOf(rowOf(page, nemo)).innerText(), "61 GB");
-		assert.equal(await infoOf(rowOf(page, muse)).innerText(), "17 GB");
-		assert.equal(await rowOf(page, "qwen3-coder:30b").locator(".ds-list-row__info").count(), 0, "Ollama gives no size");
-		assert.equal(await rowOf(page, "gemma4:31b").locator(".ds-list-row__info").count(), 0);
+		const subtitleOf = (title) => rowOf(page, title).locator(".ds-list-row__text .ds-meta").innerText();
+		assert.equal(await subtitleOf(qwen), "oMLX · 51 GB");
+		assert.equal(await subtitleOf(nemo), "oMLX · 61 GB");
+		assert.equal(await subtitleOf(muse), "17 GB");
+		assert.equal(await subtitleOf("gemma4:31b"), "Ollama", "a pinned row names its provider, and Ollama gives no size");
+		assert.equal(await subtitleOf("qwen3-coder:30b"), "rozmiar nieznany");
+		assert.equal(await rowOf(page, muse).evaluate((row) => row.classList.contains("ds-list-row--two-line")), true);
+
+		assert.deepEqual(await infoOf(rowOf(page, qwen)).locator(".ds-badge").allTextContents(), ["haiku", "w pamięci"]);
+		assert.equal(await infoOf(rowOf(page, qwen)).locator(".ds-meta").count(), 0, "being in memory is a badge, not plain text");
+		assert.equal(await rowOf(page, nemo).locator(".ds-badge").count(), 0, "a model that is not loaded has no badge");
+		assert.equal(await rowOf(page, muse).locator(".ds-badge").count(), 0);
 	});
 });
 
-test("icon buttons cover a row's information on hover and on keyboard focus, and not before", async () => {
+test("a model row is as tall as a provider row", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		const heightOf = async (title) => (await rowOf(page, title).boundingBox()).height;
+		await rowOf(page, muse).waitFor();
+		const modelHeight = await heightOf(muse);
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await rowOf(page, "oMLX").waitFor();
+		assert.equal(modelHeight, await heightOf("oMLX"));
+	});
+});
+
+test("a pinned row starts with a pin icon that says so, and an unpinned row leaves that slot empty", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await rowOf(page, muse).waitFor();
+		for (const title of [qwen, nemo, "gemma4:31b"]) {
+			const pin = rowOf(page, title).getByRole("img", { name: "Przypięty" });
+			assert.equal(await pin.count(), 1, `${title} has a pin`);
+			assert.equal(await pin.locator("svg path").count(), 4, "a pin inside a circle");
+		}
+		await rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).hover();
+		await eventually(async () => assert.equal(await getOpacity(rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).locator(".ds-tooltip")), "1"));
+		for (const title of [muse, lookalike, "qwen3-coder:30b"]) assert.equal(await rowOf(page, title).getByRole("img").count(), 0, `${title} is not pinned`);
+	});
+});
+
+test("a pinned row whose provider is down shows the problem instead of the pin", async () => {
+	await runWithPanel({ isOllamaUp: false }, {}, async ({ page }) => {
+		await rowOf(page, "gemma4:31b").waitFor();
+		assert.equal(await rowOf(page, "gemma4:31b").getByRole("img", { name: "Przypięty" }).count(), 0);
+		assert.equal(await rowOf(page, "gemma4:31b").getByRole("img").count(), 1);
+		assert.match(await rowOf(page, "gemma4:31b").getByRole("img").getAttribute("aria-label"), /Ollama/);
+		assert.equal(await rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).count(), 1);
+	});
+});
+
+test("messages on the models tab are hints, and the one below the lists keeps clear space above it", async () => {
+	const omlxModelIds = [qwen, nemo, muse];
+	const allPinned = omlxModelIds.map((model) => ({ providerId: "omlx", model }));
+	await runWithPanel({ providers: [], omlxModelIds, pinned: allPinned, haikuModel: undefined }, {}, async ({ page }) => {
+		const hint = page.getByRole("note");
+		await hint.waitFor();
+		assert.equal(await hint.innerText(), "Wszystkie modele są przypięte albo providerzy nie mają innych.");
+		assert.equal(await hint.evaluate((element) => element.classList.contains("ds-hint")), true);
+		assert.equal(await page.locator(".ds-section .ds-hint").count(), 0, "the hint sits outside the section");
+		const sectionBox = await page.locator(".ds-section").last().boundingBox();
+		const hintBox = await hint.boundingBox();
+		assert.ok(hintBox.y - (sectionBox.y + sectionBox.height) >= 16, "at least 16 px between the section and the hint");
+	});
+	await runWithPanel({ providers: [], pinned: [], haikuModel: undefined }, {}, async ({ page }) => {
+		const hint = page.locator(".ds-section .ds-hint");
+		await hint.first().waitFor();
+		assert.equal(await hint.first().innerText(), "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model.");
+	});
+	await runWithPanel({ isOllamaUp: true }, {}, async ({ page }) => {
+		await page.getByRole("button", { name: /^LM Studio/ }).click();
+		assert.equal(await page.locator(".ds-section .ds-hint").innerText(), "Przypięte modele zostają.");
+		assert.equal(await page.locator(".router-note").count(), 0, "no plain note is left on the models tab");
+	});
+});
+
+test("icon buttons cover a row's badges on hover and on keyboard focus, and not before", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		const nemoRow = rowOf(page, nemo);
 		await nemoRow.waitFor();
 		await page.mouse.move(0, 0);
-		assert.equal(await getOpacity(actionsOf(nemoRow)), "0");
-		assert.equal(await getOpacity(infoOf(nemoRow)), "1");
+		const qwenRow = rowOf(page, qwen);
+		assert.equal(await getOpacity(actionsOf(qwenRow)), "0");
+		assert.equal(await getOpacity(infoOf(qwenRow)), "1");
+
+		await qwenRow.hover();
+		await eventually(async () => assert.equal(await getOpacity(actionsOf(qwenRow)), "1"));
+		assert.equal(await getOpacity(infoOf(qwenRow)), "0");
+		assert.equal(await getOpacity(qwenRow.locator(".ds-list-row__text")), "1", "the name and size stay");
 
 		await nemoRow.hover();
 		await eventually(async () => assert.equal(await getOpacity(actionsOf(nemoRow)), "1"));
-		assert.equal(await getOpacity(infoOf(nemoRow)), "0");
 		assert.deepEqual(await actionsOf(nemoRow).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel)), ["Kieruj tu haiku", "Odepnij"]);
 
 		await page.mouse.move(0, 0);
-		const qwenRow = rowOf(page, qwen);
 		assert.equal(await getOpacity(actionsOf(qwenRow)), "0");
 		for (let presses = 0; presses < 8; presses += 1) {
 			await page.keyboard.press("Tab");
@@ -378,12 +450,156 @@ test("the providers section collapses without moving the add button into the tog
 	});
 });
 
-test("the default provider offers no star and no trash, so it cannot be removed", async () => {
+const defaultDeleteReason = "Domyślnego providera nie da się usunąć. Najpierw ustaw jako domyślny innego.";
+const labelsOf = (row) => actionsOf(row).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel));
+
+test("on hover or focus a provider row swaps its meta for edit, star and delete, the default one too", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await rowOf(page, "oMLX").hover();
-		assert.equal(await rowOf(page, "oMLX").getByRole("button").count(), 0);
-		assert.equal(await rowOf(page, "Ollama").getByRole("button").count(), 2);
+		for (const [name, labels] of [
+			["oMLX", ["Edytuj oMLX", "Ustaw oMLX jako domyślny", "Usuń oMLX"]],
+			["Ollama", ["Edytuj Ollama", "Ustaw Ollama jako domyślny", "Usuń Ollama"]],
+		]) {
+			const row = rowOf(page, name);
+			await page.mouse.move(0, 0);
+			assert.equal(await getOpacity(actionsOf(row)), "0", `${name}: actions are hidden at rest`);
+			assert.equal(await getOpacity(infoOf(row)), "1");
+			await row.hover();
+			await eventually(async () => assert.equal(await getOpacity(actionsOf(row)), "1", `${name}: actions appear on hover`));
+			assert.equal(await getOpacity(infoOf(row)), "0", `${name}: the meta fades out`);
+			assert.deepEqual(await labelsOf(row), labels);
+		}
+		await page.mouse.move(0, 0);
+		const row = rowOf(page, "oMLX");
+		for (let presses = 0; presses < 12; presses += 1) {
+			await page.keyboard.press("Tab");
+			if ((await page.evaluate(() => document.activeElement?.ariaLabel)) === "Edytuj oMLX") break;
+		}
+		await eventually(async () => assert.equal(await getOpacity(actionsOf(row)), "1"));
+		assert.equal(await getOpacity(infoOf(row)), "0", "keyboard focus does the same");
+	});
+});
+
+test("on the default provider delete and star are dimmed, ignore clicks and say why in a tooltip", async () => {
+	await runWithPanel({}, {}, async ({ page, namesOf }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		const row = rowOf(page, "oMLX");
+		await row.hover();
+		const remove = row.getByRole("button", { name: "Usuń oMLX" });
+		const star = row.getByRole("button", { name: "Ustaw oMLX jako domyślny" });
+		assert.equal(await remove.getAttribute("aria-disabled"), "true");
+		assert.equal(await remove.isDisabled(), true);
+		assert.equal(await star.getAttribute("aria-disabled"), "true");
+		assert.equal(await getOpacity(remove.locator("svg")), "0.5");
+		assert.equal(await getOpacity(remove), "1", "the tooltip is not dimmed with the button");
+
+		await remove.hover();
+		await eventually(async () => assert.equal(await getOpacity(remove.locator(".ds-tooltip")), "1"));
+		assert.equal(await remove.locator(".ds-tooltip").innerText(), defaultDeleteReason);
+		await remove.click({ force: true });
+		await star.click({ force: true });
+		assert.equal(await page.getByRole("dialog").count(), 0);
+		assert.equal(namesOf().includes("providers.remove"), false);
+		assert.equal(namesOf().includes("providers.setDefault"), false);
+
+		const ollama = rowOf(page, "Ollama");
+		await ollama.hover();
+		assert.equal(await ollama.getByRole("button", { name: "Usuń Ollama" }).getAttribute("aria-disabled"), null);
+	});
+});
+
+const providerWithKey = { kind: "lmstudio", name: "Mac Studio", baseUrl: "http://192.168.1.20:11434", apiKey: "stored-secret" };
+const keyScenario = { providers: [providerWithKey], pinned: [], haikuModel: undefined };
+const getStoredProvider = (paths, providerId) => getProviderRoutes(paths).providers.find((provider) => provider.id === providerId);
+
+test("editing a provider opens the modal filled in, and saving keeps the stored key when the key field is empty", async () => {
+	await runWithPanel(keyScenario, {}, async ({ page, requests, responses, fetched, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Mac Studio", "Edytuj Mac Studio");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		await dialog.waitFor();
+		assert.equal(await dialog.getByRole("radio").count(), 0, "the kind cannot change");
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Mac Studio");
+		assert.equal(await dialog.getByLabel("Adres").inputValue(), "http://192.168.1.20:11434");
+		assert.equal(await dialog.getByLabel("Klucz API").inputValue(), "");
+		assert.equal(await dialog.getByLabel("Klucz API").getAttribute("placeholder"), "zapisany");
+		assert.match(await dialog.innerText(), /Puste pole zachowuje zapisany klucz/);
+
+		await dialog.getByLabel("Nazwa").fill("Mac Studio M3");
+		await dialog.getByRole("button", { name: "Sprawdź" }).click();
+		await dialog.getByText("działa, 4 modele", { exact: true }).waitFor();
+		assert.equal(requests.find((request) => request.name === "providers.check").input.providerId, "lmstudio");
+		assert.equal(fetched.filter((call) => call.url.startsWith("http://192.168.1.20:11434")).at(-1).authorization, "Bearer stored-secret", "the check used the stored key");
+
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.deepEqual(requests.find((request) => request.name === "providers.update").input, {
+			providerId: "lmstudio",
+			name: "Mac Studio M3",
+			baseUrl: "http://192.168.1.20:11434",
+			apiKey: "",
+		});
+		await rowOf(page, "Mac Studio M3").waitFor();
+		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Mac Studio M3", kind: "lmstudio", baseUrl: "http://192.168.1.20:11434", apiKey: "stored-secret" });
+		assert.equal(JSON.stringify(responses).includes("stored-secret"), false, "no answer to the panel carries the key");
+		assert.equal((await page.content()).includes("stored-secret"), false);
+	});
+});
+
+test("a new key in the edit modal replaces the stored one, and the old key is not shown anywhere", async () => {
+	await runWithPanel(keyScenario, {}, async ({ page, requests, responses, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Mac Studio", "Edytuj Mac Studio");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		await dialog.getByLabel("Adres").fill("http://127.0.0.1:11434");
+		await dialog.getByLabel("Klucz API").fill("replacement-secret");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(requests.find((request) => request.name === "providers.update").input.apiKey, "replacement-secret");
+		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Mac Studio", kind: "lmstudio", baseUrl: "http://127.0.0.1:11434", apiKey: "replacement-secret" });
+		assert.equal(JSON.stringify(responses).includes("replacement-secret"), false);
+		assert.equal(JSON.stringify(responses).includes("stored-secret"), false);
+		await eventually(async () => assert.equal(await page.getByText("127.0.0.1:11434", { exact: true }).count(), 1));
+	});
+});
+
+test("the edit modal refuses what the add modal refuses and stays open with the reason", async () => {
+	await runWithPanel({}, {}, async ({ page, namesOf, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Ollama", "Edytuj Ollama");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		await dialog.getByLabel("Nazwa").fill("oMLX");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByText(/już jest/).waitFor();
+		assert.equal(await dialog.isVisible(), true);
+		assert.equal(getStoredProvider(paths, "ollama").name, "Ollama", "nothing was written");
+
+		await dialog.getByLabel("Nazwa").fill("Ollama");
+		await dialog.getByLabel("Adres").fill("localhost");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByText(/adres|http/i).first().waitFor();
+		assert.equal(getStoredProvider(paths, "ollama").baseUrl, "http://127.0.0.1:11434");
+
+		const updatesBefore = namesOf().filter((name) => name === "providers.update").length;
+		await dialog.getByLabel("Adres").fill("");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByText("Podaj adres serwera", { exact: false }).waitFor();
+		assert.equal(namesOf().filter((name) => name === "providers.update").length, updatesBefore, "an empty address never reaches the worker");
+	});
+});
+
+test("the default provider can be edited, and its modal has no key field when oMLX holds the key", async () => {
+	await runWithPanel({}, {}, async ({ page, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "oMLX", "Edytuj oMLX");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		assert.equal(await dialog.getByLabel("Klucz API").isVisible(), false);
+		await dialog.getByLabel("Nazwa").fill("oMLX lokalny");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		await rowOf(page, "oMLX lokalny").waitFor();
+		assert.equal(getStoredProvider(paths, "omlx").name, "oMLX lokalny");
+		assert.equal(getProviderRoutes(paths).defaultProviderId, "omlx");
 	});
 });
 

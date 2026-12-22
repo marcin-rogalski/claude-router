@@ -1,5 +1,5 @@
 import { getErrorMessage } from "./format.ts";
-import type { HaikuRoute, NewProvider, ProviderCatalog, RouterConfig } from "./protocol.ts";
+import type { HaikuRoute, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export type PanelTab = "models" | "providers";
@@ -116,9 +116,13 @@ export function createPanelStore(admin: RouterAdminPort, initialTab: PanelTab = 
 			);
 			if (isRemoved) await refresh();
 		},
-		checkProvider: (provider: Omit<NewProvider, "name">) => admin.checkProvider(provider),
+		checkProvider: (provider: ProviderCheck) => admin.checkProvider(provider),
 		async addProvider(provider: NewProvider) {
 			change({ config: await admin.addProvider(provider) });
+			void refresh();
+		},
+		async updateProvider(provider: UpdatedProvider) {
+			change({ config: await admin.updateProvider(provider) });
 			void refresh();
 		},
 		async restartRouter() {

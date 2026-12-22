@@ -7,6 +7,7 @@ import { createRememberedSection, type SectionMemory } from "./section-memory.ts
 
 export type ProvidersViewActions = {
 	openAddProviderDialog(): void;
+	openEditProviderDialog(provider: Provider): void;
 	setDefaultProvider(provider: Provider): void;
 	requestProviderRemoval(provider: Provider): void;
 };
@@ -30,21 +31,36 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	if (provider.isDefault) info.push(createBadge("domyślny"));
 	if (catalog?.isReachable) info.push(createMeta(formatModelCount(catalog.models.length)));
 
-	// The default provider takes every model without a pin, so it cannot go until another one takes over.
-	const rowActions = provider.isDefault
-		? []
-		: [
-				setFocusKey(
-					createIconButton({ label: `Ustaw ${provider.name} jako domyślny`, icon: "star", isDisabled: isBusy, onClick: () => actions.setDefaultProvider(provider) }),
-					rowKey,
-					"default",
-				),
-				setFocusKey(
-					createIconButton({ label: `Usuń ${provider.name}`, icon: "trash", variant: "danger", isDisabled: isBusy, onClick: () => actions.requestProviderRemoval(provider) }),
-					rowKey,
-					"remove",
-				),
-			];
+	const rowActions = [
+		setFocusKey(
+			createIconButton({ label: `Edytuj ${provider.name}`, icon: "edit", isDisabled: isBusy, onClick: () => actions.openEditProviderDialog(provider) }),
+			rowKey,
+			"edit",
+		),
+		setFocusKey(
+			createIconButton({
+				label: `Ustaw ${provider.name} jako domyślny`,
+				icon: "star",
+				isDisabled: isBusy,
+				unavailableReason: provider.isDefault ? `${provider.name} jest już domyślny.` : undefined,
+				onClick: () => actions.setDefaultProvider(provider),
+			}),
+			rowKey,
+			"default",
+		),
+		setFocusKey(
+			createIconButton({
+				label: `Usuń ${provider.name}`,
+				icon: "trash",
+				variant: "danger",
+				isDisabled: isBusy,
+				unavailableReason: provider.isDefault ? "Domyślnego providera nie da się usunąć. Najpierw ustaw jako domyślny innego." : undefined,
+				onClick: () => actions.requestProviderRemoval(provider),
+			}),
+			rowKey,
+			"remove",
+		),
+	];
 
 	const row = createListRow({ title: provider.name, subtitle: formatAddress(provider.baseUrl), leading: createProviderStatusIcon(provider, catalog), info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));

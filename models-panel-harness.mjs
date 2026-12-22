@@ -66,15 +66,18 @@ const omlxModels = [
 	{ id: "Qwen3-TTS-12Hz-1.7B-Base-8bit", engine_type: "audio_tts", estimated_size: 2_000_000_000, loaded: false },
 ];
 
+const getOmlxModels = (scenario) => omlxModels.filter(({ id }) => scenario.omlxModelIds === undefined || scenario.omlxModelIds.includes(id));
+
 /** A fetch that answers from fixtures and refuses every address the test did not name, so no test reaches the network. */
-function createFixtureFetch(scenario) {
+function createFixtureFetch(scenario, fetched) {
 	return async (url, options = {}) => {
 		const { origin, pathname } = new URL(url);
+		fetched.push({ url: String(url), authorization: options.headers?.authorization });
 		if (origin === "http://127.0.0.1:8099") {
-			if (pathname === "/v1/models") return Response.json({ data: omlxModels.map(({ id }) => ({ id })) });
+			if (pathname === "/v1/models") return Response.json({ data: getOmlxModels(scenario).map(({ id }) => ({ id })) });
 			if (pathname.startsWith("/admin/") && !scenario.isOmlxAdminUp) return new Response("", { status: 500 });
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
-			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: omlxModels });
+			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: getOmlxModels(scenario) });
 		}
 		if (origin === "http://127.0.0.1:11434" && pathname === "/v1/models") {
 			if (!scenario.isOllamaUp) throw connectionRefused();
@@ -115,6 +118,7 @@ export const defaultScenario = {
 		{ providerId: "ollama", model: "gemma4:31b" },
 	],
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
+	omlxModelIds: undefined,
 	isOllamaUp: true,
 	isOmlxAdminUp: true,
 	isRestartPending: false,
@@ -156,11 +160,13 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 			scenario.isRestartPending = false;
 		},
 	};
+	const fetched = [];
 	const worker = await mountWorker({
 		default: (orca) =>
-			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario), getNowMs: () => 0, router }),
+			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario, fetched), getNowMs: () => 0, router }),
 	});
 	const requests = [];
+	const responses = [];
 	const outsideRequests = [];
 	const consoleProblems = [];
 
@@ -185,7 +191,9 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	});
 	await page.exposeFunction("__orcaRequest", async (name, input) => {
 		requests.push({ name, input });
-		return worker.request(name, input);
+		const output = await worker.request(name, input);
+		responses.push({ name, output });
+		return output;
 	});
 	await page.addInitScript(installFrameStub);
 	await page.addInitScript(
@@ -210,6 +218,8 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	return {
 		page,
 		requests,
+		responses,
+		fetched,
 		outsideRequests,
 		consoleProblems,
 		scenario,

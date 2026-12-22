@@ -16,6 +16,7 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		unpinModel: (model) => ask("models.unpin", { model }),
 		checkProvider: (provider) => ask("providers.check", provider, { timeoutMs: slowRequestTimeoutMs }),
 		addProvider: (provider) => ask("providers.add", provider),
+		updateProvider: (provider) => ask("providers.update", provider),
 		removeProvider: (providerId) => ask("providers.remove", { providerId }),
 		setDefaultProvider: (providerId) => ask("providers.setDefault", { providerId }),
 		setHaikuRoute: (haikuRoute) => ask("haiku.set", haikuRoute ?? {}),

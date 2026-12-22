@@ -44,3 +44,9 @@ export type ProviderCatalog =
 export type RouterState = RouterConfig & { catalogs: ProviderCatalog[]; refreshedAtMs: number };
 
 export type NewProvider = { kind: string; name: string; baseUrl: string; apiKey: string };
+
+/** What the dialog sends to test an address. `providerId` lets an edited provider fall back to its stored key. */
+export type ProviderCheck = { providerId?: string; kind: string; baseUrl: string; apiKey: string };
+
+/** An empty `apiKey` keeps the stored key. */
+export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string };

@@ -4,6 +4,7 @@ import { fetchProviderModels } from "./provider-models.mjs";
 import {
 	addProvider,
 	findProviderApiKey,
+	getProvider,
 	getProviderKind,
 	listModelsRoutedTo,
 	parseProviderBaseUrl,
@@ -11,6 +12,7 @@ import {
 	removeProvider,
 	setDefaultProvider,
 	setHaikuRoute,
+	updateProvider,
 } from "./runtime/providers.mjs";
 
 function getApiKeySource(provider) {
@@ -64,8 +66,15 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		return getConfig();
 	});
 
-	orca.panels.handle("providers.check", async ({ kind, baseUrl, apiKey }) => {
-		const provider = { id: "check", name: getProviderKind(kind).name, kind, baseUrl: parseProviderBaseUrl(baseUrl ?? ""), apiKey: apiKey?.trim() || undefined };
+	orca.panels.handle("providers.check", async ({ providerId, kind, baseUrl, apiKey }) => {
+		const storedApiKey = providerId ? getProvider(getProviderRoutes(paths), providerId).apiKey : undefined;
+		const provider = {
+			id: "check",
+			name: getProviderKind(kind).name,
+			kind,
+			baseUrl: parseProviderBaseUrl(baseUrl ?? ""),
+			apiKey: apiKey?.trim() || storedApiKey,
+		};
 		const catalog = await fetchCatalog(provider, { homeDir, fetch });
 		if (!catalog.isReachable) throw new Error(catalog.error);
 		return { modelCount: catalog.models.length };
@@ -73,6 +82,11 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 
 	orca.panels.handle("providers.add", async (input) => {
 		saveProviderRoutes(paths, addProvider(getProviderRoutes(paths), input));
+		return getConfig();
+	});
+
+	orca.panels.handle("providers.update", async (input) => {
+		saveProviderRoutes(paths, updateProvider(getProviderRoutes(paths), input));
 		return getConfig();
 	});
 

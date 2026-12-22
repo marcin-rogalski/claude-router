@@ -1,11 +1,12 @@
 import { createButton, createDialog, createField, createInput, createStatus, createTabs } from "orca-plugin-ui";
 import { formatModelCount, getErrorMessage } from "./format.ts";
 import { createNote } from "./panel-elements.ts";
-import type { NewProvider, ProviderKind, RouterConfig } from "./protocol.ts";
+import type { NewProvider, Provider, ProviderCheck, ProviderKind, RouterConfig, UpdatedProvider } from "./protocol.ts";
 
-export type AddProviderActions = {
-	checkProvider(provider: Omit<NewProvider, "name">): Promise<{ modelCount: number }>;
+export type ProviderDialogActions = {
+	checkProvider(provider: ProviderCheck): Promise<{ modelCount: number }>;
 	addProvider(provider: NewProvider): Promise<void>;
+	updateProvider(provider: UpdatedProvider): Promise<void>;
 };
 
 const shortKindNames: Record<string, string> = { compatible: "Inny" };
@@ -23,9 +24,10 @@ function getSuggestedName(config: RouterConfig, providerKind: ProviderKind): str
 	return `${providerKind.name} ${suffix}`;
 }
 
-export function openAddProviderDialog(config: RouterConfig, actions: AddProviderActions, onClose: () => void): void {
+/** Opens the dialog to add a provider, or to edit `editedProvider` when one is given. */
+export function openProviderDialog(config: RouterConfig, editedProvider: Provider | undefined, actions: ProviderDialogActions, onClose: () => void): void {
 	const findKind = (kind: string) => config.providerKinds.find((candidate) => candidate.kind === kind)!;
-	let providerKind = getSuggestedKind(config);
+	let providerKind = editedProvider ? findKind(editedProvider.kind) : getSuggestedKind(config);
 	let isNameEdited = false;
 	let isAddressEdited = false;
 
@@ -47,15 +49,22 @@ export function openAddProviderDialog(config: RouterConfig, actions: AddProvider
 			showStatus(undefined);
 		},
 	});
-	const nameInput = createInput({ value: getSuggestedName(config, providerKind), onInput: () => (isNameEdited = true) });
+	const nameInput = createInput({ value: editedProvider?.name ?? getSuggestedName(config, providerKind), onInput: () => (isNameEdited = true) });
 	const addressInput = createInput({
-		value: providerKind.baseUrl,
+		value: editedProvider?.baseUrl ?? providerKind.baseUrl,
 		type: "url",
 		placeholder: "http://127.0.0.1:11434",
 		onInput: () => (isAddressEdited = true),
 	});
-	const apiKeyInput = createInput({ type: "password", placeholder: "brak (lokalny)" });
-	const apiKeyField = createField({ label: "Klucz API", control: apiKeyInput, hint: "Klucz trafi do pliku tras routera z prawami tylko dla Ciebie." });
+	const hasStoredKey = editedProvider?.apiKeySource === "own";
+	const apiKeyInput = createInput({ type: "password", placeholder: hasStoredKey ? "zapisany" : "brak (lokalny)" });
+	const apiKeyField = createField({
+		label: "Klucz API",
+		control: apiKeyInput,
+		hint: hasStoredKey
+			? "Puste pole zachowuje zapisany klucz. Wpisz nowy, żeby go zastąpić."
+			: "Klucz trafi do pliku tras routera z prawami tylko dla Ciebie.",
+	});
 	apiKeyField.hidden = providerKind.apiKeySource !== "routes";
 
 	const readProvider = () => ({
@@ -81,7 +90,7 @@ export function openAddProviderDialog(config: RouterConfig, actions: AddProvider
 		setBusy(true);
 		showStatus(createStatus({ state: "ok", text: "sprawdzam…" }));
 		try {
-			const { modelCount } = await actions.checkProvider(provider);
+			const { modelCount } = await actions.checkProvider({ ...provider, providerId: editedProvider?.id });
 			showStatus(createStatus({ state: "ok", text: `działa, ${formatModelCount(modelCount)}` }));
 		} catch (error) {
 			showFailure(`${getErrorMessage(error)}. Sprawdź adres i czy serwer działa.`);
@@ -89,32 +98,37 @@ export function openAddProviderDialog(config: RouterConfig, actions: AddProvider
 		setBusy(false);
 	}
 
-	async function add() {
+	async function save() {
 		const provider = readProvider();
 		if (!hasAddress(provider)) return;
 		setBusy(true);
 		try {
-			await actions.addProvider(provider);
+			if (editedProvider) {
+				await actions.updateProvider({ providerId: editedProvider.id, name: provider.name, baseUrl: provider.baseUrl, apiKey: provider.apiKey });
+			} else {
+				await actions.addProvider(provider);
+			}
 			dialog.close();
 		} catch (error) {
-			showFailure(`Nie udało się dodać ${provider.name}: ${getErrorMessage(error)}. Sprawdź nazwę i adres, potem spróbuj jeszcze raz.`);
+			const failureText = editedProvider ? `Nie udało się zapisać ${provider.name}` : `Nie udało się dodać ${provider.name}`;
+			showFailure(`${failureText}: ${getErrorMessage(error)}. Sprawdź nazwę i adres, potem spróbuj jeszcze raz.`);
 		}
 		setBusy(false);
 	}
 
 	const checkButton = createButton({ label: "Sprawdź", onClick: () => void check() });
 	const dialog = createDialog({
-		title: "Dodaj providera",
-		description: "Serwer z API zgodnym z Anthropic.",
+		title: editedProvider ? "Edytuj providera" : "Dodaj providera",
+		description: editedProvider ? providerKind.name : "Serwer z API zgodnym z Anthropic.",
 		content: [
-			createField({ label: "Rodzaj", control: kindTabs.element }),
+			...(editedProvider ? [] : [createField({ label: "Rodzaj", control: kindTabs.element })]),
 			createField({ label: "Nazwa", control: nameInput }),
 			createField({ label: "Adres", control: addressInput }),
 			apiKeyField,
 			status,
 		],
 		start: [checkButton],
-		primary: { label: "Dodaj", onClick: () => void add() },
+		primary: { label: editedProvider ? "Zapisz" : "Dodaj", onClick: () => void save() },
 		secondary: { label: "Anuluj" },
 		initialFocus: addressInput,
 		onClose,

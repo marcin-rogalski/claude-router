@@ -147,6 +147,18 @@ export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
 	};
 }
 
+export function updateProvider(routes, { providerId, name, baseUrl, apiKey }) {
+	const existing = getProvider(routes, providerId);
+	const providerKind = getProviderKind(existing.kind);
+	const trimmedName = name?.trim() || providerKind.name;
+	if (routes.providers.some((provider) => provider.id !== providerId && provider.name === trimmedName)) {
+		throw new Error(`provider o nazwie „${trimmedName}” już jest`);
+	}
+	const updated = { ...existing, name: trimmedName, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
+	if (apiKey?.trim() && providerKind.apiKeySource === "routes") updated.apiKey = apiKey.trim();
+	return { ...routes, providers: routes.providers.map((provider) => (provider.id === providerId ? updated : provider)) };
+}
+
 export function listModelsRoutedTo(routes, providerId) {
 	return Object.entries(routes.providerIdsByModel)
 		.filter(([, routedProviderId]) => routedProviderId === providerId)

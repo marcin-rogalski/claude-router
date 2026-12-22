@@ -1,4 +1,4 @@
-import { createBadge, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
+import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
 import { createNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
 import { getModelRowKey, haikuNoteKey, type PanelState } from "./panel-store.ts";
@@ -16,6 +16,7 @@ export type ModelsViewActions = {
 type ModelRowInput = {
 	model: string;
 	providerId: string | undefined;
+	providerName: string | undefined;
 	isPinned: boolean;
 	catalogModel: CatalogModel | undefined;
 	problem: string | undefined;
@@ -27,13 +28,24 @@ function createRowError(state: PanelState, rowKey: string): HTMLElement | undefi
 	return message === undefined ? undefined : createNote(message, "danger");
 }
 
+function describeModelRow(input: ModelRowInput): string {
+	const size = input.catalogModel?.sizeBytes === undefined ? undefined : formatModelSize(input.catalogModel.sizeBytes);
+	const parts = [input.isPinned ? input.providerName : undefined, size].filter((part) => part !== undefined);
+	return parts.length === 0 ? "rozmiar nieznany" : parts.join(" · ");
+}
+
+/** A pinned row shows a pin, or the problem with its pin; a row that is not pinned leaves the slot empty. */
+function createModelStatusIcon(input: ModelRowInput): HTMLElement | undefined {
+	if (input.problem) return createStatusIcon({ state: "down", text: input.problem });
+	return input.isPinned ? createStatusIcon({ state: "pinned", text: "Przypięty" }) : undefined;
+}
+
 function createModelRow(input: ModelRowInput, state: PanelState, actions: ModelsViewActions, isHaikuModel: boolean): HTMLElement {
 	const rowKey = getModelRowKey(input.model);
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
 	if (isHaikuModel) info.push(createBadge("haiku"));
-	if (input.catalogModel?.isLoaded) info.push(createMeta("w pamięci"));
-	if (input.catalogModel?.sizeBytes !== undefined) info.push(createMeta(formatModelSize(input.catalogModel.sizeBytes)));
+	if (input.catalogModel?.isLoaded) info.push(createBadge("w pamięci"));
 
 	const rowActions: HTMLElement[] = [];
 	if (isHaikuModel) {
@@ -57,7 +69,7 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 		rowActions.push(setFocusKey(createIconButton({ label: "Przypnij", icon: "pin", isDisabled: isBusy, onClick: () => actions.pinModel(providerId, input.model) }), rowKey, "pin"));
 	}
 
-	const row = createListRow({ title: input.model, leading: input.problem ? createStatusIcon({ state: "down", text: input.problem }) : undefined, info, actions: rowActions });
+	const row = createListRow({ title: input.model, subtitle: describeModelRow(input), leading: createModelStatusIcon(input), info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));
 	const wrapper = document.createElement("div");
 	wrapper.append(row);
@@ -80,6 +92,12 @@ function describeUnreachableProvider(providerName: string, error: string): strin
 
 function createUnreachableStatusIcon(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>): HTMLElement {
 	return createStatusIcon({ state: "down", text: describeUnreachableProvider(provider.name, catalog.error), tooltipAlign: "end" });
+}
+
+function createSpacedHint(text: string): HTMLElement {
+	const hint = createHint({ text });
+	hint.classList.add("router-hint");
+	return hint;
 }
 
 function createEmptyProvidersView(actions: ModelsViewActions): HTMLElement[] {
@@ -110,6 +128,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		return createRow({
 			model: pinned.model,
 			providerId: pinned.providerId,
+			providerName: pinned.providerName,
 			isPinned: true,
 			catalogModel: catalog?.models.find((model) => model.id === pinned.model),
 			problem: describePinnedProblem(pinned, config.providers, catalog),
@@ -129,20 +148,20 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 					title: provider.name,
 					meta: "nie odpowiada",
 					actions: [createUnreachableStatusIcon(provider, catalog)],
-					content: [createNote("Przypięte modele zostają.")],
+					content: [createHint({ text: "Przypięte modele zostają." })],
 				}),
 			);
 			continue;
 		}
 		const chatRows = catalog.models
 			.filter((model) => !pinnedModelIds.has(model.id))
-			.map((model) => createRow({ model: model.id, providerId: provider.id, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
+			.map((model) => createRow({ model: model.id, providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
 		if (chatRows.length > 0) {
 			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length), content: [createList(chatRows)] }));
 		}
 	}
-	if (catalogs === null) availableElements.push(createNote("Wczytuję modele od providerów…"));
-	else if (availableElements.length === 0) availableElements.push(createNote("Wszystkie modele są przypięte albo providerzy nie mają innych."));
+	const availableHintText = catalogs === null ? "Wczytuję modele od providerów…" : availableElements.length === 0 ? "Wszystkie modele są przypięte albo providerzy nie mają innych." : undefined;
+	if (availableHintText !== undefined) availableElements.push(createSpacedHint(availableHintText));
 
 	const elements: HTMLElement[] = [];
 	if (haikuRoute && !isHaikuShown) {
@@ -157,7 +176,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const error = createRowError(state, rowKey);
 		if (error) elements.push(error);
 	}
-	const pinnedContent = pinnedRows.length === 0 ? createNote("Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model.") : createList(pinnedRows);
+	const pinnedContent = pinnedRows.length === 0 ? createHint({ text: "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model." }) : createList(pinnedRows);
 	elements.push(
 		createRememberedSection(sections, {
 			sectionId: "pinned",

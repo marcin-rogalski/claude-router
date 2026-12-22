@@ -1,9 +1,10 @@
 import { createIconButton, createTabs } from "orca-plugin-ui";
-import { openAddProviderDialog } from "./add-provider-dialog.ts";
+import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
 import { createModelsView } from "./models-view.ts";
 import { createNote, createNoteWithButton, getFocusedKey, restoreFocus } from "./panel-elements.ts";
-import { createPanelStore, type PanelState, type PanelTab } from "./panel-store.ts";
+import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
+import type { Provider } from "./protocol.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
 import { startRefreshSchedule } from "./refresh-schedule.ts";
 import { createSectionMemory } from "./section-memory.ts";
@@ -69,7 +70,11 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 
 	const openAddDialog = () => {
 		const { config } = store.getState();
-		if (config) openAddProviderDialog(config, store, () => restoreFocus(content, addProviderFocusKey));
+		if (config) openProviderDialog(config, undefined, store, () => restoreFocus(content, addProviderFocusKey));
+	};
+	const openEditDialog = (provider: Provider) => {
+		const { config } = store.getState();
+		if (config) openProviderDialog(config, provider, store, () => restoreFocus(content, { row: getProviderRowKey(provider.id), action: "edit" }));
 	};
 	const modelsActions = {
 		pinModel: (providerId: string, model: string) => void store.pinModel(providerId, model),
@@ -80,6 +85,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, options: P
 	};
 	const providersActions = {
 		openAddProviderDialog: openAddDialog,
+		openEditProviderDialog: openEditDialog,
 		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
 		requestProviderRemoval(provider: { id: string; name: string }) {
 			const pinnedModels = (store.getState().config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => pinned.model);
