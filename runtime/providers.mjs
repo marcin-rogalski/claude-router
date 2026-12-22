@@ -131,7 +131,19 @@ function createProviderId(routes, kind) {
 	return `${kind}-${suffix}`;
 }
 
+const loopbackHostnames = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+const isLoopbackBaseUrl = (baseUrl) => loopbackHostnames.has(new URL(baseUrl).hostname);
+
+// The oMLX settings key is sent to the address as it is, so a new oMLX provider away from this Mac needs its own key.
+export function assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey }) {
+	if (getProviderKind(kind).apiKeySource !== "omlx-settings" || apiKey?.trim()) return;
+	if (isLoopbackBaseUrl(parseProviderBaseUrl(baseUrl ?? ""))) return;
+	throw new Error("oMLX pod innym adresem niż ten komputer potrzebuje własnego klucza API: klucz z ustawień oMLX tam nie trafi");
+}
+
 export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
+	assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey });
 	const providerKind = getProviderKind(kind);
 	const trimmedName = name?.trim() || providerKind.name;
 	if (routes.providers.some((provider) => provider.name === trimmedName)) throw new Error(`provider o nazwie „${trimmedName}” już jest`);
@@ -144,15 +156,13 @@ export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
 	};
 }
 
-const loopbackHostnames = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
 // A key the provider holds follows no new address: typing a key again is the owner's confirmation.
 export function assertStoredKeyStaysAtAddress(provider, { baseUrl, apiKey }) {
 	const newBaseUrl = parseProviderBaseUrl(baseUrl ?? "");
 	if (newBaseUrl === provider.baseUrl || apiKey?.trim()) return;
 	const isSettingsKey = !provider.apiKey && getProviderKind(provider.kind).apiKeySource === "omlx-settings";
 	if (!provider.apiKey && !isSettingsKey) return;
-	if (isSettingsKey && loopbackHostnames.has(new URL(newBaseUrl).hostname)) return;
+	if (isSettingsKey && isLoopbackBaseUrl(newBaseUrl)) return;
 	throw new Error(`adres ${provider.name} się zmienił, więc wpisz klucz API jeszcze raz: zapisany klucz nie trafi pod nowy adres`);
 }
 

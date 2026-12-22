@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
 	addModelRoute,
 	addProvider,
+	assertNewProviderKeyIsTyped,
 	assertStoredKeyStaysAtAddress,
 	createDefaultProviderRoutes,
 	findLocalTarget,
@@ -103,6 +104,23 @@ test("a typed API key is trimmed and kept, for oMLX too", () => {
 	assert.equal(getProvider(lmstudio, "lmstudio").apiKey, "k");
 	const omlx = addProvider(createRoutesWithOmlx(), { kind: "omlx", name: "oMLX 2", baseUrl: "http://h:2", apiKey: "k" });
 	assert.equal(getProvider(omlx, "omlx-2").apiKey, "k");
+});
+
+test("a new oMLX provider away from this Mac is refused without a typed key", () => {
+	const routes = createRoutesWithOllama();
+	for (const baseUrl of ["http://192.0.2.10:8099", "http://studio.local:8099", "https://omlx.example"]) {
+		assert.throws(() => addProvider(routes, { kind: "omlx", name: "oMLX 2", baseUrl, apiKey: "  " }), /własnego klucza API/);
+		assert.throws(() => assertNewProviderKeyIsTyped({ kind: "omlx", baseUrl }), /własnego klucza API/);
+	}
+	assert.equal(getProvider(addProvider(routes, { kind: "omlx", name: "oMLX 2", baseUrl: "http://192.0.2.10:8099", apiKey: "typed" }), "omlx-2").apiKey, "typed");
+});
+
+test("a new oMLX provider on this Mac needs no key, and other kinds never did", () => {
+	const routes = createRoutesWithOllama();
+	for (const baseUrl of ["http://127.0.0.1:8100", "http://localhost:8100", "http://[::1]:8100"]) {
+		assert.equal(getProvider(addProvider(routes, { kind: "omlx", name: "oMLX 2", baseUrl }), "omlx-2").apiKey, undefined);
+	}
+	assert.equal(getProvider(addProvider(routes, { kind: "lmstudio", name: "LM", baseUrl: "http://192.0.2.10:1234" }), "lmstudio").baseUrl, "http://192.0.2.10:1234");
 });
 
 test("updating a provider changes its name and address and keeps its id, kind and routes", () => {

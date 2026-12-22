@@ -3,6 +3,7 @@ import { getProviderRoutes, listPinnedModels, pinModel, saveProviderRoutes, unpi
 import { fetchProviderModels } from "./provider-models.mjs";
 import {
 	addProvider,
+	assertNewProviderKeyIsTyped,
 	assertStoredKeyStaysAtAddress,
 	findProviderApiKey,
 	getProvider,
@@ -70,6 +71,7 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 	orca.panels.handle("providers.check", async ({ providerId, kind, baseUrl, apiKey }) => {
 		const storedProvider = providerId ? getProvider(getProviderRoutes(paths), providerId) : undefined;
 		if (storedProvider) assertStoredKeyStaysAtAddress(storedProvider, { baseUrl, apiKey });
+		else assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey });
 		const provider = {
 			id: "check",
 			name: getProviderKind(kind).name,

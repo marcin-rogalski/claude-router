@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -288,6 +288,21 @@ test("a provider's own API key is stored but never sent back to the panel", asyn
 		assert.doesNotMatch(JSON.stringify(config), /secret-key/);
 		assert.equal(config.providers.find((provider) => provider.id === "lmstudio").apiKeySource, "own");
 		assert.equal(readRoutes(paths).providers.find((provider) => provider.id === "lmstudio").apiKey, "secret-key");
+	});
+});
+
+test("a new oMLX provider away from this Mac is neither checked nor saved without a typed key, and no request leaves", async () => {
+	const { homeDir, paths } = createHome();
+	const requestedUrls = [];
+	const fetch = (url, init) => (requestedUrls.push(url), createFetch()(url, init));
+	await runWithRouterPlugin(homeDir, { fetch }, async ({ worker }) => {
+		const remoteOmlx = { kind: "omlx", name: "oMLX Studio", baseUrl: "http://192.0.2.10:8099" };
+		await assert.rejects(worker.request("providers.check", remoteOmlx), /własnego klucza API/);
+		await assert.rejects(worker.request("providers.add", remoteOmlx), /własnego klucza API/);
+		assert.equal(requestedUrls.some((url) => url.startsWith("http://192.0.2.10")), false);
+		assert.equal(existsSync(paths.providerRoutesPath), false, "nothing was saved");
+		const config = await worker.request("providers.add", { ...remoteOmlx, apiKey: "typed-key" });
+		assert.equal(config.providers.find((provider) => provider.name === "oMLX Studio").apiKeySource, "own");
 	});
 });
 
