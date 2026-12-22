@@ -1,0 +1,36 @@
+{
+	"manifestVersion": 2,
+	"execution": "trusted-worker",
+	"id": "claude-usage-bars",
+	"name": "Claude usage bars",
+	"version": "0.2.0",
+	"description": "Router health icon and two status bar bars: how much of the Claude 5-hour and weekly limits is used, with a marker for how much of each window has passed. Starts claude-router through launchd when it does not answer.",
+	"author": {
+		"name": "Marcin Rogalski"
+	},
+	"engines": {
+		"orca": ">=1.4.248"
+	},
+	"main": "main.mjs",
+	"capabilities": [],
+	"contributes": {
+		"statusBarItems": [
+			{
+				"id": "router-health",
+				"text": "router",
+				"icon": "info",
+				"tooltip": "Stan claude-router"
+			},
+			{
+				"id": "window-5h",
+				"text": "5h —",
+				"tooltip": "Limit 5-godzinny Claude"
+			},
+			{
+				"id": "window-7d",
+				"text": "7d —",
+				"tooltip": "Limit tygodniowy Claude"
+			}
+		]
+	}
+}

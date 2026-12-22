@@ -1,0 +1,211 @@
+import { readFileSync, writeFile } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? 8098);
+const omlxPort = Number(process.env.CLAUDE_ROUTER_OMLX_PORT ?? 8099);
+const omlxSettingsPath = join(homedir(), ".omlx", "settings.json");
+const anthropicHost = "api.anthropic.com";
+const hopByHopHeaders = new Set([
+	"connection",
+	"keep-alive",
+	"proxy-connection",
+	"transfer-encoding",
+	"upgrade",
+	"host",
+]);
+
+function getOmlxApiKey() {
+	const settings = JSON.parse(readFileSync(omlxSettingsPath, "utf8"));
+	const apiKey = settings?.auth?.api_key;
+	if (!apiKey) throw new Error(`no auth.api_key in ${omlxSettingsPath}`);
+	return apiKey;
+}
+
+function findRequestedModel(body) {
+	try {
+		const model = JSON.parse(body.toString("utf8"))?.model;
+		return typeof model === "string" ? model : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function isLocalModel(model) {
+	return model !== undefined && !model.startsWith("claude");
+}
+
+function listForwardedHeaders(headers) {
+	return Object.fromEntries(
+		Object.entries(headers).filter(([name]) => !hopByHopHeaders.has(name)),
+	);
+}
+
+const usagePath = join(dirname(fileURLToPath(import.meta.url)), "usage.json");
+const rateLimitWindows = [
+	{ id: "5h", lengthMs: 5 * 60 * 60 * 1000 },
+	{ id: "7d", lengthMs: 7 * 24 * 60 * 60 * 1000 },
+];
+let latestUsage = findSavedUsage();
+
+function findSavedUsage() {
+	try {
+		return JSON.parse(readFileSync(usagePath, "utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+function recordRateLimitHeaders(headers) {
+	const windows = rateLimitWindows
+		.filter(({ id }) => headers[`anthropic-ratelimit-unified-${id}-utilization`] !== undefined)
+		.map(({ id, lengthMs }) => ({
+			id,
+			lengthMs,
+			usedFraction: Number(headers[`anthropic-ratelimit-unified-${id}-utilization`]),
+			resetsAtMs: Number(headers[`anthropic-ratelimit-unified-${id}-reset`]) * 1000,
+			status: headers[`anthropic-ratelimit-unified-${id}-status`] ?? "unknown",
+		}));
+	if (windows.length === 0) return;
+	latestUsage = { observedAtMs: Date.now(), windows };
+	writeFile(usagePath, JSON.stringify(latestUsage), (error) => {
+		if (error) console.error(`cannot save ${usagePath}: ${error.message}`);
+	});
+}
+
+function sendRouterError(response, status, message) {
+	if (response.headersSent) {
+		response.destroy();
+		return;
+	}
+	response.writeHead(status, { "content-type": "application/json" });
+	response.end(
+		JSON.stringify({ type: "error", error: { type: "api_error", message: `claude-router: ${message}` } }),
+	);
+}
+
+const toolUseRetentionMs = 6 * 60 * 60 * 1000;
+const localToolUsesById = new Map();
+
+function recordLocalToolUse(id, model) {
+	const nowMs = Date.now();
+	localToolUsesById.set(id, { model, recordedAtMs: nowMs });
+	for (const [recordedId, toolUse] of localToolUsesById) {
+		if (nowMs - toolUse.recordedAtMs < toolUseRetentionMs) break;
+		localToolUsesById.delete(recordedId);
+	}
+}
+
+function listToolUseIdsFromEvent(event) {
+	if (event?.content_block?.type === "tool_use") return [event.content_block.id];
+	if (Array.isArray(event?.content)) return event.content.filter((block) => block?.type === "tool_use").map((block) => block.id);
+	return [];
+}
+
+function createToolUseRecorder(model) {
+	let pendingText = "";
+	return (chunk) => {
+		pendingText += chunk.toString("utf8");
+		const lines = pendingText.split("\n");
+		pendingText = lines.pop() ?? "";
+		for (const line of lines) {
+			const payload = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
+			if (!payload.startsWith("{")) continue;
+			try {
+				for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, model);
+			} catch {}
+		}
+	};
+}
+
+function forwardRequest(request, response, body, model) {
+	const headers = listForwardedHeaders(request.headers);
+	let transport;
+	let options;
+	if (isLocalModel(model)) {
+		delete headers["x-api-key"];
+		delete headers["accept-encoding"];
+		headers.authorization = `Bearer ${getOmlxApiKey()}`;
+		transport = http;
+		options = { host: "127.0.0.1", port: omlxPort };
+	} else {
+		transport = https;
+		options = { host: anthropicHost, port: 443, servername: anthropicHost };
+		headers.host = anthropicHost;
+	}
+	headers["content-length"] = String(body.length);
+	const upstream = transport.request(
+		{ ...options, method: request.method, path: request.url, headers },
+		(upstreamResponse) => {
+			if (isLocalModel(model)) upstreamResponse.on("data", createToolUseRecorder(model));
+			else recordRateLimitHeaders(upstreamResponse.headers);
+			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
+			upstreamResponse.pipe(response);
+		},
+	);
+	upstream.on("error", (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`));
+	response.on("close", () => upstream.destroy());
+	upstream.end(body);
+}
+
+function checkOmlx() {
+	return new Promise((resolve) => {
+		const probe = http.get(
+			{ host: "127.0.0.1", port: omlxPort, path: "/v1/models", headers: { authorization: `Bearer ${getOmlxApiKey()}` }, timeout: 2000 },
+			(probeResponse) => {
+				probeResponse.resume();
+				resolve({ isReachable: probeResponse.statusCode === 200, status: probeResponse.statusCode });
+			},
+		);
+		probe.on("timeout", () => probe.destroy(new Error("timeout")));
+		probe.on("error", (error) => resolve({ isReachable: false, error: error.message }));
+	});
+}
+
+async function sendHealth(response) {
+	let omlx;
+	try {
+		omlx = await checkOmlx();
+	} catch (error) {
+		omlx = { isReachable: false, error: error.message };
+	}
+	response.writeHead(omlx.isReachable ? 200 : 503, { "content-type": "application/json" });
+	response.end(JSON.stringify({ isHealthy: omlx.isReachable, router: { port: listenPort }, omlx: { port: omlxPort, ...omlx } }));
+}
+
+const server = http.createServer((request, response) => {
+	if (request.method === "GET" && request.url === "/health") {
+		sendHealth(response);
+		return;
+	}
+	if (request.method === "GET" && request.url.startsWith("/tool-uses/")) {
+		const toolUse = localToolUsesById.get(decodeURIComponent(request.url.slice("/tool-uses/".length)));
+		response.writeHead(toolUse ? 200 : 404, { "content-type": "application/json" });
+		response.end(JSON.stringify(toolUse ?? { error: "not a local model tool use" }));
+		return;
+	}
+	if (request.method === "GET" && request.url === "/usage") {
+		response.writeHead(latestUsage ? 200 : 204, { "content-type": "application/json" });
+		response.end(latestUsage ? JSON.stringify(latestUsage) : undefined);
+		return;
+	}
+	const chunks = [];
+	request.on("data", (chunk) => chunks.push(chunk));
+	request.on("end", () => {
+		const body = Buffer.concat(chunks);
+		const model = findRequestedModel(body);
+		try {
+			forwardRequest(request, response, body, model);
+		} catch (error) {
+			sendRouterError(response, 500, error.message);
+		}
+		console.log(`${new Date().toISOString()} ${request.method} ${request.url} ${model ?? "-"} -> ${isLocalModel(model) ? "omlx" : "anthropic"}`);
+	});
+});
+
+server.listen(listenPort, "127.0.0.1", () => {
+	console.log(`claude-router on 127.0.0.1:${listenPort}, local models -> 127.0.0.1:${omlxPort}`);
+});
