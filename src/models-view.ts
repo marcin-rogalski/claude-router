@@ -1,3 +1,4 @@
+import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
 import { createNote, createNoProviderNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
@@ -28,30 +29,31 @@ function createRowError(state: PanelState, rowKey: string): HTMLElement | undefi
 	return message === undefined ? undefined : createNote(message, "danger");
 }
 
-function describeModelRow(input: ModelRowInput): string {
-	const size = input.catalogModel?.sizeBytes === undefined ? undefined : formatModelSize(input.catalogModel.sizeBytes);
+function describeModelRow(input: ModelRowInput, translator: Translator): string {
+	const size = input.catalogModel?.sizeBytes === undefined ? undefined : formatModelSize(input.catalogModel.sizeBytes, translator.locale);
 	const parts = [input.isPinned ? input.providerName : undefined, size].filter((part) => part !== undefined);
-	return parts.length === 0 ? "rozmiar nieznany" : parts.join(" · ");
+	return parts.length === 0 ? translator.translate("models.sizeUnknown") : parts.join(" · ");
 }
 
 /** A pinned row shows a pin, or the problem with its pin; a row that is not pinned leaves the slot empty. */
-function createModelStatusIcon(input: ModelRowInput): HTMLElement | undefined {
+function createModelStatusIcon(input: ModelRowInput, translate: Translate): HTMLElement | undefined {
 	if (input.problem) return createStatusIcon({ state: "down", text: input.problem });
-	return input.isPinned ? createStatusIcon({ state: "pinned", text: "Przypięty" }) : undefined;
+	return input.isPinned ? createStatusIcon({ state: "pinned", text: translate("models.pinned") }) : undefined;
 }
 
-function createModelRow(input: ModelRowInput, state: PanelState, actions: ModelsViewActions, isHaikuModel: boolean): HTMLElement {
+function createModelRow(input: ModelRowInput, state: PanelState, actions: ModelsViewActions, isHaikuModel: boolean, translator: Translator): HTMLElement {
+	const { translate } = translator;
 	const rowKey = getModelRowKey(input.model);
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
-	if (isHaikuModel) info.push(createBadge({ text: "haiku" }));
-	if (input.catalogModel?.isLoaded) info.push(createBadge({ text: "w pamięci" }));
+	if (isHaikuModel) info.push(createBadge({ text: translate("models.badgeHaiku") }));
+	if (input.catalogModel?.isLoaded) info.push(createBadge({ text: translate("models.badgeInMemory") }));
 
 	const rowActions: HTMLElement[] = [];
 	if (isHaikuModel) {
 		rowActions.push(
 			setFocusKey(
-				createIconButton({ label: "Przywróć haiku do Anthropic", icon: "route", isDisabled: isBusy, onClick: () => actions.restoreHaikuToAnthropic(rowKey) }),
+				createIconButton({ label: translate("models.restoreHaiku"), icon: "route", isDisabled: isBusy, onClick: () => actions.restoreHaikuToAnthropic(rowKey) }),
 				rowKey,
 				"haiku",
 			),
@@ -59,17 +61,17 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 	} else if (input.canRouteHaiku && input.providerId !== undefined) {
 		const haikuRoute = { providerId: input.providerId, model: input.model };
 		rowActions.push(
-			setFocusKey(createIconButton({ label: "Kieruj tu haiku", icon: "route", isDisabled: isBusy, onClick: () => actions.routeHaikuTo(rowKey, haikuRoute) }), rowKey, "haiku"),
+			setFocusKey(createIconButton({ label: translate("models.routeHaiku"), icon: "route", isDisabled: isBusy, onClick: () => actions.routeHaikuTo(rowKey, haikuRoute) }), rowKey, "haiku"),
 		);
 	}
 	if (input.isPinned) {
-		rowActions.push(setFocusKey(createIconButton({ label: "Odepnij", icon: "pin-off", isDisabled: isBusy, onClick: () => actions.unpinModel(input.model) }), rowKey, "pin"));
+		rowActions.push(setFocusKey(createIconButton({ label: translate("models.unpin"), icon: "pin-off", isDisabled: isBusy, onClick: () => actions.unpinModel(input.model) }), rowKey, "pin"));
 	} else if (input.providerId !== undefined) {
 		const providerId = input.providerId;
-		rowActions.push(setFocusKey(createIconButton({ label: "Przypnij", icon: "pin", isDisabled: isBusy, onClick: () => actions.pinModel(providerId, input.model) }), rowKey, "pin"));
+		rowActions.push(setFocusKey(createIconButton({ label: translate("models.pin"), icon: "pin", isDisabled: isBusy, onClick: () => actions.pinModel(providerId, input.model) }), rowKey, "pin"));
 	}
 
-	const row = createListRow({ title: input.model, subtitle: describeModelRow(input), leading: createModelStatusIcon(input), info, actions: rowActions });
+	const row = createListRow({ title: input.model, subtitle: describeModelRow(input, translator), leading: createModelStatusIcon(input, translate), info, actions: rowActions });
 	row.setAttribute("aria-busy", String(isBusy));
 	const wrapper = document.createElement("div");
 	wrapper.append(row);
@@ -78,20 +80,25 @@ function createModelRow(input: ModelRowInput, state: PanelState, actions: Models
 	return wrapper;
 }
 
-function describePinnedProblem(pinned: RouterConfig["pinnedModels"][number], providers: Provider[], catalog: ProviderCatalog | undefined): string | undefined {
-	if (pinned.providerId === undefined) return "Ten model jest przypięty do providera, którego już nie ma. Odepnij go albo dodaj providera jeszcze raz.";
+function describePinnedProblem(
+	pinned: RouterConfig["pinnedModels"][number],
+	providers: Provider[],
+	catalog: ProviderCatalog | undefined,
+	translate: Translate,
+): string | undefined {
+	if (pinned.providerId === undefined) return translate("models.pinnedProviderGone");
 	if (!catalog) return undefined;
-	const providerName = providers.find((provider) => provider.id === pinned.providerId)?.name ?? "Provider";
-	if (!catalog.isReachable) return describeUnreachableProvider(providerName, catalog.error);
-	return catalog.models.some((model) => model.id === pinned.model) ? undefined : `${providerName} nie podaje już tego modelu. Odepnij go albo uruchom go u providera.`;
+	const providerName = providers.find((provider) => provider.id === pinned.providerId)?.name ?? translate("models.providerFallbackName");
+	if (!catalog.isReachable) return describeUnreachableProvider(providerName, catalog.error, translate);
+	return catalog.models.some((model) => model.id === pinned.model) ? undefined : translate("models.providerLostModel", { provider: providerName });
 }
 
-function describeUnreachableProvider(providerName: string, error: string): string {
-	return `${error}. Uruchom ${providerName} albo sprawdź jego adres na karcie Providerzy. Przypięte modele zostają.`;
+function describeUnreachableProvider(providerName: string, error: string, translate: Translate): string {
+	return translate("models.providerUnreachable", { error, provider: providerName });
 }
 
-function createUnreachableStatusIcon(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>): HTMLElement {
-	return createStatusIcon({ state: "down", text: describeUnreachableProvider(provider.name, catalog.error), tooltipAlign: "end" });
+function createUnreachableStatusIcon(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>, translate: Translate): HTMLElement {
+	return createStatusIcon({ state: "down", text: describeUnreachableProvider(provider.name, catalog.error, translate), tooltipAlign: "end" });
 }
 
 function createSpacedHint(text: string): HTMLElement {
@@ -100,14 +107,15 @@ function createSpacedHint(text: string): HTMLElement {
 	return hint;
 }
 
-function createEmptyProvidersView(actions: ModelsViewActions): HTMLElement[] {
-	return [createNoProviderNote(actions.openAddProviderDialog)];
+function createEmptyProvidersView(actions: ModelsViewActions, translate: Translate): HTMLElement[] {
+	return [createNoProviderNote(translate, actions.openAddProviderDialog)];
 }
 
-export function createModelsView(state: PanelState, actions: ModelsViewActions, sections: SectionMemory): HTMLElement[] {
+export function createModelsView(state: PanelState, actions: ModelsViewActions, sections: SectionMemory, translator: Translator): HTMLElement[] {
+	const { translate } = translator;
 	const { config, catalogs } = state;
 	if (!config) return [];
-	if (config.providers.length === 0) return createEmptyProvidersView(actions);
+	if (config.providers.length === 0) return createEmptyProvidersView(actions, translate);
 
 	const catalogsByProviderId = new Map((catalogs ?? []).map((catalog) => [catalog.providerId, catalog]));
 	const pinnedModelIds = new Set(config.pinnedModels.map((pinned) => pinned.model));
@@ -118,7 +126,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 	const createRow = (input: ModelRowInput) => {
 		const isHaikuModel = isHaiku(input.providerId, input.model);
 		isHaikuShown ||= isHaikuModel;
-		return createModelRow(input, state, actions, isHaikuModel);
+		return createModelRow(input, state, actions, isHaikuModel, translator);
 	};
 
 	const pinnedRows = config.pinnedModels.map((pinned) => {
@@ -129,7 +137,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			providerName: pinned.providerName,
 			isPinned: true,
 			catalogModel: catalog?.models.find((model) => model.id === pinned.model),
-			problem: describePinnedProblem(pinned, config.providers, catalog),
+			problem: describePinnedProblem(pinned, config.providers, catalog, translate),
 			canRouteHaiku: catalog?.isReachable === true,
 		});
 	});
@@ -144,9 +152,9 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 				createRememberedSection(sections, {
 					sectionId,
 					title: provider.name,
-					meta: "nie odpowiada",
-					actions: [createUnreachableStatusIcon(provider, catalog)],
-					content: [createHint({ text: "Przypięte modele zostają." })],
+					meta: translate("models.notResponding"),
+					actions: [createUnreachableStatusIcon(provider, catalog, translate)],
+					content: [createHint({ text: translate("models.pinnedStay") })],
 				}),
 			);
 			continue;
@@ -155,10 +163,11 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			.filter((model) => !pinnedModelIds.has(model.id))
 			.map((model) => createRow({ model: model.id, providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
 		if (chatRows.length > 0) {
-			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length), content: [createList({ rows: chatRows })] }));
+			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length, translate), content: [createList({ rows: chatRows })] }));
 		}
 	}
-	const availableHintText = catalogs === null ? "Wczytuję modele od providerów…" : availableElements.length === 0 ? "Wszystkie modele są przypięte albo providerzy nie mają innych." : undefined;
+	const availableHintText =
+		catalogs === null ? translate("models.loadingCatalogs") : availableElements.length === 0 ? translate("models.allPinned") : undefined;
 	if (availableHintText !== undefined) availableElements.push(createSpacedHint(availableHintText));
 
 	const elements: HTMLElement[] = [];
@@ -166,20 +175,20 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const rowKey = haikuNoteKey;
 		elements.push(
 			createNoteWithButton(
-				`Haiku idzie do ${haikuRoute.model}, którego teraz nie widać na liście. Uruchom jego providera albo przywróć Anthropic.`,
-				"Przywróć haiku",
+				translate("models.haikuUnlisted", { model: haikuRoute.model }),
+				translate("models.restoreHaikuButton"),
 				() => actions.restoreHaikuToAnthropic(rowKey),
 			),
 		);
 		const error = createRowError(state, rowKey);
 		if (error) elements.push(error);
 	}
-	const pinnedContent = pinnedRows.length === 0 ? createHint({ text: "Nic nie jest przypięte. Przypnij model z listy poniżej, a pojawi się w /model." }) : createList({ rows: pinnedRows });
+	const pinnedContent = pinnedRows.length === 0 ? createHint({ text: translate("models.nothingPinned") }) : createList({ rows: pinnedRows });
 	elements.push(
 		createRememberedSection(sections, {
 			sectionId: "pinned",
-			title: "Przypięte",
-			meta: pinnedRows.length === 0 ? undefined : formatModelCount(pinnedRows.length),
+			title: translate("models.pinnedSection"),
+			meta: pinnedRows.length === 0 ? undefined : formatModelCount(pinnedRows.length, translate),
 			content: [pinnedContent],
 		}),
 		...availableElements,

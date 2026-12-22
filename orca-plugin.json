@@ -3,7 +3,7 @@
 	"execution": "trusted-worker",
 	"id": "claude-router",
 	"name": "Claude router",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. The status bar shows router health and the Claude 5-hour and weekly limits.",
 	"author": {
 		"name": "Marcin Rogalski"
@@ -32,17 +32,17 @@
 		"commands": [
 			{
 				"id": "restart-router",
-				"title": "Claude router: uruchom router ponownie"
+				"title": "Claude router: restart router"
 			}
 		],
 		"settings": [
 			{
 				"key": "nodePath",
-				"title": "Ścieżka do node",
+				"title": "Path to node",
 				"type": "string",
 				"default": "",
 				"placeholder": "/opt/homebrew/bin/node",
-				"description": "Node, którym launchd uruchamia router. Puste: ścieżka z obecnego pliku launchd, a przy pierwszym uruchomieniu node, w którym działa wtyczka."
+				"description": "The node that launchd runs the router with. Empty: the path in the current launchd file, and on the first start the node the plugin runs in."
 			}
 		],
 		"statusBarItems": [
@@ -50,17 +50,17 @@
 				"id": "router-health",
 				"text": "router",
 				"icon": "info",
-				"tooltip": "Stan claude-router"
+				"tooltip": "claude-router status"
 			},
 			{
 				"id": "window-5h",
 				"text": "5h —",
-				"tooltip": "Limit 5-godzinny Claude"
+				"tooltip": "Claude 5-hour limit"
 			},
 			{
 				"id": "window-7d",
 				"text": "7d —",
-				"tooltip": "Limit tygodniowy Claude"
+				"tooltip": "Claude weekly limit"
 			}
 		]
 	}

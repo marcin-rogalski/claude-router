@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -8,6 +9,8 @@ import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
+import { createTranslator } from "./runtime/i18n/translator.mjs";
+import { startWorkerLanguage } from "./worker-language.mjs";
 
 // Orca's test loader allows only "orca" and relative imports, so the browser driver, which is a dev tool and never ships, loads through require.
 const { chromium } = createRequire(import.meta.url)("playwright-core");
@@ -105,7 +108,7 @@ function createHome(scenario) {
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
 	saveProviderRoutes(paths, routes);
-	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model });
+	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, translate: createTranslator("pl").translate });
 	return { homeDir, paths };
 }
 
@@ -126,6 +129,8 @@ export const defaultScenario = {
 	isOmlxAdminUp: true,
 	isRestartPending: false,
 	restartFailure: undefined,
+	locale: "pl-PL",
+	workerLocale: "pl-PL",
 };
 
 let browserPromise;
@@ -139,7 +144,9 @@ function installFrameStub() {
 			get: async (key) => localStorage.getItem(`orca-storage:${key}`),
 			set: async (key, value) => void localStorage.setItem(`orca-storage:${key}`, value),
 		},
-		locale: "pl-PL",
+		get locale() {
+			return window.__locale;
+		},
 	};
 	let visibility = "visible";
 	Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: () => visibility });
@@ -165,8 +172,10 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	};
 	const fetched = [];
 	const worker = await mountWorker({
-		default: (orca) =>
-			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario, fetched), getNowMs: () => 0, router }),
+		default: async (orca) => {
+			const language = await startWorkerLanguage(orca, { systemLocale: scenario.workerLocale, onChange: () => {} });
+			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario, fetched), getNowMs: () => 0, router, language });
+		},
 	});
 	const requests = [];
 	const responses = [];
@@ -198,6 +207,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 		responses.push({ name, output });
 		return output;
 	});
+	await page.addInitScript((locale) => (window.__locale = locale), scenario.locale);
 	await page.addInitScript(installFrameStub);
 	await page.addInitScript(
 		({ colourScheme, variables }) => {
@@ -233,4 +243,27 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 			await worker.deactivate();
 		},
 	};
+}
+
+export async function eventually(check) {
+	const deadline = Date.now() + 5000;
+	for (;;) {
+		try {
+			return await check();
+		} catch (error) {
+			if (Date.now() > deadline) throw error;
+			await new Promise((resolve) => setTimeout(resolve, 40));
+		}
+	}
+}
+
+export async function runWithPanel(overrides, options, body) {
+	const panel = await openPanel(overrides, options);
+	try {
+		await body(panel);
+		assert.deepEqual(panel.outsideRequests, [], "requests that would have left the machine");
+		assert.deepEqual(panel.consoleProblems, [], "console errors and warnings");
+	} finally {
+		await panel.close();
+	}
 }

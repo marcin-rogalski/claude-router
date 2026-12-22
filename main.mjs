@@ -17,6 +17,7 @@ export default async function activate(orca) {
 		fetch,
 		wait,
 		getNowMs: Date.now,
+		systemLocale: Intl.DateTimeFormat().resolvedOptions().locale,
 	});
 }
 

@@ -1,4 +1,5 @@
 import { createButton, createListGroupLabel, createStatus } from "orca-plugin-ui";
+import type { Translate } from "../runtime/i18n/translator.mjs";
 
 export type NoteTone = "muted" | "danger";
 
@@ -20,12 +21,8 @@ export function createNoteWithButton(text: string, buttonLabel: string, onClick:
 	return wrapper;
 }
 
-export function createNoProviderNote(onAddProvider: () => void): HTMLDivElement {
-	return createNoteWithButton(
-		"Nie ma jeszcze providera, więc modele lokalne nie mają dokąd iść. Dodaj oMLX, LM Studio albo Ollamę.",
-		"Dodaj providera",
-		onAddProvider,
-	);
+export function createNoProviderNote(translate: Translate, onAddProvider: () => void): HTMLDivElement {
+	return createNoteWithButton(translate("providers.noneYet"), translate("providers.add"), onAddProvider);
 }
 
 export function createGroupLabelWithStatus(name: string, statusText: string): HTMLHeadingElement {

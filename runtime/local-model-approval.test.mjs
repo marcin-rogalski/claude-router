@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decideToolUse, parseVerdict } from "./local-model-approval.mjs";
+import { createTranslator } from "./i18n/translator.mjs";
+import { createReviewInstructions, decideToolUse, parseVerdict } from "./local-model-approval.mjs";
 
 const routerUrl = "http://127.0.0.1:8098";
 const callingModel = "local-model-a";
@@ -39,7 +40,7 @@ function createStubFetch({
 }
 
 function createOptions(stubFetch, overrides) {
-	return { routerUrl, baseUrl: routerUrl, fetch: stubFetch, ...overrides };
+	return { routerUrl, baseUrl: routerUrl, fetch: stubFetch, translate: createTranslator("pl").translate, ...overrides };
 }
 
 test("a local model approves a call that it made in auto mode", async () => {
@@ -107,4 +108,30 @@ test("the verdict is read from a fenced JSON reply", () => {
 		decision: "allow",
 		reason: "ok",
 	});
+});
+
+for (const [locale, reasonLanguage, unknownReviewer] of [
+	["pl-PL", "Polish", "lokalny model"],
+	["en-GB", "English", "local model"],
+	["de-DE", "English", "local model"],
+]) {
+	test(`the review prompt asks for the reason in ${reasonLanguage} for ${locale} and keeps its verdict format`, async () => {
+		const { stubFetch, calls } = createStubFetch();
+		await decideToolUse(createInput({}), createOptions(stubFetch, { translate: createTranslator(locale).translate }));
+		const { system } = calls[1].body;
+		assert.match(system, new RegExp(`"reason":"<short reason in ${reasonLanguage}>"`));
+		assert.ok(system.includes('{"decision":"allow"|"ask"'));
+	});
+
+	test(`a review that fails names its reviewer and the failure for ${locale}`, async () => {
+		const { stubFetch } = createStubFetch({ toolUse: { recordedAtMs: 1 } });
+		const output = await decideToolUse(createInput({}), createOptions(stubFetch, { translate: createTranslator(locale).translate }));
+		assert.ok(output.hookSpecificOutput.permissionDecisionReason.startsWith(`${unknownReviewer}: `));
+		assert.match(output.hookSpecificOutput.permissionDecisionReason, /router did not name the model/);
+	});
+}
+
+test("the review instructions differ between languages in the reason language only", () => {
+	const instructionsIn = (locale) => createReviewInstructions(createTranslator(locale).translate);
+	assert.equal(instructionsIn("pl").replace("Polish", "English"), instructionsIn("en"));
 });
