@@ -7,10 +7,17 @@ import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
 
-const qwen = "Qwen4-35B-A3B-oQ6e-mtp";
-const nemo = "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp";
-const muse = "Muse-Glimmer-1.5-30B-INT4-Q4_K";
-const lookalike = "claude-lookalike-7B";
+const qwenId = "Qwen4-35B-A3B-oQ6e-mtp";
+const nemoId = "NemoChonk-Nano-95B-A7B-Preview-oQ4e-mtp";
+const museId = "Muse-Glimmer-1.5-30B-INT4-Q4_K";
+const lookalikeId = "claude-lookalike-7B";
+const qwen = "Qwen4 35B";
+const nemo = "NemoChonk Nano 95B";
+const muse = "Muse Glimmer 1.5 30B";
+const lookalike = "claude lookalike 7B";
+const gemma = "gemma4 31b";
+const coder = "qwen3 coder 30b";
+const ghost = "ghost model";
 
 const rowOf = (page, title) => page.getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
 const infoOf = (row) => row.locator(".ds-list-row__info");
@@ -48,16 +55,17 @@ test("the models tab lists pinned models, then one section per provider", async 
 		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
 		assert.equal(await page.getByText("widoczne w /model").count(), 0);
 		assert.deepEqual(await listTitlesBySection(page), {
-			Przypięte: [qwen, nemo, "gemma4:31b"],
+			Przypięte: [qwen, nemo, gemma],
 			oMLX: [lookalike, muse],
-			Ollama: ["qwen3-coder:30b"],
+			Ollama: [coder],
 		});
 		assert.equal(await page.getByText(/odświeżono/i).count(), 0, "the header shows no last-refreshed time");
 	});
 });
 
 test("in every row the info stays whole inside the row padding, and a long name truncates, even for the haiku and in-memory badges together", async () => {
-	await runWithPanel({}, {}, async ({ page }) => {
+	const longName = "Qwen4 35B for long refactors across the whole monorepo";
+	await runWithPanel({ modelNames: { omlx: { [qwenId]: longName } } }, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
 		const rows = await page.evaluate(() =>
 			[...document.querySelectorAll(".ds-list-row")].map((row) => {
@@ -73,7 +81,7 @@ test("in every row the info stays whole inside the row padding, and a long name 
 				};
 			}),
 		);
-		const widest = rows.find((row) => row.title === qwen);
+		const widest = rows.find((row) => row.title === longName);
 		assert.equal(widest.infoText, "haiku w pamięci");
 		assert.ok(widest.isTitleTruncated, "the long name gives way");
 		for (const row of rows) {
@@ -90,8 +98,8 @@ test("each model is a two-line tile: its name over its size, with badges for hai
 		assert.equal(await subtitleOf(qwen), "oMLX · 51 GB");
 		assert.equal(await subtitleOf(nemo), "oMLX · 61 GB");
 		assert.equal(await subtitleOf(muse), "17 GB");
-		assert.equal(await subtitleOf("gemma4:31b"), "Ollama", "a pinned row names its provider, and Ollama gives no size");
-		assert.equal(await subtitleOf("qwen3-coder:30b"), "rozmiar nieznany");
+		assert.equal(await subtitleOf(gemma), "Ollama", "a pinned row names its provider, and Ollama gives no size");
+		assert.equal(await subtitleOf(coder), "rozmiar nieznany");
 		assert.equal(await rowOf(page, muse).evaluate((row) => row.classList.contains("ds-list-row--two-line")), true);
 
 		assert.deepEqual(await infoOf(rowOf(page, qwen)).locator(".ds-badge").allTextContents(), ["haiku", "w pamięci"]);
@@ -115,29 +123,29 @@ test("a model row is as tall as a provider row", async () => {
 test("a pinned row starts with a pin icon that says so, and an unpinned row leaves that slot empty", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
-		for (const title of [qwen, nemo, "gemma4:31b"]) {
+		for (const title of [qwen, nemo, gemma]) {
 			const pin = rowOf(page, title).getByRole("img", { name: "Przypięty" });
 			assert.equal(await pin.count(), 1, `${title} has a pin`);
 			assert.equal(await pin.locator("svg path").count(), 4, "a pin inside a circle");
 		}
 		await rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).hover();
 		await eventually(async () => assert.equal(await getOpacity(rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).locator(".ds-tooltip")), "1"));
-		for (const title of [muse, lookalike, "qwen3-coder:30b"]) assert.equal(await rowOf(page, title).getByRole("img").count(), 0, `${title} is not pinned`);
+		for (const title of [muse, lookalike, coder]) assert.equal(await rowOf(page, title).getByRole("img").count(), 0, `${title} is not pinned`);
 	});
 });
 
 test("a pinned row whose provider is down shows the problem instead of the pin", async () => {
 	await runWithPanel({ isOllamaUp: false }, {}, async ({ page }) => {
-		await rowOf(page, "gemma4:31b").waitFor();
-		assert.equal(await rowOf(page, "gemma4:31b").getByRole("img", { name: "Przypięty" }).count(), 0);
-		assert.equal(await rowOf(page, "gemma4:31b").getByRole("img").count(), 1);
-		assert.match(await rowOf(page, "gemma4:31b").getByRole("img").getAttribute("aria-label"), /Ollama/);
+		await rowOf(page, gemma).waitFor();
+		assert.equal(await rowOf(page, gemma).getByRole("img", { name: "Przypięty" }).count(), 0);
+		assert.equal(await rowOf(page, gemma).getByRole("img").count(), 1);
+		assert.match(await rowOf(page, gemma).getByRole("img").getAttribute("aria-label"), /Ollama/);
 		assert.equal(await rowOf(page, qwen).getByRole("img", { name: "Przypięty" }).count(), 1);
 	});
 });
 
 test("messages on the models tab are hints, and the one below the lists keeps clear space above it", async () => {
-	const omlxModelIds = [qwen, nemo, muse];
+	const omlxModelIds = [qwenId, nemoId, museId];
 	const allPinned = omlxModelIds.map((model) => ({ providerId: "omlx", model }));
 	await runWithPanel({ providers: [], omlxModelIds, pinned: allPinned, haikuModel: undefined }, {}, async ({ page }) => {
 		const hint = page.getByRole("note");
@@ -177,7 +185,7 @@ test("icon buttons cover a row's badges on hover and on keyboard focus, and not 
 
 		await nemoRow.hover();
 		await eventually(async () => assert.equal(await getOpacity(actionsOf(nemoRow)), "1"));
-		assert.deepEqual(await actionsOf(nemoRow).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel)), ["Kieruj tu haiku", "Odepnij"]);
+		assert.deepEqual(await actionsOf(nemoRow).getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.ariaLabel)), ["Kieruj tu haiku", "Odepnij", "Zmień nazwę"]);
 
 		await page.mouse.move(0, 0);
 		assert.equal(await getOpacity(actionsOf(qwenRow)), "0");
@@ -207,7 +215,7 @@ test("the route icon says where haiku goes, and on the haiku model it restores A
 test("routing haiku to another model moves the badge, and restoring Anthropic clears it", async () => {
 	await runWithPanel({}, {}, async ({ page, requests }) => {
 		await pressRowAction(page, nemo, "Kieruj tu haiku");
-		await eventually(() => assert.deepEqual(requests.at(-1), { name: "haiku.set", input: { providerId: "omlx", model: nemo } }));
+		await eventually(() => assert.deepEqual(requests.at(-1), { name: "haiku.set", input: { providerId: "omlx", model: nemoId } }));
 		await eventually(async () => assert.match(await infoOf(rowOf(page, nemo)).innerText(), /haiku/));
 		assert.doesNotMatch(await infoOf(rowOf(page, qwen)).innerText(), /haiku/);
 
@@ -219,7 +227,7 @@ test("routing haiku to another model moves the badge, and restoring Anthropic cl
 
 test("a haiku route to a model that is not listed is named, with a way back to Anthropic", async () => {
 	await runWithPanel({ haikuModel: "ghost-model" }, {}, async ({ page, requests }) => {
-		const note = page.getByText(/Haiku idzie do ghost-model, którego teraz nie widać na liście/);
+		const note = page.getByText(/Haiku idzie do ghost model \(ghost-model\), którego teraz nie widać na liście/);
 		await note.waitFor();
 		await page.getByRole("button", { name: "Przywróć haiku" }).click();
 		await eventually(() => assert.deepEqual(requests.at(-1), { name: "haiku.set", input: {} }));
@@ -230,12 +238,12 @@ test("a haiku route to a model that is not listed is named, with a way back to A
 test("pinning moves a model to the pinned list, and unpinning returns it", async () => {
 	await runWithPanel({}, {}, async ({ page, requests }) => {
 		await pressRowAction(page, muse, "Przypnij");
-		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.pin", input: { providerId: "omlx", model: muse } }));
-		await eventually(async () => assert.deepEqual((await listTitlesBySection(page)).Przypięte, [qwen, nemo, "gemma4:31b", muse]));
+		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.pin", input: { providerId: "omlx", model: museId } }));
+		await eventually(async () => assert.deepEqual((await listTitlesBySection(page)).Przypięte, [qwen, nemo, gemma, muse]));
 
-		await pressRowAction(page, "gemma4:31b", "Odepnij");
+		await pressRowAction(page, gemma, "Odepnij");
 		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.unpin", input: { model: "gemma4:31b" } }));
-		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes("gemma4:31b")));
+		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes(gemma)));
 	});
 });
 
@@ -258,12 +266,12 @@ test("a provider that does not answer says so in its group, with its reason, and
 		assert.equal(await icon.locator(".ds-tooltip").textContent(), await icon.getAttribute("aria-label"), "the tooltip carries the same text");
 		assert.equal(await page.getByRole("alert").count(), 0, "no red error text inline");
 		assert.equal(await page.getByText(/ECONNREFUSED/).filter({ visible: true }).count(), 0, "the error shows only in the tooltip when hovered");
-		const pinnedIcon = rowOf(page, "gemma4:31b").getByRole("img");
+		const pinnedIcon = rowOf(page, gemma).getByRole("img");
 		assert.match(await pinnedIcon.getAttribute("aria-label"), /Ollama nie odpowiada pod .*ECONNREFUSED.*Uruchom Ollama.*Przypięte modele zostają/);
 		assert.equal(await pinnedIcon.locator(".ds-tooltip").textContent(), await pinnedIcon.getAttribute("aria-label"));
-		assert.equal(await rowOf(page, "gemma4:31b").locator(".ds-list-row__info").count(), 0, "no chip text beside the icon");
+		assert.equal(await rowOf(page, gemma).locator(".ds-list-row__info").count(), 0, "no chip text beside the icon");
 		assert.equal(await page.locator(".ds-status").count(), 0, "every error shows as an icon");
-		assert.equal(await rowOf(page, "gemma4:31b").getByRole("button", { name: "Odepnij" }).count(), 1);
+		assert.equal(await rowOf(page, gemma).getByRole("button", { name: "Odepnij" }).count(), 1);
 	});
 });
 
@@ -285,7 +293,7 @@ test("oMLX helper, speech and embedding models appear nowhere, also when the oML
 
 test("a pinned model its provider no longer offers shows the same red icon, with the reason in its tooltip", async () => {
 	await runWithPanel({ pinned: [{ providerId: "omlx", model: "ghost-model" }] }, {}, async ({ page }) => {
-		const row = rowOf(page, "ghost-model");
+		const row = rowOf(page, ghost);
 		await row.waitFor();
 		const icon = row.getByRole("img");
 		assert.equal(await icon.getAttribute("aria-label"), "oMLX nie podaje już tego modelu. Odepnij go albo uruchom go u providera.");
@@ -395,9 +403,9 @@ test("a hint below the providers section says where an unpinned model goes, with
 test("collapsing a section hides its content, and the choice survives a redraw and a reload", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		const ollama = page.getByRole("button", { name: /^Ollama/ });
-		await rowOf(page, "qwen3-coder:30b").waitFor();
+		await rowOf(page, coder).waitFor();
 		await ollama.click();
-		await rowOf(page, "qwen3-coder:30b").waitFor({ state: "hidden" });
+		await rowOf(page, coder).waitFor({ state: "hidden" });
 		assert.equal(await ollama.getAttribute("aria-expanded"), "false");
 		assert.equal(await page.getByRole("button", { name: /^oMLX/ }).getAttribute("aria-expanded"), "true");
 
@@ -409,7 +417,7 @@ test("collapsing a section hides its content, and the choice survives a redraw a
 		await rowOf(page, lookalike).waitFor();
 		assert.equal(await page.getByRole("button", { name: /^Ollama/ }).getAttribute("aria-expanded"), "false", "a reload keeps it collapsed");
 		await page.getByRole("button", { name: /^Ollama/ }).click();
-		await rowOf(page, "qwen3-coder:30b").waitFor();
+		await rowOf(page, coder).waitFor();
 		await page.reload();
 		await rowOf(page, lookalike).waitFor();
 		assert.equal(await page.getByRole("button", { name: /^Ollama/ }).getAttribute("aria-expanded"), "true", "expanding it again is remembered too");
@@ -685,7 +693,7 @@ test("removing a provider with pinned models asks first, and cancelling removes 
 		await pressRowAction(page, "Ollama", "Usuń Ollama");
 		const dialog = page.getByRole("dialog", { name: "Usunąć Ollama?" });
 		await dialog.waitFor();
-		assert.match(await dialog.innerText(), /Odepnie też z \/model: gemma4:31b\./);
+		assert.match(await dialog.innerText(), /Odepnie też z \/model: gemma4 31b\./);
 		await dialog.getByRole("button", { name: "Anuluj" }).click();
 		await dialog.waitFor({ state: "detached" });
 		assert.equal(namesOf().includes("providers.remove"), false);
@@ -697,7 +705,7 @@ test("removing a provider with pinned models asks first, and cancelling removes 
 		await eventually(async () => assert.equal(await rowOf(page, "Ollama").count(), 0));
 		await page.getByRole("tab", { name: "Modele" }).click();
 		await rowOf(page, muse).waitFor();
-		assert.equal(await rowOf(page, "gemma4:31b").count(), 0, "its pinned model went with it");
+		assert.equal(await rowOf(page, gemma).count(), 0, "its pinned model went with it");
 	});
 });
 
@@ -862,5 +870,146 @@ test("the last item scrolls clear of the floating notice on both tabs, also when
 			const { lastItemBottom, noticeTop } = await measureLastItemAgainstNotice(page);
 			assert.ok(lastItemBottom <= noticeTop, `${tab} with the failure notice: the last item ends at ${lastItemBottom}, the notice starts at ${noticeTop}`);
 		}
+	});
+});
+
+test("a row shows the default name, and its ID is in the tooltip of its text, not of its buttons", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await rowOf(page, muse).waitFor();
+		assert.equal(await rowOf(page, qwen).locator(".ds-list-row__text").getAttribute("title"), qwenId);
+		assert.equal(await rowOf(page, lookalike).locator(".ds-list-row__text").getAttribute("title"), lookalikeId);
+		assert.equal(await rowOf(page, qwen).getAttribute("title"), null, "a title on the row would also show over the action buttons");
+		assert.equal(await rowOf(page, qwen).getByRole("button").first().getAttribute("title"), null);
+	});
+});
+
+test("a model with a custom name shows it everywhere it is listed, and its ID stays in the tooltip", async () => {
+	await runWithPanel({ modelNames: { omlx: { [nemoId]: "Nemo" } } }, {}, async ({ page }) => {
+		await rowOf(page, "Nemo").waitFor();
+		assert.equal(await rowOf(page, "Nemo").locator(".ds-list-row__text").getAttribute("title"), nemoId);
+		assert.equal(await rowOf(page, nemo).count(), 0);
+		await pressRowAction(page, "Nemo", "Odepnij");
+		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes("Nemo")), "the unpinned row keeps the name");
+	});
+});
+
+test("a name is stored for one provider only", async () => {
+	await runWithPanel({ modelNames: { omlx: { "gemma4:31b": "Gemma" } } }, {}, async ({ page }) => {
+		await rowOf(page, gemma).waitFor();
+		assert.equal(await rowOf(page, "Gemma").count(), 0);
+	});
+});
+
+test("renaming opens a dialog filled with the name, shows the ID, and saves the name for the provider and model", async () => {
+	await runWithPanel({}, {}, async ({ page, requests, responses }) => {
+		await pressRowAction(page, qwen, "Zmień nazwę");
+		const dialog = page.getByRole("dialog", { name: "Zmień nazwę modelu" });
+		await dialog.waitFor();
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), qwen);
+		assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("class")?.includes("ds-input")), true, "the field has the focus");
+		assert.match(await dialog.innerText(), new RegExp(`Żądania nadal używają ID modelu ${qwenId}\\.`));
+		assert.equal(await dialog.getByRole("button", { name: "Przywróć domyślną" }).isDisabled(), true, "the name is the default already");
+
+		await dialog.getByLabel("Nazwa").fill("  Qwen duży ");
+		assert.equal(await dialog.getByRole("button", { name: "Przywróć domyślną" }).isEnabled(), true);
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.deepEqual(requests.find((request) => request.name === "models.rename").input, { providerId: "omlx", model: qwenId, name: "  Qwen duży " });
+		assert.deepEqual(responses.find((response) => response.name === "models.rename").output.modelNames, { omlx: { [qwenId]: "Qwen duży" } });
+		await rowOf(page, "Qwen duży").waitFor();
+		await eventually(async () => assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Zmień nazwę", "the focus goes back to the rename button"));
+		assert.equal(requests.some((request) => request.name === "haiku.set" || request.name === "models.pin" || request.name === "models.unpin"), false, "a rename touches no route and no picker entry");
+	});
+});
+
+test("a renamed model keeps its name after the panel loads again", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await pressRowAction(page, muse, "Zmień nazwę");
+		await page.getByLabel("Nazwa").fill("Glimmer");
+		await page.getByRole("button", { name: "Zapisz" }).click();
+		await rowOf(page, "Glimmer").waitFor();
+		await page.reload();
+		await rowOf(page, "Glimmer").waitFor();
+		assert.equal(await rowOf(page, muse).count(), 0);
+	});
+});
+
+test("Reset to default fills the field with the default name, and saving it removes the chosen name", async () => {
+	await runWithPanel({ modelNames: { omlx: { [museId]: "Glimmer" } } }, {}, async ({ page, responses }) => {
+		await pressRowAction(page, "Glimmer", "Zmień nazwę");
+		const dialog = page.getByRole("dialog", { name: "Zmień nazwę modelu" });
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Glimmer");
+		await dialog.getByRole("button", { name: "Przywróć domyślną" }).click();
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), muse);
+		assert.equal(await dialog.getByRole("button", { name: "Przywróć domyślną" }).isDisabled(), true);
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await rowOf(page, muse).waitFor();
+		assert.deepEqual(responses.find((response) => response.name === "models.rename").output.modelNames, {});
+	});
+});
+
+test("an empty name gives the default name back, and Cancel changes nothing", async () => {
+	await runWithPanel({ modelNames: { omlx: { [museId]: "Glimmer" } } }, {}, async ({ page, namesOf }) => {
+		await pressRowAction(page, "Glimmer", "Zmień nazwę");
+		await page.getByLabel("Nazwa").fill("Inna");
+		await page.getByRole("button", { name: "Anuluj" }).click();
+		await page.getByRole("dialog").waitFor({ state: "detached" });
+		assert.equal(namesOf().includes("models.rename"), false);
+		await rowOf(page, "Glimmer").waitFor();
+
+		await pressRowAction(page, "Glimmer", "Zmień nazwę");
+		await page.getByLabel("Nazwa").fill("   ");
+		await page.getByRole("button", { name: "Zapisz" }).click();
+		await rowOf(page, muse).waitFor();
+	});
+});
+
+test("a pinned model its provider no longer offers can still be renamed", async () => {
+	await runWithPanel({ pinned: [{ providerId: "omlx", model: "ghost-model" }] }, {}, async ({ page }) => {
+		await pressRowAction(page, ghost, "Zmień nazwę");
+		await page.getByRole("dialog", { name: "Zmień nazwę modelu" }).waitFor();
+	});
+});
+
+test("the worker refuses a name for a provider that does not exist and stores nothing", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await rowOf(page, muse).waitFor();
+		const message = await page.evaluate(() => window.orca.plugin.request("models.rename", { providerId: "gone", model: "m", name: "Name" }).then(() => "answered", (error) => error.message));
+		assert.match(message, /nie ma providera gone/);
+		const state = await page.evaluate(() => window.orca.plugin.request("models.list"));
+		assert.deepEqual(state.modelNames, {});
+	});
+});
+
+test("a haiku route to a model that is not listed names it by its chosen name and its ID", async () => {
+	await runWithPanel({ haikuModel: "ghost-model", modelNames: { omlx: { "ghost-model": "Duch" } } }, {}, async ({ page }) => {
+		await page.getByText(/Haiku idzie do Duch \(ghost-model\), którego teraz nie widać na liście/).waitFor();
+	});
+});
+
+test("removing a provider drops the names chosen for its models and keeps the others", async () => {
+	const modelNames = { omlx: { [museId]: "Glimmer" }, ollama: { "gemma4:31b": "Gemma" } };
+	await runWithPanel({ modelNames }, {}, async ({ page, responses }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Ollama", "Usuń Ollama");
+		await page.getByRole("dialog", { name: "Usunąć Ollama?" }).getByText("Odepnie też z /model: Gemma.").waitFor();
+		await page.getByRole("button", { name: "Usuń i odepnij" }).click();
+		await eventually(() => assert.deepEqual(responses.find((response) => response.name === "providers.remove").output.modelNames, { omlx: { [museId]: "Glimmer" } }));
+	});
+});
+
+test("a name that cannot be saved says why in the dialog, which stays open and can try again", async () => {
+	await runWithPanel({}, {}, async ({ page }) => {
+		await pressRowAction(page, muse, "Zmień nazwę");
+		const dialog = page.getByRole("dialog", { name: "Zmień nazwę modelu" });
+		await dialog.getByLabel("Nazwa").fill("Glimmer");
+		await page.evaluate(() => {
+			const request = window.orca.plugin.request;
+			window.orca.plugin.request = (name, input) => (name === "models.rename" ? Promise.reject(new Error("storage unavailable")) : request(name, input));
+		});
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.getByRole("alert").getByText("Nie udało się zapisać nazwy: storage unavailable. Spróbuj jeszcze raz.").waitFor();
+		assert.equal(await dialog.getByRole("button", { name: "Zapisz" }).isEnabled(), true);
+		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Glimmer", "the typed name stays");
 	});
 });

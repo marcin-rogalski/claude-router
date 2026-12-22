@@ -6,6 +6,7 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mountWorker } from "orca/testing";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
+import { saveModelNames } from "./model-name-store.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
@@ -124,6 +125,7 @@ export const defaultScenario = {
 		{ providerId: "ollama", model: "gemma4:31b" },
 	],
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
+	modelNames: {},
 	omlxModelIds: undefined,
 	isOllamaUp: true,
 	isOmlxAdminUp: true,
@@ -173,6 +175,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	const fetched = [];
 	const worker = await mountWorker({
 		default: async (orca) => {
+			await saveModelNames(orca, scenario.modelNames);
 			const language = await startWorkerLanguage(orca, { systemLocale: scenario.workerLocale, onChange: () => {} });
 			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario, fetched), getNowMs: () => 0, router, language });
 		},

@@ -8,7 +8,8 @@ What it does:
 
 - Runs the router as a macOS launch agent and keeps it running.
 - Shows a panel that lists the models of every provider you add, pins them to the Claude Code model
-  picker, picks the default provider and picks the model that answers Claude Haiku requests.
+  picker, picks the default provider and picks the model that answers Claude Haiku requests. Each model shows a
+  short display name, which you can change.
 - Shows router health and your Claude 5-hour and weekly limits in the Orca status bar.
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
   You register that hook yourself (see below).
@@ -138,6 +139,14 @@ The router listens on `127.0.0.1:8098` only.
 - **Route**: the rule that sends one model name to one provider. A model without a route goes to the default provider.
   A model whose name starts with `claude` always goes to Anthropic, except Haiku requests when a Haiku route is set.
 - **Pin**: adding a model to the Claude Code model picker and creating its route in one step. Unpinning removes both.
+- **Display name**: the short name a model has in the panel's lists, for example `Qwen4 35B` for
+  `Qwen4-35B-A3B-oQ6e-mtp`. It is only for reading: the router and every request use the model ID, which the panel
+  shows in the tooltip of the row's text and in the rename dialog. Without a name of your own the panel derives one
+  from the ID: it drops the `owner/` prefix, quantisation and format tokens (`oQ4e`, `INT4`, `Q4_K`, `4bit`, `mtp`, `GGUF`, `MLX`),
+  active-parameter tags (`A3B`) and `Preview`, and turns dashes and underscores into spaces. The pencil button of a row
+  renames it, and an empty name brings the derived one back. The names are kept per provider and model ID in the plugin's
+  storage in Orca, not in `provider-routes.json` or the Claude Code settings, and they go when you remove the provider.
+  The model picker of Claude Code (`/model`) keeps the label written when you pinned the model.
 - **Haiku route**: the local model that answers the requests Claude Code makes to its small Haiku model.
 
 ## Development
