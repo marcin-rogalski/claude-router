@@ -1,4 +1,3 @@
-import { findHaikuModel, getOrcaProfileDatabasePath } from "./haiku-model.mjs";
 import { getModelNames, saveModelNames } from "./model-name-store.mjs";
 import { getModelName, removeProviderModelNames, setModelName } from "./model-names.mjs";
 import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
@@ -26,7 +25,7 @@ function getApiKeySource(provider) {
 	return getProviderKind(provider.kind).apiKeySource === "omlx-settings" ? "omlx" : "none";
 }
 
-async function getModelsConfig(orca, paths, homeDir, router) {
+async function getModelsConfig(orca, paths, router) {
 	const routes = getProviderRoutes(paths);
 	return {
 		providers: routes.providers.map((provider) => ({
@@ -41,7 +40,6 @@ async function getModelsConfig(orca, paths, homeDir, router) {
 		pinnedModels: listPinnedModels(paths),
 		modelNames: await getModelNames(orca),
 		haikuRoute: routes.haikuRoute ?? null,
-		orcaHaikuModel: (await findHaikuModel(getOrcaProfileDatabasePath(homeDir))) ?? null,
 		isRestartPending: router.isRestartPending(),
 	};
 }
@@ -57,7 +55,7 @@ async function fetchCatalog(provider, { homeDir, fetch, translate }) {
 
 export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router, language }) {
 	const { translate } = language;
-	const getConfig = () => getModelsConfig(orca, paths, homeDir, router);
+	const getConfig = () => getModelsConfig(orca, paths, router);
 	const handle = (name, handler) =>
 		orca.panels.handle(name, async (input, context) => {
 			try {
