@@ -68,5 +68,5 @@ test("the tooltip of a window past its reset and of old data reads in English", 
 	const item = createStatusBarItem(createWindow({}), nowMs - 20 * 60 * 1000, nowMs + 10 * 60 * 60 * 1000, "en-GB");
 	assert.match(item.tooltip, /^Window 5h reset at /);
 	assert.match(item.tooltip, /New data after the next Claude request in Orca\./);
-	assert.match(item.tooltip, /Data from .*, from the last request through claude-router\.$/);
+	assert.match(item.tooltip, /Data from .*, from the last request through Claude Router\.$/);
 });

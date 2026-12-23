@@ -230,7 +230,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	);
 	if (clock) await page.clock.install({ time: 0 });
 	await page.goto(`${panelOrigin}/`);
-	await page.getByRole("heading", { name: "Claude router" }).waitFor();
+	await page.getByRole("heading", { name: "Claude Router" }).waitFor();
 
 	return {
 		page,

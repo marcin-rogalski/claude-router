@@ -159,7 +159,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 
 	async function refreshHealth() {
 		const health = await fetchHealth(fetch);
-		await orca.host.call("statusBar.update", { id: "router-health", text: "router", ...createHealthItem(health, deployment, language.translate) });
+		await orca.host.call("statusBar.update", { id: "router-health", ...createHealthItem(health, deployment, language.translate) });
 		if (health.kind !== "unreachable") return;
 		try {
 			await startRouter(launchOptions);
