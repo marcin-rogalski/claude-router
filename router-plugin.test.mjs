@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mockHost, mountWorker, test } from "orca/testing";
-import { getOrcaProfileDatabasePath } from "./haiku-model.mjs";
 import { createLaunchAgentPlist } from "./launch-agent.mjs";
 import { getRouterPaths, startRouterPlugin } from "./router-plugin.mjs";
 import { runtimeFileNames } from "./runtime-files.mjs";
@@ -30,16 +28,6 @@ function createHome({ hasPlist = true, hasPreviousPlist = false, hasOmlx = true,
 		writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
 	}
 	return { homeDir, paths };
-}
-
-function saveOrcaHaikuModel(homeDir, model) {
-	const databasePath = getOrcaProfileDatabasePath(homeDir);
-	mkdirSync(dirname(databasePath), { recursive: true });
-	const database = new DatabaseSync(databasePath);
-	database.exec("CREATE TABLE profile_state_documents (domain TEXT PRIMARY KEY, payload TEXT)");
-	const settings = { agentDefaultEnv: { claude: { ANTHROPIC_DEFAULT_HAIKU_MODEL: model } } };
-	database.prepare("INSERT INTO profile_state_documents (domain, payload) VALUES (?, ?)").run("settings", JSON.stringify(settings));
-	database.close();
 }
 
 const connectionRefused = () => Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
@@ -208,10 +196,9 @@ function readRoutes(paths) {
 	return JSON.parse(readFileSync(paths.providerRoutesPath, "utf8"));
 }
 
-test("the model list names each provider's models, the pinned ones and the haiku model", async () => {
+test("the model list names each provider's models, the pinned ones and the haiku route", async () => {
 	const { homeDir, paths } = createHome();
 	writeFileSync(paths.claudeSettingsPath, JSON.stringify({ modelPicker: { options: [{ model: "Muse-Glimmer", label: "Glimmer" }] } }));
-	saveOrcaHaikuModel(homeDir, "Qwen4-35B-A3B-oQ6e-mtp");
 	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
 		const list = await worker.request("models.list");
 		assert.deepEqual(list.providers.map((provider) => [provider.id, provider.isDefault, provider.apiKeySource]), [["omlx", true, "omlx"]]);
@@ -219,10 +206,29 @@ test("the model list names each provider's models, the pinned ones and the haiku
 			{ id: "Qwen4-35B-A3B-oQ6e-mtp" },
 		]);
 		assert.deepEqual(list.pinnedModels.map((pinned) => [pinned.model, pinned.providerName]), [["Muse-Glimmer", "oMLX"]]);
-		assert.deepEqual([list.orcaHaikuModel, list.haikuRoute], ["Qwen4-35B-A3B-oQ6e-mtp", null]);
+		assert.equal(list.haikuRoute, null);
 		assert.equal(list.isRestartPending, true);
 		assert.equal(typeof list.refreshedAtMs, "number");
 	});
+});
+
+test("an unreadable Orca profile database does not reach the model list or the log", async () => {
+	const { homeDir } = createHome();
+	const profileDir = join(homeDir, "Library", "Application Support", "orca", "profiles", "local-default");
+	mkdirSync(profileDir, { recursive: true });
+	writeFileSync(join(profileDir, "profile-state.db"), "not a database");
+	const problems = [];
+	const originalError = console.error;
+	console.error = (message) => problems.push(message);
+	try {
+		await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
+			const list = await worker.request("models.list");
+			assert.equal("orcaHaikuModel" in list, false);
+		});
+	} finally {
+		console.error = originalError;
+	}
+	assert.deepEqual(problems, []);
 });
 
 test("a provider that does not answer is listed with its reason and the others still list models", async () => {

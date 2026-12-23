@@ -147,7 +147,6 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
 | `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), keeping its indentation and file mode, and only when something changes. |
 | `~/.omlx/settings.json` | Reads the oMLX API key from it. |
-| `~/Library/Application Support/orca/profiles/local-default/profile-state.db` | Reads, read-only, the Haiku model that Orca injects into Claude agents. |
 | `launchctl` | Runs `kickstart`, `bootstrap` and `bootout` for your own user's agent. |
 
 The router listens on `127.0.0.1:8098` only.
@@ -168,11 +167,6 @@ The router listens on `127.0.0.1:8098` only.
   it should not. A small local model is also less careful than Claude. Use the hook only when you accept that, and
   keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. For Claude models it gives no opinion.
 - `/usage` and `/tool-uses/<id>` on the router answer without authentication, on the loopback interface only.
-- **`profile-state.db` is Orca's internal file.** The plugin reads its table `profile_state_documents` to show the
-  Haiku model in the panel. Orca does not document that schema, so an Orca update can break this read. Nothing else
-  depends on it: the panel then shows no Orca Haiku model. When SQLite answers "unable to open database file"
-  (Orca is replacing or checkpointing the file), the plugin tries again after 150 ms and after 400 ms, and logs one line
-  only when the file stays unreadable. It never opens the file for writing.
 
 ## Glossary
 
