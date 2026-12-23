@@ -232,7 +232,7 @@ test("when Orca's language changes while the panel is open, the panel follows it
 		assert.equal(await page.getByRole("button", { name: /^Providerzy/ }).getAttribute("aria-expanded"), "false", "the collapsed section stays");
 		assert.equal(await page.locator("html").getAttribute("lang"), "pl");
 		assert.equal(await page.getByRole("tab", { name: "Providers" }).count(), 0);
-		assert.equal(await page.getByRole("heading", { name: "Claude router" }).count(), 1, "one panel, not two");
+		assert.equal(await page.getByRole("heading", { name: "Claude Router" }).count(), 1, "one panel, not two");
 		await eventually(() => assert.deepEqual(requests.filter((request) => request.name === "language.set").map((request) => request.input.locale), ["en-US", "pl-PL"]));
 	});
 });

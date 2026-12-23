@@ -1,4 +1,4 @@
-# claude-router
+# Claude Router
 
 An Orca plugin that runs a small local router between Claude Code and the API.
 Claude models still go to Anthropic. Models that do not start with `claude` go to a server on your
@@ -14,6 +14,19 @@ What it does:
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
   You register that hook yourself (see below).
 
+The status bar item is a single plug icon. Its colour is the state, and its tooltip says the same in words:
+green when the router answers, yellow when it runs but a provider does not answer or a restart is waiting,
+red when it does not answer.
+
+| State | Item |
+| --- | --- |
+| Working | ![Green plug, tooltip: Claude Router is running, answering: oMLX, Ollama.](docs/status-bar-success.png) |
+| Degraded | ![Yellow plug, tooltip: Claude Router is running, but LM Studio does not answer.](docs/status-bar-warning.png) |
+| Down | ![Red plug, tooltip: Claude Router does not answer.](docs/status-bar-danger.png) |
+
+These three images are drawn from the item's real tooltips and Orca's dark theme colours. They are not captures:
+`orca plugin shot --status-bar` needs the plugin installed and running.
+
 The interface (panel, status bar, messages) is in English or Polish, following the language of Orca. See
 [Language](#language).
 
@@ -25,6 +38,28 @@ The interface (panel, status bar, messages) is in English or Polish, following t
 - Claude Code, and at least one local server with an Anthropic-compatible `/v1/messages` endpoint.
 
 ## Install
+
+### From the marketplace
+
+1. In Orca, open Settings, then Plugins, and find Claude Router in the community catalog.
+2. Read the access it asks for, then approve it. The plugin runs code with your user account, so Orca shows what it
+   asks for before it starts.
+
+This plugin works on macOS only, because it runs the router under `launchd`.
+
+What it puts on your machine, so you know before you approve:
+
+- The router and the review hook, copied to `~/.local/share/claude-router`.
+- A launch agent, `~/Library/LaunchAgents/dev.claude-router.plist`, which starts the router at login and keeps it
+  running. The router listens on `127.0.0.1:8098` only.
+- A log, `~/Library/Logs/claude-router.log`.
+- Pins and renames you make in the panel are written to `~/.claude/settings.json` (the `modelPicker.options` list).
+
+Nothing else changes until you add a provider. [What the plugin touches on disk](#what-the-plugin-touches-on-disk)
+lists every path. Uninstalling the plugin does not stop the launch agent: run
+`launchctl bootout gui/$(id -u)/dev.claude-router` and delete the files above to remove it.
+
+### From the command line
 
 ```sh
 orca plugin install <path-to-this-folder>

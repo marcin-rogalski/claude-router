@@ -44,7 +44,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const refreshButton = createIconButton({ label: translate("panel.refresh"), icon: "refresh", onClick: () => void store.refreshByHand() });
 	const title = document.createElement("h1");
 	title.className = "ds-title router-title";
-	title.textContent = "Claude router";
+	title.textContent = "Claude Router";
 	const header = document.createElement("header");
 	header.className = "router-header";
 	header.append(title, refreshButton);

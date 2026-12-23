@@ -483,7 +483,7 @@ test("the status bar limits and catalog failures read in the reported language",
 		await worker.request("providers.add", ollamaInput);
 		const { catalogs } = await worker.request("models.list");
 		assert.match(catalogs.find((catalog) => catalog.providerId === "ollama").error, /Ollama does not answer at .*ECONNREFUSED/);
-		assert.match(host.callsOf("statusBar.update").filter((params) => params.id === "window-5h").at(-1).tooltip, /claude-router has not seen an Anthropic response/);
+		assert.match(host.callsOf("statusBar.update").filter((params) => params.id === "window-5h").at(-1).tooltip, /Claude Router has not seen an Anthropic response/);
 	});
 });
 
