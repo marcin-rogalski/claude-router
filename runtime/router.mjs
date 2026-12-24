@@ -13,11 +13,12 @@ import { createImageTools } from "./image-tools.mjs";
 import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
 import { parseJsonFile } from "./json-file.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
-import { routerPort } from "./router-port.mjs";
+import { providerHeader, routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
 	findLocalTarget,
 	findProviderApiKey,
+	getProvider,
 	isClaudeModel,
 	listRoutedProviders,
 	parseProviderRoutes,
@@ -61,9 +62,11 @@ function getProviderRoutes() {
 	return parseProviderRoutes(text, findSavedImageSettings());
 }
 
-function findTarget(model) {
+function findTarget(model, providerId) {
 	try {
-		return findLocalTarget(getProviderRoutes(), model);
+		const routes = getProviderRoutes();
+		if (providerId !== undefined && !isClaudeModel(model)) return { provider: getProvider(routes, providerId), model };
+		return findLocalTarget(routes, model);
 	} catch (error) {
 		if (!isClaudeModel(model)) throw error;
 		// Without readable routes Claude keeps working; only a Haiku route is lost until the file is mended.
@@ -133,9 +136,9 @@ function sendRouterError(response, status, message) {
 const toolUseRetentionMs = 6 * 60 * 60 * 1000;
 const localToolUsesById = new Map();
 
-function recordLocalToolUse(id, model) {
+function recordLocalToolUse(id, { provider, model }) {
 	const nowMs = Date.now();
-	localToolUsesById.set(id, { model, recordedAtMs: nowMs });
+	localToolUsesById.set(id, { model, providerId: provider.id, recordedAtMs: nowMs });
 	for (const [recordedId, toolUse] of localToolUsesById) {
 		if (nowMs - toolUse.recordedAtMs < toolUseRetentionMs) break;
 		localToolUsesById.delete(recordedId);
@@ -148,37 +151,41 @@ function listToolUseIdsFromEvent(event) {
 	return [];
 }
 
-const maxRecordedLineLength = 16 * 1024 * 1024;
+const maxRecordedTextLength = 16 * 1024 * 1024;
 
-function recordToolUsesInLine(line, model) {
-	const payload = line.startsWith("data:") ? line.slice(5) : line;
+function recordToolUsesInText(text, localTarget) {
+	const payload = text.startsWith("data:") ? text.slice(5) : text;
 	try {
-		for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, model);
+		for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, localTarget);
 	} catch {}
 }
 
-function createToolUseRecorder(model) {
+/** An event stream holds one JSON text per line; any other answer is one JSON text as a whole. */
+function recordToolUses(answer, localTarget) {
+	const isOneText = String(answer.headers["content-type"]).includes("application/json");
 	let parts = [];
-	let lineLength = 0;
+	let textLength = 0;
 	const append = (text) => {
-		lineLength += text.length;
+		textLength += text.length;
 		// A provider that never ends its line must not fill the memory.
-		if (lineLength > maxRecordedLineLength) parts = [];
+		if (textLength > maxRecordedTextLength) parts = [];
 		else parts.push(text);
 	};
-	const endLine = () => {
-		if (parts.length > 0) recordToolUsesInLine(parts.join(""), model);
+	const endText = () => {
+		if (parts.length > 0) recordToolUsesInText(parts.join(""), localTarget);
 		parts = [];
-		lineLength = 0;
+		textLength = 0;
 	};
-	return (chunk) => {
-		const [firstText, ...nextTexts] = chunk.toString("utf8").split("\n");
+	answer.on("data", (chunk) => {
+		const text = chunk.toString("utf8");
+		const [firstText, ...nextTexts] = isOneText ? [text] : text.split("\n");
 		append(firstText);
-		for (const text of nextTexts) {
-			endLine();
-			append(text);
+		for (const nextText of nextTexts) {
+			endText();
+			append(nextText);
 		}
-	};
+	});
+	answer.on("end", endText);
 }
 
 function createProviderRequestOptions(provider, path) {
@@ -214,7 +221,8 @@ function forwardRequest(request, response, originalBody, model) {
 	let body = originalBody;
 	let target = "anthropic";
 	let apiKey;
-	const localTarget = findTarget(model);
+	const localTarget = findTarget(model, headers[providerHeader]);
+	delete headers[providerHeader];
 	const isLocal = localTarget !== undefined;
 	if (isLocal) {
 		const { provider } = localTarget;
@@ -247,7 +255,7 @@ function forwardRequest(request, response, originalBody, model) {
 					sendErrorAnswer(response, upstreamResponse, apiKey).catch(sendUpstreamError);
 					return;
 				}
-				upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
+				recordToolUses(upstreamResponse, localTarget);
 			} else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
 			// An answer that breaks off closes the client's connection too, so the client does not wait for the rest.

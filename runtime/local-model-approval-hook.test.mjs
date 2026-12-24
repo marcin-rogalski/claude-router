@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,8 @@ async function runHook({ locale, isReviewing = true }) {
 	try {
 		const runtimeDir = mkdtempSync(join(tmpdir(), "hook-runtime-"));
 		saveChangedRuntimeFiles(sourceDir, runtimeDir);
-		writeFileSync(join(runtimeDir, "router-port.mjs"), `export const routerUrl = "http://127.0.0.1:${router.port}";\n`);
+		const routerPortPath = join(runtimeDir, "router-port.mjs");
+		writeFileSync(routerPortPath, readFileSync(routerPortPath, "utf8").replace("8098", String(router.port)));
 		if (locale !== undefined) writeFileSync(join(runtimeDir, "locale.txt"), locale);
 		const input = { permission_mode: "auto", tool_name: "Bash", tool_input: { command: "npm test" }, tool_use_id: "call_1", cwd: "/tmp/project" };
 		const child = execFile(process.execPath, [join(runtimeDir, "local-model-approval-hook.mjs")], {

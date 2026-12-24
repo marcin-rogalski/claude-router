@@ -1,3 +1,5 @@
+import { providerHeader } from "./router-port.mjs";
+
 const maxToolInputChars = 6000;
 // A review can queue behind an image; oMLX itself gives up after 300 s, and Node's fetch does too.
 const reviewTimeoutMs = 280 * 1000;
@@ -64,12 +66,12 @@ async function findLocalToolUse(input, { routerUrl, fetch }) {
 	return toolUse;
 }
 
-async function fetchVerdict(input, reviewModel, { routerUrl, fetch, translate }) {
+async function fetchVerdict(input, { model, providerId }, { routerUrl, fetch, translate }) {
 	const response = await fetch(`${routerUrl}/v1/messages`, {
 		method: "POST",
-		headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
+		headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(providerId && { [providerHeader]: providerId }) },
 		body: JSON.stringify({
-			model: reviewModel,
+			model,
 			max_tokens: 2048,
 			system: createReviewInstructions(translate),
 			messages: [{ role: "user", content: serialiseToolCall(input, translate) }],
@@ -87,7 +89,7 @@ export async function decideToolUse(input, options) {
 	try {
 		toolUse = await findLocalToolUse(input, options);
 		if (!toolUse) return undefined;
-		const verdict = await fetchVerdict(input, toolUse.model, options);
+		const verdict = await fetchVerdict(input, toolUse, options);
 		return createHookOutput(toolUse.model, verdict.decision, verdict.reason || verdict.decision);
 	} catch (error) {
 		return createHookOutput(
