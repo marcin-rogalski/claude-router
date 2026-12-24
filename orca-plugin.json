@@ -3,8 +3,8 @@
 	"execution": "trusted-worker",
 	"id": "claude-router",
 	"name": "Claude Router",
-	"version": "0.10.0",
-	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. Agents get MCP tools that generate images with a local model. The status bar shows router health and the Claude 5-hour and weekly limits.",
+	"version": "0.11.0",
+	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. It also makes images with a local model. Agents get MCP tools that generate images with a local model. The status bar shows router health and the Claude 5-hour and weekly limits.",
 	"author": {
 		"name": "Marcin Rogalski"
 	},
@@ -24,8 +24,14 @@
 			"theme": "dark"
 		},
 		{
+			"path": "assets/screenshots/images.png",
+			"alt": "The Images tab: a prompt, the finished image with its seed and time, and the recent images",
+			"caption": "Make images with a local model",
+			"theme": "dark"
+		},
+		{
 			"path": "assets/screenshots/providers.png",
-			"alt": "The Providers tab: oMLX as the default provider, Ollama working, LM Studio not answering",
+			"alt": "The Providers tab: oMLX as the default provider with its image settings, Ollama working, LM Studio not answering",
 			"caption": "See which provider answers",
 			"theme": "dark"
 		}

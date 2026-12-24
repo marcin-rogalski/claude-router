@@ -1,7 +1,5 @@
-import { homedir } from "node:os";
 import { createPreview, getImagesDir } from "./image-files.mjs";
 import { generateImage, listImageModels } from "./image-generation.mjs";
-import { findProviderApiKey } from "./providers.mjs";
 
 const createTextContent = (value) => ({ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) });
 
@@ -13,10 +11,8 @@ async function createImageContent(image) {
 	}
 }
 
-/** The MCP tools for images. Routes are read on every call, so a provider changed in the panel counts at once. */
-export function createImageTools({ getProviderRoutes }) {
-	const homeDir = homedir();
-	const createOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
+/** The MCP tools for images. `createOptions` runs on every call, so a provider changed in the panel counts at once. */
+export function createImageTools({ homeDir, createOptions }) {
 	return [
 		{
 			definition: {
@@ -27,7 +23,7 @@ export function createImageTools({ getProviderRoutes }) {
 				inputSchema: {
 					type: "object",
 					properties: {
-						prompt: { type: "string", description: "What the image shows." },
+						prompt: { type: "string", description: "What the image shows. Write it in English, also when the user writes in another language. Keep text that should be visible in the image in its original language." },
 						output_path: {
 							type: "string",
 							description: `Absolute path of the new file, ending in .png, .jpg or .webp. Missing folders are created. An existing file is never overwritten. Without a path the image is saved in ${getImagesDir(homeDir)}.`,

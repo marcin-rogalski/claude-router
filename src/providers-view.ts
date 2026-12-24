@@ -4,6 +4,7 @@ import { formatAddress, formatModelCount } from "./format.ts";
 import { createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
 import { getProviderRowKey, type PanelState } from "./panel-store.ts";
 import type { Provider, ProviderCatalog } from "./protocol.ts";
+import { createProviderDetails, type SetImageDefaults } from "./provider-images-view.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
 export type ProvidersViewActions = {
@@ -11,6 +12,7 @@ export type ProvidersViewActions = {
 	openEditProviderDialog(provider: Provider): void;
 	setDefaultProvider(provider: Provider): void;
 	requestProviderRemoval(provider: Provider): void;
+	setImageDefaults: SetImageDefaults;
 };
 
 export const addProviderFocusKey = { row: "providers-head", action: "add" };
@@ -22,6 +24,7 @@ function describeProviderFailure(provider: Provider, error: string, translate: T
 function createProviderStatusIcon(provider: Provider, catalog: ProviderCatalog | undefined, translate: Translate): HTMLElement {
 	if (!catalog) return createStatusIcon({ state: "pending", text: translate("providers.checking", { provider: provider.name }) });
 	if (!catalog.isReachable) return createStatusIcon({ state: "down", text: describeProviderFailure(provider, catalog.error, translate) });
+	if (catalog.chatModelsError !== undefined) return createStatusIcon({ state: "down", text: translate("providers.chatListFailed", { error: catalog.chatModelsError }) });
 	return createStatusIcon({ state: "ok", text: translate("providers.working", { provider: provider.name, models: formatModelCount(catalog.models.length, translate) }) });
 }
 
@@ -30,7 +33,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
 	if (provider.isDefault) info.push(createBadge({ text: translate("providers.default") }));
-	if (catalog?.isReachable) info.push(createMeta({ text: formatModelCount(catalog.models.length, translate) }));
+	if (catalog?.isReachable && catalog.chatModelsError === undefined) info.push(createMeta({ text: formatModelCount(catalog.models.length, translate) }));
 
 	const rowActions = [
 		setFocusKey(
@@ -69,6 +72,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	wrapper.append(row);
 	const rowError = state.rowErrors[rowKey];
 	if (rowError !== undefined) wrapper.append(createNote(rowError, "danger"));
+	if (catalog?.isReachable) wrapper.append(createProviderDetails(catalog, state, actions.setImageDefaults, translate));
 	return wrapper;
 }
 

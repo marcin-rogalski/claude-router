@@ -21,6 +21,14 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		removeProvider: (providerId) => ask("providers.remove", { providerId }),
 		setDefaultProvider: (providerId) => ask("providers.setDefault", { providerId }),
 		setHaikuRoute: (haikuRoute) => ask("haiku.set", haikuRoute ?? {}),
+		setImageDefaults: (imageDefaults) => ask("images.setDefaults", imageDefaults),
 		restartRouter: () => ask("router.restart"),
+		getImageJob: () => ask("images.getJob"),
+		startImageJob: (request) => ask("images.startJob", request),
+		cancelImageJob: () => ask("images.cancelJob"),
+		listRecentImages: () => ask("images.listRecent"),
+		findImagePreview: (path) => ask("images.findPreview", { path }),
+		showImageInFinder: (path) => ask("images.showInFinder", { path }),
+		copyImagePath: (path) => ask("images.copyPath", { path }),
 	};
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
+import { createLocalRequestCheck } from "./local-requests.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
 
 const waitingTool = { definition: { name: "wait", inputSchema: { type: "object" } } };
@@ -20,7 +21,7 @@ before(async () => {
 	server = http.createServer((request, response) => handleRequest(request, response));
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	port = server.address().port;
-	const handleRequest = createMcpEndpoint({ serverInfo: { name: "test", version: "1" }, tools: [waitingTool], port, progressIntervalMs: 20 });
+	const handleRequest = createMcpEndpoint({ serverInfo: { name: "test", version: "1" }, tools: [waitingTool], ...createLocalRequestCheck(port), progressIntervalMs: 20 });
 });
 
 after(() => server.close());

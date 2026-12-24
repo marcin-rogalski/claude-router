@@ -4,7 +4,11 @@ import https from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { generateImage } from "./image-generation.mjs";
+import { createImageJob } from "./image-job.mjs";
+import { createImageJobEndpoint } from "./image-job-endpoint.mjs";
 import { createImageTools } from "./image-tools.mjs";
+import { createLocalRequestCheck } from "./local-requests.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
 import { routerPort } from "./router-port.mjs";
 import {
@@ -222,16 +226,37 @@ async function sendHealth(response) {
 	response.end(JSON.stringify({ isHealthy, hasProviders, message, router: { port: listenPort }, providers }));
 }
 
+const { hasNoForeignOrigin, isFromThisMac } = createLocalRequestCheck(listenPort);
+const ownAddressPattern = /^\/(health|usage|tool-uses\/.*)$/;
+const homeDir = homedir();
+const createImageOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
+
+const handleImageJobRequest = createImageJobEndpoint({
+	imageJob: createImageJob({ generate: (request, { signal }) => generateImage(request, { ...createImageOptions(), signal }) }),
+	isFromThisMac,
+});
+
 const handleMcpRequest = createMcpEndpoint({
 	serverInfo: { name: "claude-router", title: "Claude Router", version: "1.0.0" },
 	instructions: "Generates images with a model on the user's own machine.",
-	tools: createImageTools({ getProviderRoutes }),
-	port: listenPort,
+	tools: createImageTools({ homeDir, createOptions: createImageOptions }),
+	isFromThisMac,
 });
 
 const server = http.createServer((request, response) => {
 	if (request.url === "/mcp") {
 		handleMcpRequest(request, response);
+		return;
+	}
+	if (request.url === "/images/job") {
+		handleImageJobRequest(request, response);
+		return;
+	}
+	// A container reaches the router under another host name, so a forwarded request is judged by its Origin alone.
+	const isAllowed = ownAddressPattern.test(request.url) ? isFromThisMac(request) : hasNoForeignOrigin(request);
+	if (!isAllowed) {
+		request.resume();
+		sendRouterError(response, 403, "web pages may not use this address");
 		return;
 	}
 	if (request.method === "GET" && request.url === "/health") {

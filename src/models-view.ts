@@ -104,6 +104,7 @@ function describePinnedProblem(
 	if (!catalog) return undefined;
 	const providerName = providers.find((provider) => provider.id === pinned.providerId)?.name ?? translate("models.providerFallbackName");
 	if (!catalog.isReachable) return describeUnreachableProvider(providerName, catalog.error, translate);
+	if (catalog.chatModelsError !== undefined) return translate("providers.chatListFailed", { error: catalog.chatModelsError });
 	return catalog.models.some((model) => model.id === pinned.model) ? undefined : translate("models.providerLostModel", { provider: providerName });
 }
 
@@ -111,8 +112,10 @@ function describeUnreachableProvider(providerName: string, error: string, transl
 	return translate("models.providerUnreachable", { error, provider: providerName });
 }
 
-function createUnreachableStatusIcon(provider: Provider, catalog: Extract<ProviderCatalog, { isReachable: false }>, translate: Translate): HTMLElement {
-	return createStatusIcon({ state: "down", text: describeUnreachableProvider(provider.name, catalog.error, translate), tooltipAlign: "end" });
+function findChatListFailure(provider: Provider, catalog: ProviderCatalog, translate: Translate): { summary: string; text: string } | undefined {
+	if (!catalog.isReachable) return { summary: translate("models.notResponding"), text: describeUnreachableProvider(provider.name, catalog.error, translate) };
+	if (catalog.chatModelsError === undefined) return undefined;
+	return { summary: translate("models.chatListFailed"), text: translate("providers.chatListFailed", { error: catalog.chatModelsError }) };
 }
 
 function createSpacedHint(text: string): HTMLElement {
@@ -153,7 +156,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			isPinned: true,
 			catalogModel: catalog?.models.find((model) => model.id === pinned.model),
 			problem: describePinnedProblem(pinned, config.providers, catalog, translate),
-			canRouteHaiku: catalog?.isReachable === true,
+			canRouteHaiku: catalog?.isReachable === true && catalog.chatModelsError === undefined,
 		});
 	});
 
@@ -162,13 +165,14 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 		const catalog = catalogsByProviderId.get(provider.id);
 		if (!catalog) continue;
 		const sectionId = `provider:${provider.id}`;
-		if (!catalog.isReachable) {
+		const failure = findChatListFailure(provider, catalog, translate);
+		if (failure) {
 			availableElements.push(
 				createRememberedSection(sections, {
 					sectionId,
 					title: provider.name,
-					meta: translate("models.notResponding"),
-					actions: [createUnreachableStatusIcon(provider, catalog, translate)],
+					meta: failure.summary,
+					actions: [createStatusIcon({ state: "down", text: failure.text, tooltipAlign: "end" })],
 					content: [createHint({ text: translate("models.pinnedStay") })],
 				}),
 			);

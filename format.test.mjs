@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "orca/testing";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
-import { formatAddress, formatModelCount, formatModelSize } from "./src/format.ts";
+import { formatAddress, formatImageName, formatModelCount, formatModelSize } from "./src/format.ts";
 
 test("sizes are in decimal gigabytes, rounded from 10 GB up, with the decimal mark of the language", () => {
 	assert.equal(formatModelSize(51_000_000_000, "pl-PL"), "51 GB");
@@ -20,4 +20,9 @@ test("model counts follow the plural forms of the language", () => {
 test("an address loses its http scheme and trailing slash", () => {
 	assert.equal(formatAddress("http://127.0.0.1:8099/"), "127.0.0.1:8099");
 	assert.equal(formatAddress("https://models.example/v1"), "https://models.example/v1");
+});
+
+test("an image is named by the prompt in its file name, and a file named by a person keeps that name", () => {
+	assert.equal(formatImageName("2026-01-02-030405-rudy-lis-czyta-mapę.png"), "rudy lis czyta mapę");
+	assert.equal(formatImageName("logo-v1.2-final.png"), "logo-v1.2-final");
 });

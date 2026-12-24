@@ -52,7 +52,7 @@ test("the models tab reads in English, with English plurals and decimal marks", 
 		await rowOf(page, muse).waitFor();
 		assert.equal(await page.locator("html").getAttribute("lang"), "en");
 		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Pinned3 models", "oMLX2 models", "Ollama1 model", "LM Studionot responding"]);
-		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Models", "Providers"]);
+		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Models", "Images", "Providers"]);
 		assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
 		const subtitleOf = (title) => rowOf(page, title).locator(".ds-list-row__text .ds-meta").innerText();
 		assert.equal(await subtitleOf(qwen), "oMLX · 51 GB");
@@ -78,6 +78,28 @@ test("the providers tab, its tooltips and its notes read in English", async () =
 		assert.match(await rowOf(page, "Ollama").getByRole("img").getAttribute("aria-label"), /^Ollama does not answer at .*ECONNREFUSED.*\. Start Ollama or fix its address: remove it and add it again\.$/);
 		assert.equal(await page.getByRole("button", { name: "Add provider" }).count(), 1);
 		await assertPageHasNoPolish(page, "the providers tab");
+	});
+});
+
+test("the images tab, its image settings and its failure read in English", async () => {
+	const imageModel = "Tiny-Painter-1.0-4bit";
+	const generateImage = async () => {
+		throw new Error("out of memory");
+	};
+	const scenario = { locale: "en-US", imageModelIds: [imageModel], imageDefaults: { providerId: "omlx", model: imageModel, steps: 12 }, generateImage };
+	await runWithPanel(scenario, {}, async ({ page }) => {
+		await page.getByRole("tab", { name: "Images" }).click();
+		await page.getByText("No images yet.").waitFor();
+		await page.getByLabel("Seed").fill("x");
+		await assertPageHasNoPolish(page, "the images tab");
+		await page.getByLabel("Seed").fill("");
+		await page.getByLabel("What the image shows").fill("A red fox");
+		await page.getByRole("button", { name: "Generate image" }).click();
+		await page.getByText(/out of memory/).waitFor();
+		await assertPageHasNoPolish(page, "the images tab after a failure");
+		await page.getByRole("tab", { name: "Providers" }).click();
+		await page.getByLabel("Steps").waitFor();
+		await assertPageHasNoPolish(page, "the image settings");
 	});
 });
 
@@ -185,11 +207,11 @@ test("a panel without a provider says so in English", async () => {
 });
 
 for (const [locale, language, tabNames] of [
-	["pl", "pl", ["Modele", "Providerzy"]],
-	["pl-PL", "pl", ["Modele", "Providerzy"]],
-	["en-GB", "en", ["Models", "Providers"]],
-	["de-DE", "en", ["Models", "Providers"]],
-	["ja", "en", ["Models", "Providers"]],
+	["pl", "pl", ["Modele", "Obrazy", "Providerzy"]],
+	["pl-PL", "pl", ["Modele", "Obrazy", "Providerzy"]],
+	["en-GB", "en", ["Models", "Images", "Providers"]],
+	["de-DE", "en", ["Models", "Images", "Providers"]],
+	["ja", "en", ["Models", "Images", "Providers"]],
 ]) {
 	test(`Orca's language ${locale} gives the ${language === "pl" ? "Polish" : "English"} panel`, async () => {
 		await runWithPanel({ locale }, {}, async ({ page }) => {

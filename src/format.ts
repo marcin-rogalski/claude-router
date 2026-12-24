@@ -18,3 +18,10 @@ export function formatAddress(baseUrl: string): string {
 export function getErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
+
+/** Turns `2026-01-31-120000-red-fox.png`, the router's own file name, into `red fox`; any other name loses its extension only. */
+export function formatImageName(fileName: string): string {
+	const nameWithoutExtension = fileName.replace(/\.[^.]+$/, "");
+	const slug = nameWithoutExtension.match(/^\d{4}-\d{2}-\d{2}-\d{6}-(.+)$/)?.[1];
+	return slug === undefined ? nameWithoutExtension : slug.replaceAll("-", " ");
+}
