@@ -149,7 +149,8 @@ To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/tra
 
 Write what the image shows, choose a size, and press Generate. An empty seed means a random one. The image is saved in
 `~/Pictures/claude-router`, and the tab shows it with its seed and time. New version repeats the prompt with a new seed.
-Below are the nine newest images of that folder, including those that agents made there.
+A description in English usually works better, because a model can misunderstand another language. The panel sends what you
+wrote and translates nothing. Below are the nine newest images of that folder, including those that agents made there.
 
 - **The router makes the image, not the panel.** You can close the panel or change the tab. When you come back, the image is
   still running or ready. The router keeps one image job at a time in memory, so a restart of the router loses a running image.
@@ -173,7 +174,7 @@ already running gets the tools after a restart.
 
 | Input | Meaning |
 | --- | --- |
-| `prompt` | What the image shows. The only required input. |
+| `prompt` | What the image shows. The only required input. The tool asks the agent to write it in English and to keep text that should be visible in the image in its original language. |
 | `output_path` | Absolute path ending in `.png`, `.jpg`, `.jpeg` or `.webp`. Missing folders are created. Without it the image goes to `~/Pictures/claude-router/<date>-<time>-<prompt>.png`. |
 | `size` | For example `1024x1024`. The model decides which sizes it takes. |
 | `steps`, `seed` | Without a seed the router picks one and returns it, so the image can be made again. |

@@ -91,6 +91,9 @@ test("the handshake names the server and lists both tools", async () => {
 	assert.equal((await postMessage({ method: "notifications/initialized" })).status, 202);
 	const { tools } = (await (await postMessage({ id: 1, method: "tools/list" })).json()).result;
 	assert.deepEqual(tools.map((tool) => tool.name), ["generate_image", "list_image_models"]);
+	const { description } = tools[0].inputSchema.properties.prompt;
+	assert.match(description, /in English/);
+	assert.match(description, /text .*visible in the image .*original language/i);
 });
 
 test("an image is saved at the given path and comes back with its details and a preview", async () => {

@@ -60,7 +60,8 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	const formatCount = (count: number) => count.toLocaleString(locale);
 
 	const promptInput = createTextArea({ placeholder: translate("images.promptPlaceholder"), rows: 3, onInput: syncForm });
-	const promptField = createField({ label: translate("images.prompt"), control: promptInput });
+	const promptField = createField({ label: translate("images.prompt"), control: promptInput, hint: translate("images.promptHint") });
+	const promptHintId = promptInput.getAttribute("aria-describedby")!;
 	const sizeSelect = createImageSizeSelect(undefined, translate, () => (isSizeChosen = true));
 	const seedInput = createInput({ placeholder: translate("images.seedRandom"), onInput: syncForm });
 	seedInput.inputMode = "numeric";
@@ -110,13 +111,11 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		if (formError.textContent !== (error?.text ?? "")) formError.textContent = error?.text ?? "";
 		for (const control of [promptInput, seedInput]) {
 			const isInvalid = error?.control === control;
-			if (isInvalid) {
-				control.setAttribute("aria-invalid", "true");
-				control.setAttribute("aria-describedby", formError.id);
-			} else {
-				control.removeAttribute("aria-invalid");
-				control.removeAttribute("aria-describedby");
-			}
+			const descriptionIds = [...(control === promptInput ? [promptHintId] : []), ...(isInvalid ? [formError.id] : [])];
+			if (isInvalid) control.setAttribute("aria-invalid", "true");
+			else control.removeAttribute("aria-invalid");
+			if (descriptionIds.length > 0) control.setAttribute("aria-describedby", descriptionIds.join(" "));
+			else control.removeAttribute("aria-describedby");
 		}
 	}
 

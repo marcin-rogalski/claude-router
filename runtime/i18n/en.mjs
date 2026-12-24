@@ -73,6 +73,7 @@ export const en = {
 
 	"images.prompt": "What the image shows",
 	"images.promptPlaceholder": "For example: a red fox reading a map, poster style",
+	"images.promptHint": "A description in English usually works better.",
 	"images.promptTooLong": "The description has {length} characters and the limit is {limit}. Shorten it.",
 	"images.size": "Size",
 	"images.sizeAuto": "Automatic",

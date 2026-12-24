@@ -516,6 +516,17 @@ test("choosing a default among two models unblocks the images tab", async () => 
 	});
 });
 
+test("the form says that a description in English usually works better", async () => {
+	await runOnImagesTab({}, {}, async ({ page }) => {
+		const [hintId] = (await promptOf(page).getAttribute("aria-describedby")).split(" ");
+		assert.equal(await page.locator(`#${hintId}`).innerText(), "Opis po angielsku zwykle daje trafniejszy obraz.");
+		await buttonOf(page, "Generuj obraz").click();
+		assert.equal(await promptOf(page).getAttribute("aria-describedby"), `${hintId} images-form-error`, "an error joins the hint");
+		await promptOf(page).fill("Pies");
+		assert.equal(await promptOf(page).getAttribute("aria-describedby"), hintId);
+	});
+});
+
 test("an automatic size is offered only when no default size would replace it", async () => {
 	const listSizes = (page) => page.getByLabel("Rozmiar").locator("option").allTextContents();
 	await runOnImagesTab({}, {}, async ({ page }) => {

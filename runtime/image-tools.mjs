@@ -23,7 +23,7 @@ export function createImageTools({ homeDir, createOptions }) {
 				inputSchema: {
 					type: "object",
 					properties: {
-						prompt: { type: "string", description: "What the image shows." },
+						prompt: { type: "string", description: "What the image shows. Write it in English, also when the user writes in another language. Keep text that should be visible in the image in its original language." },
 						output_path: {
 							type: "string",
 							description: `Absolute path of the new file, ending in .png, .jpg or .webp. Missing folders are created. An existing file is never overwritten. Without a path the image is saved in ${getImagesDir(homeDir)}.`,

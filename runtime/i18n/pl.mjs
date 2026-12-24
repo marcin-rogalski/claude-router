@@ -71,7 +71,8 @@ export const pl = {
 	"providers.noImages": "Ten provider nie generuje obrazów.",
 
 	"images.prompt": "Opis obrazu",
-	"images.promptPlaceholder": "Na przykład: rudy lis czyta mapę, styl plakatu",
+	"images.promptPlaceholder": "Na przykład: a red fox reading a map, poster style",
+	"images.promptHint": "Opis po angielsku zwykle daje trafniejszy obraz.",
 	"images.promptTooLong": "Opis ma {length} znaków, a limit to {limit}. Skróć go.",
 	"images.size": "Rozmiar",
 	"images.sizeAuto": "Automatyczny",
