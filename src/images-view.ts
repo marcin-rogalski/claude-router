@@ -11,11 +11,11 @@ import { createElement, createNote, createNoteWithButton, getFocusedKey, restore
 import type { PanelState } from "./panel-store.ts";
 import { calculateEnlargement, type DrawingLimits } from "../runtime/image-size.mjs";
 import type { GeneratedImage, ImageDetails, ImageJob, ImageModelRef, ImageRequest, ImageTiming, RouterConfig } from "./protocol.ts";
+import { doubleClickMs } from "./row-lock.ts";
 
 // A request from the panel to its worker holds at most 64 KiB, and a character takes up to 3 bytes.
 const maxPromptLength = 10_000;
 const maxSeed = 2 ** 31 - 1;
-const doubleClickMs = 500;
 // An image queues behind other answers for a few seconds without that being worth a word.
 const longWaitRatio = 1.5;
 const longWaitMarginSeconds = 10;

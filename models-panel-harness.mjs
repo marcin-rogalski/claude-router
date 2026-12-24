@@ -201,6 +201,17 @@ function installFrameStub() {
  * Opens the built panel in Chromium under Orca's content security policy. Its requests go to the real
  * worker handlers on a temporary home, with every outside address answered from fixtures.
  */
+/** A double click on one spot of the screen, whatever lies under the pointer at the second click. */
+export async function pressTwice(page, button) {
+	await button.hover({ force: true });
+	const { x, y, width, height } = await button.boundingBox();
+	const centre = [x + width / 2, y + height / 2];
+	await page.mouse.click(...centre);
+	await page.waitForTimeout(120);
+	await page.mouse.click(...centre, { clickCount: 2 });
+	await page.waitForTimeout(600);
+}
+
 export async function openPanel(overrides = {}, { theme = "dark", clock = false, width = 340, height = 560 } = {}) {
 	const scenario = { ...defaultScenario, ...overrides };
 	const { homeDir, paths } = await createHome(scenario);

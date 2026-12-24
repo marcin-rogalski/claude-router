@@ -6,6 +6,7 @@ import { findImageSizeName, findSizeBeforeEnlarging, formatImageSize } from "./i
 import { createElement, createNote, getFocusedKey, restoreFocus, setFocusKey } from "./panel-elements.ts";
 import { getImageSizeRowKey, type PanelState, type PanelStore } from "./panel-store.ts";
 import type { NamedImageSize } from "./protocol.ts";
+import { createRowLock } from "./row-lock.ts";
 
 type SizeDialogOptions = { edited: NamedImageSize | undefined; save(imageSize: NamedImageSize): Promise<void>; onClose?(): void };
 
@@ -58,6 +59,7 @@ function openImageSizeDialog(translate: Translate, { edited, save, onClose }: Si
 /** Opens the owner's list of image sizes. Every change is saved at once. `limits` are those of the model chosen on the Images tab. */
 export function openImageSizesDialog(translate: Translate, store: PanelStore, limits: DrawingLimits | undefined, onClose: () => void): void {
 	const content = createElement("router-sizes");
+	const rowLock = createRowLock(content);
 
 	function createSizeRow(imageSize: NamedImageSize, { rowErrors, busyRowKeys, config }: PanelState): HTMLElement {
 		const { size } = imageSize;
@@ -132,7 +134,8 @@ export function openImageSizesDialog(translate: Translate, store: PanelStore, li
 		const state = store.getState();
 		if (!state.config) return;
 		const focused = getFocusedKey(content);
-		content.replaceChildren(createList({ rows: state.config.imageSettings.sizes.map((imageSize) => createSizeRow(imageSize, state)) }));
+		const list = createList({ rows: state.config.imageSettings.sizes.map((imageSize) => createSizeRow(imageSize, state)) });
+		rowLock.redraw(() => content.replaceChildren(list));
 		restoreFocus(content, focused);
 	}
 

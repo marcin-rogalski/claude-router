@@ -16,6 +16,7 @@ import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } f
 import type { ImageModelRef, Provider } from "./protocol.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
 import { startRefreshSchedule } from "./refresh-schedule.ts";
+import { createRowLock } from "./row-lock.ts";
 import { createSectionMemory } from "./section-memory.ts";
 import { createRestartNotice } from "./restart-notice.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
@@ -97,6 +98,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 
 	const content = document.createElement("main");
 	content.className = "router-content";
+	const rowLock = createRowLock(content);
 	const panel = document.createElement("div");
 	panel.className = "router-panel";
 	panel.append(header, tabsBar, content);
@@ -163,7 +165,11 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 					description: translate("removal.description", { models: pinnedModels.join(", ") }),
 					confirmLabel: translate("removal.confirm"),
 				},
-				() => void store.removeProvider(provider.id, provider.name),
+				() => {
+					// The dialog closes at once, and the second click of a double click would press what lies under it.
+					rowLock.lock();
+					void store.removeProvider(provider.id, provider.name);
+				},
 				() => restoreFocus(content, { row: `provider:${provider.id}`, action: "remove" }),
 			);
 		},
@@ -195,6 +201,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	}
 
 	let lastDrawnKey = "";
+	let lastDrawnTab: PanelTab | undefined;
 	function draw() {
 		const state = store.getState();
 		refreshButton.disabled = state.isRefreshing;
@@ -210,7 +217,10 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const body = createBody(state);
 		const loading = !state.config && state.loadError === null ? [createNote(translate("panel.loading"))] : [];
 		const drawn = [...(loadError ? [loadError] : []), ...loading, ...body];
-		replaceChildrenInPlace(content, drawn);
+		const replaceContent = () => replaceChildrenInPlace(content, drawn);
+		if (state.tab === lastDrawnTab) rowLock.redraw(replaceContent);
+		else replaceContent();
+		lastDrawnTab = state.tab;
 		restoreFocus(content, focused);
 	}
 	store.subscribe(draw);

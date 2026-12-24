@@ -193,13 +193,13 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 	const elements: HTMLElement[] = [];
 	if (haikuRoute && !isHaikuShown) {
 		const rowKey = haikuNoteKey;
-		elements.push(
-			createNoteWithButton(
-				translate("models.haikuUnlisted", { model: describeModel(getModelName(config.modelNames, haikuRoute.providerId, haikuRoute.model), haikuRoute.model) }),
-				translate("models.restoreHaikuButton"),
-				() => actions.restoreHaikuToAnthropic(rowKey),
-			),
+		const note = createNoteWithButton(
+			translate("models.haikuUnlisted", { model: describeModel(getModelName(config.modelNames, haikuRoute.providerId, haikuRoute.model), haikuRoute.model) }),
+			translate("models.restoreHaikuButton"),
+			() => actions.restoreHaikuToAnthropic(rowKey),
 		);
+		setFocusKey(note.querySelector("button")!, rowKey, "haiku");
+		elements.push(note);
 		const error = createRowError(state, rowKey);
 		if (error) elements.push(error);
 	}

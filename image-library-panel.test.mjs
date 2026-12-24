@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node
 import { join } from "node:path";
 import { after } from "node:test";
 import { test } from "orca/testing";
-import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.mjs";
+import { closeBrowser, eventually, pressTwice, runWithPanel } from "./models-panel-harness.mjs";
 import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
@@ -236,6 +236,23 @@ async function pressRowAction(container, title, label) {
 	await row.getByRole("button", { name: label, exact: true }).click();
 }
 
+test("a double click on Remove takes one size away, also with the keyboard, and a later click works again", async () => {
+	await runOnImagesTab({}, {}, async ({ page, paths }) => {
+		const dialog = await openSizes(page);
+		const listSizes = () => getSettings(paths).sizes.map(({ size }) => size);
+		await pressTwice(page, buttonOf(dialog, "Usuń 2K"));
+		assert.deepEqual(listSizes(), ["1920x1080", "3840x2160", "1024x1024", "1080x1920"]);
+		await buttonOf(dialog, "Usuń 4K").focus();
+		await page.keyboard.press("Enter");
+		await eventually(async () => assert.equal(await getFocusedLabel(page), "Usuń Kwadrat"));
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(600);
+		assert.deepEqual(listSizes(), ["1920x1080", "1024x1024", "1080x1920"]);
+		await page.keyboard.press("Enter");
+		await eventually(() => assert.deepEqual(listSizes(), ["1920x1080", "1080x1920"]));
+	});
+});
+
 const sectionOf = (page) => page.locator(".ds-section", { has: page.getByRole("button", { name: /^Modele obrazów/ }) });
 
 test("image models of all providers have their own section, where one is pinned, made the default and unpinned", async () => {
@@ -255,6 +272,19 @@ test("image models of all providers have their own section, where one is pinned,
 		await pressRowAction(section, "Big Sketcher 2", "Odepnij");
 		await eventually(() => assert.deepEqual(getSettings(paths).defaultModel, painter));
 		assert.equal(readFileSync(paths.claudeSettingsPath, "utf8"), before, "image models never enter the Claude Code model picker");
+	});
+});
+
+test("a double click on Unpin or Pin changes one image model", async () => {
+	const models = ["Alpha-1", "Beta-1", "Gamma-1", "Delta-1"].map((model) => ({ providerId: "omlx", model }));
+	const imageSettings = { pinnedModels: models.slice(0, 3), defaultModel: models[0] };
+	await runWithPanel({ imageModelIds: models.map(({ model }) => model), imageSettings }, {}, async ({ page, paths }) => {
+		const listPinned = () => getSettings(paths).pinnedModels.map(({ model }) => model);
+		const buttonIn = (title, name) => buttonOf(sectionOf(page).locator(".ds-list-row", { hasText: title }), name);
+		await pressTwice(page, buttonIn("Alpha", "Odepnij"));
+		assert.deepEqual(listPinned(), ["Beta-1", "Gamma-1"]);
+		await pressTwice(page, buttonIn("Alpha", "Przypnij"));
+		assert.deepEqual(listPinned(), ["Beta-1", "Gamma-1", "Alpha-1"]);
 	});
 });
 

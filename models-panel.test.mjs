@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { after } from "node:test";
 import { test } from "orca/testing";
-import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.mjs";
+import { closeBrowser, eventually, pressTwice, runWithPanel } from "./models-panel-harness.mjs";
 import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
@@ -246,6 +246,32 @@ test("pinning moves a model to the pinned list, and unpinning returns it", async
 		await pressRowAction(page, gemma, "Odepnij");
 		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.unpin", input: { model: "gemma4:31b" } }));
 		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes(gemma)));
+	});
+});
+
+test("a double click on Unpin or Pin changes one chat model", async () => {
+	await runWithPanel({}, {}, async (panel) => {
+		const { page } = panel;
+		const buttonIn = (title, name) => rowOf(page, title).getByRole("button", { name });
+		await pressTwice(page, buttonIn(qwen, "Odepnij"));
+		assert.deepEqual((await listTitlesBySection(page)).Przypięte, [nemo, gemma]);
+		assert.equal(countRequests(panel, "models.unpin"), 1);
+		await pressTwice(page, buttonIn(muse, "Przypnij"));
+		assert.equal(countRequests(panel, "models.pin"), 1);
+	});
+});
+
+test("a double click on Remove takes one provider away, with or without the question", async () => {
+	const providers = ["Ollama", "LM Studio", "Zapas", "Drugi zapas"].map((name, index) => ({ kind: "compatible", name, baseUrl: `http://127.0.0.1:${11434 + index}` }));
+	await runWithPanel({ providers, pinned: [{ providerId: "compatible", model: "gemma4:31b" }], haikuModel: undefined }, {}, async (panel) => {
+		const { page } = panel;
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressTwice(page, rowOf(page, "LM Studio").getByRole("button", { name: "Usuń LM Studio" }));
+		assert.equal(countRequests(panel, "providers.remove"), 1);
+		await pressRowAction(page, "Ollama", "Usuń Ollama");
+		await pressTwice(page, page.getByRole("dialog").getByRole("button", { name: "Usuń i odepnij" }));
+		assert.equal(countRequests(panel, "providers.remove"), 2);
+		assert.equal(await page.getByRole("dialog").count(), 0);
 	});
 });
 
