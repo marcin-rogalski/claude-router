@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { deleteFile, findFileText, saveFileAtomically } from "./file-store.mjs";
 
 const getMode = (path) => statSync(path).mode & 0o777;
@@ -24,24 +23,28 @@ test("a file saved with a mode has that mode even when the umask would have allo
 	assert.equal(getMode(path), 0o600);
 });
 
-test("the temporary file never shows the text under looser rights while a large text is being written", async () => {
+test("the temporary file never shows the text under looser rights, whichever step of the save is running", (t) => {
 	const folder = mkdtempSync(join(tmpdir(), "file-store-"));
-	const modulePath = fileURLToPath(new URL("./file-store.mjs", import.meta.url));
-	const script = `import { saveFileAtomically } from ${JSON.stringify(modulePath)}; process.umask(0); saveFileAtomically(process.argv[1], "x".repeat(96e6), { mode: 0o600 });`;
-	const child = spawn(process.execPath, ["--input-type=module", "-e", script, join(folder, "routes.json")], { stdio: "ignore" });
-	const isDone = new Promise((resolve) => child.on("exit", resolve));
-	let hasExited = false;
-	isDone.then(() => (hasExited = true));
-	const seenModes = new Set();
-	while (!hasExited) {
-		for (const name of readdirSync(folder).filter((entry) => entry.endsWith(".tmp"))) {
-			try {
-				seenModes.add(getMode(join(folder, name)));
-			} catch {}
-		}
-		await new Promise((resolve) => setImmediate(resolve));
+	const seenModes = [];
+	const recordTemporaryModes = () => {
+		for (const name of readdirSync(folder)) if (name.endsWith(".tmp")) seenModes.push(getMode(join(folder, name)));
+	};
+	for (const name of ["writeFileSync", "renameSync"]) {
+		const runStep = fs[name];
+		t.mock.method(fs, name, (...stepArguments) => {
+			recordTemporaryModes();
+			runStep(...stepArguments);
+			recordTemporaryModes();
+		});
 	}
-	assert.deepEqual([...seenModes], [0o600]);
+	syncBuiltinESMExports();
+	try {
+		withUmask(0o000, () => saveFileAtomically(join(folder, "routes.json"), "{}", { mode: 0o600 }));
+	} finally {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
+	assert.deepEqual(seenModes, [0o600, 0o600]);
 });
 
 test("a leftover temporary file with looser rights does not leak the new text", () => {
