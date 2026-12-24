@@ -5,6 +5,8 @@ import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export const imagesPerBatch = 24;
 const thumbnailsPerRequest = 12;
+// Orca refuses a request from the panel over 64 KiB.
+const pathsPerTrashRequest = 100;
 
 export type LibraryState = {
 	images: LibraryImage[] | null;
@@ -135,15 +137,19 @@ export function createLibraryStore(admin: RouterAdminPort, translate: Translate,
 		/** Resolves to whether every file went to the Trash. */
 		async moveToTrash(paths: string[]): Promise<boolean> {
 			change({ isMovingToTrash: true, trashError: null });
-			let remainingPaths = paths;
+			const movedPaths: string[] = [];
 			let trashError: string | null = null;
 			try {
-				({ remainingPaths } = await admin.moveImagesToTrash(paths));
-				if (remainingPaths.length > 0) trashError = translate("library.trashIncomplete", { count: remainingPaths.length });
+				for (let start = 0; start < paths.length; start += pathsPerTrashRequest) {
+					const requestedPaths = paths.slice(start, start + pathsPerTrashRequest);
+					const remainingPaths = new Set((await admin.moveImagesToTrash(requestedPaths)).remainingPaths);
+					movedPaths.push(...requestedPaths.filter((path) => !remainingPaths.has(path)));
+				}
+				const remainingCount = paths.length - movedPaths.length;
+				if (remainingCount > 0) trashError = translate("library.trashIncomplete", { count: remainingCount });
 			} catch (error) {
 				trashError = translate("library.trashFailed", { error: getErrorMessage(error) });
 			}
-			const movedPaths = paths.filter((path) => !remainingPaths.includes(path));
 			if (movedPaths.length > 0) onMovedToTrash(movedPaths);
 			await refresh();
 			change({ isMovingToTrash: false, trashError, ...(trashError === null && { isSelecting: false, selectedPaths: [] }) });

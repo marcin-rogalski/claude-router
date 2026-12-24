@@ -106,6 +106,36 @@ test("a file that stays is counted in the message and stays selected", async () 
 	assert.deepEqual([store.getState().trashError, store.getState().isSelecting, movedPaths], ["1 image could not be moved to the Trash.", true, ["/images/0.png"]]);
 });
 
+test("a large selection goes to the Trash in requests of at most 100 files", async () => {
+	const requests = [];
+	const { store, movedPaths } = createStore(0, {
+		async moveImagesToTrash(paths) {
+			requests.push(paths);
+			return { remainingPaths: paths.slice(0, 1) };
+		},
+	});
+	const paths = createImages(250).map(({ path }) => path);
+	assert.equal(await store.moveToTrash(paths), false);
+	assert.deepEqual(requests.map(({ length }) => length), [100, 100, 50]);
+	assert.deepEqual(requests.flat(), paths);
+	assert.equal(movedPaths.length, 247);
+	assert.equal(store.getState().trashError, "3 images could not be moved to the Trash.");
+});
+
+test("when a later request to the Trash fails, the files already moved still count as moved", async () => {
+	let count = 0;
+	const { store, movedPaths } = createStore(0, {
+		async moveImagesToTrash() {
+			count += 1;
+			if (count === 2) throw new Error("no answer");
+			return { remainingPaths: [] };
+		},
+	});
+	assert.equal(await store.moveToTrash(createImages(250).map(({ path }) => path)), false);
+	assert.deepEqual([count, movedPaths.length], [2, 100]);
+	assert.match(store.getState().trashError, /no answer/);
+});
+
 test("the usual time is the middle of the last five images of this model, size and steps", () => {
 	const request = { providerId: "omlx", model: "painter", size: "1920x1080", steps: 12 };
 	const timing = (seconds, changes) => ({ providerId: "omlx", model: "painter", drawnSize: "1920x1088", steps: 12, seconds, ...changes });
