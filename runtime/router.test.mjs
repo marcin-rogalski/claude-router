@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
-const sourceDir = fileURLToPath(new URL(".", import.meta.url));
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
 
 function startFakeProvider(name) {
@@ -30,15 +25,6 @@ function startFakeProvider(name) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, requests, port: server.address().port })));
 }
 
-function findFreePort() {
-	return new Promise((resolve) => {
-		const probe = http.createServer().listen(0, "127.0.0.1", () => {
-			const { port } = probe.address();
-			probe.close(() => resolve(port));
-		});
-	});
-}
-
 function sendRequest(port, { method = "POST", path = "/v1/messages", body } = {}) {
 	return new Promise((resolve, reject) => {
 		const request = http.request(
@@ -54,52 +40,31 @@ function sendRequest(port, { method = "POST", path = "/v1/messages", body } = {}
 	});
 }
 
-async function waitForRouter(port) {
-	for (let attempt = 0; attempt < 100; attempt += 1) {
-		try {
-			return await sendRequest(port, { method: "GET", path: "/usage" });
-		} catch {
-			await new Promise((resolve) => setTimeout(resolve, 50));
-		}
-	}
-	throw new Error("router did not start");
-}
-
 let omlx;
 let lmstudio;
+let router;
 let routerPort;
-let routerProcess;
-let runtimeDir;
 
-function saveRoutes(providerIdsByModel, lmstudioPort = lmstudio.port) {
+function createRoutes(providerIdsByModel, lmstudioPort = lmstudio.port) {
 	const providers = [
 		{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl: `http://127.0.0.1:${omlx.port}` },
 		{ id: "lmstudio", name: "LM Studio", kind: "lmstudio", baseUrl: `http://127.0.0.1:${lmstudioPort}` },
 		{ id: "keyed", name: "Keyed", kind: "compatible", baseUrl: `http://127.0.0.1:${lmstudio.port}`, apiKey: "own-provider-key" },
 	];
-	const routes = { providers, defaultProviderId: "omlx", providerIdsByModel, haikuRoute: { providerId: "lmstudio", model: "local-coder" } };
-	writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify(routes));
+	return { providers, defaultProviderId: "omlx", providerIdsByModel, haikuRoute: { providerId: "lmstudio", model: "local-coder" } };
 }
+
+const saveRoutes = (...routeArguments) => router.saveRoutes(createRoutes(...routeArguments));
 
 before(async () => {
 	omlx = await startFakeProvider("omlx");
 	lmstudio = await startFakeProvider("lmstudio");
-	const homeDir = mkdtempSync(join(tmpdir(), "router-test-home-"));
-	mkdirSync(join(homeDir, ".omlx"));
-	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: "omlx-test-key" } }));
-	runtimeDir = mkdtempSync(join(tmpdir(), "router-test-runtime-"));
-	for (const fileName of ["router.mjs", "providers.mjs", "router-port.mjs"]) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
-	saveRoutes({ "local-coder": "lmstudio" });
-	routerPort = await findFreePort();
-	routerProcess = spawn(process.execPath, [join(runtimeDir, "router.mjs")], {
-		env: { ...process.env, HOME: homeDir, CLAUDE_ROUTER_PORT: String(routerPort) },
-		stdio: "ignore",
-	});
-	await waitForRouter(routerPort);
+	router = await startTestRouter({ omlxApiKey: "omlx-test-key", routes: createRoutes({ "local-coder": "lmstudio" }) });
+	routerPort = router.port;
 });
 
 after(() => {
-	routerProcess?.kill();
+	router?.stop();
 	omlx?.server.close();
 	lmstudio?.server.close();
 });
@@ -160,7 +125,7 @@ test("health names every routed provider and fails when one is down", async () =
 });
 
 test("health says no provider is configured, and a local model gets a clear error", async () => {
-	writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify({ providers: [], providerIdsByModel: {} }));
+	router.saveRoutes({ providers: [], providerIdsByModel: {} });
 	const answer = await sendRequest(routerPort, { method: "GET", path: "/health" });
 	const health = JSON.parse(answer.body);
 	assert.equal(answer.status, 503);

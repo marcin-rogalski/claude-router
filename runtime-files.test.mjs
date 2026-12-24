@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
-import { runtimeFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
+import { routerFileNames, runtimeFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
+import { routerUrl } from "./runtime/router-port.mjs";
 
 function createSourceDir() {
 	const sourceDir = mkdtempSync(join(tmpdir(), "router-source-"));
@@ -45,4 +46,19 @@ test("files the plugin does not own stay untouched", () => {
 	writeFileSync(join(runtimeDir, "usage.json"), "{}");
 	saveChangedRuntimeFiles(sourceDir, runtimeDir);
 	assert.equal(readFileSync(join(runtimeDir, "usage.json"), "utf8"), "{}");
+});
+
+test("every module the router needs is deployed before the file that imports it", () => {
+	const listImports = (fileName) =>
+		[...readFileSync(new URL(`./runtime/${fileName}`, import.meta.url), "utf8").matchAll(/from "\.\/([^"]+)"/g)].map((match) => match[1]);
+	routerFileNames.forEach((fileName, index) => {
+		const deployedBefore = routerFileNames.slice(0, index);
+		for (const importedName of listImports(fileName)) assert.ok(deployedBefore.includes(importedName), `${fileName} imports ${importedName}`);
+	});
+	assert.equal(routerFileNames.at(-1), "router.mjs");
+});
+
+test("the manifest offers agents the MCP server at the router's address", () => {
+	const manifest = JSON.parse(readFileSync(new URL("./orca-plugin.json", import.meta.url), "utf8"));
+	assert.deepEqual(manifest.contributes.mcpServers, [{ name: "claude-router", url: `${routerUrl}/mcp` }]);
 });

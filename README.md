@@ -10,6 +10,8 @@ What it does:
 - Shows a panel that lists the models of every provider you add, pins them to the Claude Code model
   picker, picks the default provider and picks the model that answers Claude Haiku requests. Each model shows a
   short display name, which you can change.
+- Gives agents two MCP tools, `generate_image` and `list_image_models`, that make images with a local model. See
+  [Images for agents](#images-for-agents).
 - Shows router health and your Claude 5-hour and weekly limits in the Orca status bar.
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
   You register that hook yourself (see below).
@@ -33,7 +35,7 @@ The interface (panel, status bar, messages) is in English or Polish, following t
 ## Requirements
 
 - macOS. The router runs under `launchd`, so Linux and Windows are not supported.
-- Orca 1.4.248 or newer.
+- Orca 1.4.276 or newer, the first version that gives agents the MCP servers of a plugin.
 - Node 22.18 or newer (the `engines` field of this repository). The router runs under the Node of the launch agent, see "Node path" below.
 - Claude Code, and at least one local server with an Anthropic-compatible `/v1/messages` endpoint.
 
@@ -95,7 +97,7 @@ The plugin speaks English and Polish. Any other language of Orca gets English.
 - **The manifest** cannot be translated: Orca has no localised strings there. The command title, the setting and the
   first tooltip of the status bar items are in English. The worker replaces the status bar text and tooltip with
   translated ones as soon as it runs.
-- **The router's HTTP errors** and its log stay in English.
+- **The router's HTTP errors**, its log and the texts of its MCP tools stay in English.
 
 All texts live in `runtime/i18n/en.mjs` and `runtime/i18n/pl.mjs`, one flat list of keys per language. A test fails
 when a key is missing in one of them, or when a plural form or a `{placeholder}` differs. Plurals use `Intl.PluralRules`,
@@ -142,13 +144,61 @@ To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/tra
 4. **Add a provider.** On a Mac with `~/.omlx/settings.json` the panel starts with oMLX at `http://127.0.0.1:8099`.
    On any other Mac it starts with no provider and the status bar says so. Open the panel and add one.
 
+## Images for agents
+
+The router serves MCP at `http://127.0.0.1:8098/mcp`. The plugin declares that address, so Orca gives the server to the
+agents it starts. You see it in Orca under Settings, MCP servers, From plugins, and choose there which agents and
+workspaces get it. Orca asks you to approve the plugin again when an update adds or changes an MCP server. A session that was
+already running gets the tools after a restart.
+
+**`generate_image`** makes one image and saves it as a new file.
+
+| Input | Meaning |
+| --- | --- |
+| `prompt` | What the image shows. The only required input. |
+| `output_path` | Absolute path ending in `.png`, `.jpg`, `.jpeg` or `.webp`. Missing folders are created. Without it the image goes to `~/Pictures/claude-router/<date>-<time>-<prompt>.png`. |
+| `size` | For example `1024x1024`. The model decides which sizes it takes. |
+| `steps`, `seed` | Without a seed the router picks one and returns it, so the image can be made again. |
+| `model` | One of the models from `list_image_models`. |
+
+It returns the path, seed, model, provider, size, steps and seconds, and a JPEG preview of at most 512 pixels a side. It
+never overwrites a file: a path that exists is refused before the image is made.
+
+**`list_image_models`** lists the image models, the default one, and the providers that do not answer.
+
+**Which provider can do it.** The router asks every provider for `/v1/models`. A model counts as an image model when the
+provider reports `model_type` or `engine_type` as `image`, and it is offered when its `tasks` hold `generation` or are not
+given. The provider must serve `POST /v1/images/generations` with `b64_json`. Today that is an oMLX build with image
+support. The official oMLX, Ollama and LM Studio do not serve it. Image models are not in the panel's chat lists.
+
+**The default model.** When there is exactly one image model, it is the default. With more, the agent must name one until
+you choose. There is no panel for it yet, so add this to `~/.local/share/claude-router/provider-routes.json`, where
+`providerId` is the `id` of the provider in the same file. It works from the next call, without a restart:
+
+```json
+{ "imageDefaults": { "providerId": "omlx", "model": "<model ID>", "size": "1024x1024", "steps": 12 } }
+```
+
+`size` and `steps` are optional and apply to the default model only.
+
+**Long waits.** An image can queue for minutes while the provider answers other requests. The router starts its response
+at once and reports progress every 10 seconds, and it gives up after 15 minutes.
+
+- Claude Code ends an HTTP tool call after 5 minutes without progress, so the progress keeps the call open. After 2 minutes
+  it moves the call to the background and goes on working.
+- Codex has a fixed limit per call that progress does not extend: 60 seconds in its documentation, 300 in its source.
+  Raise `tool_timeout_sec` for this server if images time out.
+- When the client cancels or disconnects, the router closes its request to the provider. oMLX then drops an image that is
+  still queued. An image it has already started runs to its end, and nothing is saved.
+
 ## What the plugin touches on disk
 
 The plugin is a `trusted-worker`: it runs with your user account, not in a sandbox.
 
 | Path | What happens |
 | --- | --- |
-| `~/.local/share/claude-router/` | Writes the router, `providers.mjs`, `router-port.mjs`, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
+| `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
+| `~/Pictures/claude-router/` | The images of `generate_image` that got no `output_path`. With one, the router writes a new image file at that path. |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
 | `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, and writes only when something changes. |
@@ -172,6 +222,10 @@ The router listens on `127.0.0.1:8098` only.
   by someone else (a web page, a file, a command output), so a prompt-injected model can approve something
   it should not. A small local model is also less careful than Claude. Use the hook only when you accept that, and
   keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. For Claude models it gives no opinion.
+- **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
+  refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
+  rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one.
+  Provider keys are never returned, and the headers an agent sends never reach a provider.
 - `/usage` and `/tool-uses/<id>` on the router answer without authentication, on the loopback interface only.
 
 ## Glossary
@@ -198,6 +252,8 @@ The router listens on `127.0.0.1:8098` only.
   rewrite it. Claude Code watches its settings files, and its documentation says most edits reach a running session,
   but it does not say whether `modelPicker` is one of them. Open `/model` in a new session to see a changed label for
   sure.
+- **Image model**: a model the provider reports as an image model. It makes images and cannot chat.
+- **Image defaults**: the image model used when an agent names none, with its size and steps.
 - **Haiku route**: the local model that answers the requests Claude Code makes to its small Haiku model.
 
 ## Development

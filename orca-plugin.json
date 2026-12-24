@@ -3,13 +3,13 @@
 	"execution": "trusted-worker",
 	"id": "claude-router",
 	"name": "Claude Router",
-	"version": "0.9.1",
-	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. The status bar shows router health and the Claude 5-hour and weekly limits.",
+	"version": "0.10.0",
+	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. Agents get MCP tools that generate images with a local model. The status bar shows router health and the Claude 5-hour and weekly limits.",
 	"author": {
 		"name": "Marcin Rogalski"
 	},
 	"engines": {
-		"orca": ">=1.4.248"
+		"orca": ">=1.4.276"
 	},
 	"icon": "assets/icon.png",
 	"cover": {
@@ -46,6 +46,12 @@
 				"title": "Claude Router",
 				"icon": "plug",
 				"entry": "panel/index.html"
+			}
+		],
+		"mcpServers": [
+			{
+				"name": "claude-router",
+				"url": "http://127.0.0.1:8098/mcp"
 			}
 		],
 		"commands": [
