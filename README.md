@@ -228,8 +228,6 @@ at once and reports progress every 10 seconds, and it gives up after 15 minutes.
 
 - Claude Code ends an HTTP tool call after 5 minutes without progress, so the progress keeps the call open. After 2 minutes
   it moves the call to the background and goes on working.
-- Codex has a fixed limit per call that progress does not extend: 60 seconds in its documentation, 300 in its source. A Full
-  HD image can take longer than 60 seconds, so set a higher `tool_timeout_sec` for this server, for example 900.
 - When the client cancels or disconnects, the router closes its request to the provider. oMLX then drops an image that is
   still queued. An image it has already started runs to its end, and nothing is saved.
 
