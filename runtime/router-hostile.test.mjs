@@ -184,3 +184,13 @@ test("an image answer of 600 MB is refused", async () => {
 	const outputPath = join(mkdtempSync(join(tmpdir(), "router-hostile-")), "fox.png");
 	assert.match(await callTool("generate_image", { prompt: "a fox", output_path: outputPath, size: "512x512" }), /over 256 MB/);
 });
+
+for (const status of [301, 302, 303, 307, 308]) {
+	test(`a provider that redirects with ${status} gives 502, and its address does not reach the client`, async () => {
+		provider.answer = `HTTP/1.1 ${status} Moved\r\nlocation: http://elsewhere.invalid/\r\ncontent-length: 0\r\n\r\n`;
+		const { status: answeredStatus, headers, text } = await sendMessage("local");
+		assert.equal(answeredStatus, 502);
+		assert.equal(headers.location, undefined);
+		assert.match(text, new RegExp(`redirect.*HTTP ${status}`));
+	});
+}

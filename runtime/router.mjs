@@ -210,8 +210,13 @@ function forwardRequest(request, response, originalBody, model) {
 	const upstream = transport.request({ ...options, method: request.method, headers }, (upstreamResponse) => {
 		hasAnswer = true;
 		try {
-			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
-			else recordRateLimitHeaders(upstreamResponse.headers);
+			if (isLocal) {
+				// The client would follow with its own headers, the Anthropic credential among them.
+				if (upstreamResponse.statusCode >= 300 && upstreamResponse.statusCode < 400) {
+					throw new Error(`the provider answered with a redirect (HTTP ${upstreamResponse.statusCode}), and those are not followed`);
+				}
+				upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
+			} else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
 			// An answer that breaks off closes the client's connection too, so the client does not wait for the rest.
 			pipeline(upstreamResponse, response, () => {});
