@@ -14,24 +14,30 @@
 	"icon": "assets/icon.png",
 	"cover": {
 		"path": "assets/cover.png",
-		"alt": "The Claude Router panel with its Models and Providers tabs"
+		"alt": "The Claude Router panel with its Models and Images tabs"
 	},
 	"screenshots": [
 		{
 			"path": "assets/screenshots/models.png",
-			"alt": "The Models tab: pinned local models, then the models of each provider",
+			"alt": "The Models tab: pinned local models, the pinned image model with its steps, then the models of each provider",
 			"caption": "Pin local models to the Claude Code model picker",
 			"theme": "dark"
 		},
 		{
 			"path": "assets/screenshots/images.png",
-			"alt": "The Images tab: a prompt, the finished image with its seed and time, and the recent images",
+			"alt": "The Images tab: a prompt with its model, seed and size, and the finished image with its seed and time",
 			"caption": "Make images with a local model",
 			"theme": "dark"
 		},
 		{
+			"path": "assets/screenshots/library.png",
+			"alt": "The library on the Images tab with its search, and one image opened with its description, model, size, seed, steps and time",
+			"caption": "Find an image again and see how it was made",
+			"theme": "dark"
+		},
+		{
 			"path": "assets/screenshots/providers.png",
-			"alt": "The Providers tab: oMLX as the default provider with its image settings, Ollama working, LM Studio not answering",
+			"alt": "The Providers tab: oMLX as the default provider for chat and images, Ollama working, LM Studio not answering",
 			"caption": "See which provider answers",
 			"theme": "dark"
 		}
