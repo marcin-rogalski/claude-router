@@ -23,6 +23,7 @@ import {
 const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
 const providerRoutesPath = join(runtimeDir, "provider-routes.json");
+const imageSettingsPath = join(runtimeDir, "image-settings.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
 	"connection",
@@ -33,10 +34,20 @@ const hopByHopHeaders = new Set([
 	"host",
 ]);
 
+// Damaged image settings cost the images their defaults, never the chat its routes.
+function findSavedImageSettings() {
+	try {
+		return JSON.parse(readFileSync(imageSettingsPath, "utf8"));
+	} catch (error) {
+		if (error.code !== "ENOENT") console.error(`cannot read ${imageSettingsPath}: ${error.message}`);
+		return undefined;
+	}
+}
+
 // Read on every request so a model pinned in the plugin panel routes without a restart.
 function getProviderRoutes() {
 	try {
-		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"));
+		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"), findSavedImageSettings());
 	} catch (error) {
 		if (error.code !== "ENOENT") console.error(`cannot read ${providerRoutesPath}: ${error.message}`);
 		return createDefaultProviderRoutes(homedir());

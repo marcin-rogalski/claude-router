@@ -19,6 +19,7 @@ import {
 	parseProviderRoutes,
 	removeModelRoute,
 	removeProvider,
+	serialiseImageSettings,
 	serialiseProviderRoutes,
 	setDefaultProvider,
 	setHaikuRoute,
@@ -239,7 +240,7 @@ test("the image settings survive saving, and a provider's image models go with i
 	const pinned = { providerId: "ollama", model: "painter", steps: 12 };
 	const routes = createRoutesWithOllama();
 	const changed = { ...routes, imageSettings: { ...pinImageModel(routes.imageSettings, pinned), defaultSize: "1024x1024" } };
-	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(changed)).imageSettings, changed.imageSettings);
+	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(changed), JSON.parse(serialiseImageSettings(changed.imageSettings))).imageSettings, changed.imageSettings);
 	const { pinnedModels, defaultModel, defaultSize } = removeProvider(changed, "ollama").imageSettings;
 	assert.deepEqual([pinnedModels, defaultModel, defaultSize], [[], undefined, "1024x1024"]);
 });

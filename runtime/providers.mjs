@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createDefaultImageSettings, findValidImageSettings, unpinProviderImageModels } from "./image-settings.mjs";
+import { createDefaultImageSettings, findImageDefaults, findValidImageSettings, unpinProviderImageModels } from "./image-settings.mjs";
 import { ProviderError } from "./provider-error.mjs";
 
 export const providerKinds = [
@@ -39,7 +39,8 @@ function findValidHaikuRoute(haikuRoute, providers) {
 	return { providerId: haikuRoute.providerId, model: haikuRoute.model };
 }
 
-export function parseProviderRoutes(text) {
+/** `savedImageSettings` is the parsed content of the image settings file, undefined before the first save. */
+export function parseProviderRoutes(text, savedImageSettings) {
 	const parsed = JSON.parse(text);
 	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
 	const isDefaultKnown = providers.some((provider) => provider.id === parsed?.defaultProviderId);
@@ -47,14 +48,20 @@ export function parseProviderRoutes(text) {
 		providers,
 		defaultProviderId: isDefaultKnown ? parsed.defaultProviderId : providers[0]?.id,
 		providerIdsByModel: { ...parsed?.providerIdsByModel },
-		imageSettings: findValidImageSettings(parsed, providers),
+		imageSettings: findValidImageSettings({ saved: savedImageSettings, imageDefaults: parsed?.imageDefaults }, providers),
 	};
 	const haikuRoute = findValidHaikuRoute(parsed?.haikuRoute, providers);
 	return { ...routes, ...(haikuRoute && { haikuRoute }) };
 }
 
-export function serialiseProviderRoutes(routes) {
-	return `${JSON.stringify(routes, null, "\t")}\n`;
+const serialise = (value) => `${JSON.stringify(value, null, "\t")}\n`;
+
+export function serialiseProviderRoutes({ imageSettings, ...routes }) {
+	return serialise({ ...routes, imageDefaults: findImageDefaults(imageSettings) });
+}
+
+export function serialiseImageSettings(imageSettings) {
+	return serialise(imageSettings);
 }
 
 export function isClaudeModel(model) {

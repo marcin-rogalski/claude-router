@@ -239,7 +239,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 
 | Path | What happens |
 | --- | --- |
-| `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
+| `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` and `image-settings.json` (both mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
 | `~/Pictures/claude-router/` | The images of the Images tab, and those of `generate_image` that got no `output_path`. With one, the router writes a new image file at that path. The router writes how an image was made onto the file, as the extended attribute `dev.claude-router.image`. The panel reads this folder and moves an image to the macOS Trash when you confirm it. |
 | The system's temporary folder | A small JPEG preview of an image, and the image itself while `sips` fits it to its size. Both are removed at once. |
 | `open`, `pbcopy`, `osascript` | Show in Finder runs `open -R`. Copy path replaces the contents of the clipboard. Move to Trash runs `osascript`, which asks macOS to move the file. |

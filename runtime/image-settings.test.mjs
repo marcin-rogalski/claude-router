@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
 	addImageSize,
 	createDefaultImageSettings,
+	findImageDefaults,
 	findValidImageSettings,
 	pinImageModel,
 	removeImageSize,
@@ -32,15 +33,18 @@ test("the default model from before the update is pinned with its steps, and its
 	assert.deepEqual(findValidImageSettings({ imageDefaults: { providerId: "gone", model: "painter" } }, providers).pinnedModels, []);
 });
 
-test("saved settings win over the defaults from before the update, also when nothing is pinned any more", () => {
-	const settings = findValidImageSettings({ imageDefaults: painter, imageSettings: createDefaultImageSettings() }, providers);
-	assert.deepEqual(settings.pinnedModels, []);
+test("the defaults for 0.11.0 name a size that a model can draw, and nothing without a default model", () => {
+	const settings = pinImageModel(createDefaultImageSettings(), painter);
+	for (const [size, drawnSize] of [["1920x1080", "1920x1088"], ["3840x2160", "2048x1152"], ["1024x1024", "1024x1024"]]) {
+		assert.deepEqual(findImageDefaults(setDefaultImageSize(settings, size)), { ...painter, size: drawnSize });
+	}
+	assert.equal(findImageDefaults(createDefaultImageSettings()), undefined);
 });
 
 test("a damaged file gives settings that still hold together", () => {
-	const imageSettings = { pinnedModels: [null, painter, painter, { providerId: "gone", model: "x" }, { ...sketcher, steps: -1 }], defaultModel: { providerId: "gone", model: "x" }, sizes: [{ size: "big" }, { size: "10x10", name: " " }, null], defaultSize: "9x9" };
-	assert.deepEqual(findValidImageSettings({ imageSettings }, providers), { pinnedModels: [painter, sketcher], defaultModel: painter, sizes: [{ size: "10x10" }], defaultSize: "10x10" });
-	assert.deepEqual(listSizes(findValidImageSettings({ imageSettings: { sizes: [] } }, providers)), startingSizes);
+	const saved = { pinnedModels: [null, painter, painter, { providerId: "gone", model: "x" }, { ...sketcher, steps: -1 }], defaultModel: { providerId: "gone", model: "x" }, sizes: [{ size: "big" }, { size: "10x10", name: " " }, null], defaultSize: "9x9" };
+	assert.deepEqual(findValidImageSettings({ saved }, providers), { pinnedModels: [painter, sketcher], defaultModel: painter, sizes: [{ size: "10x10" }], defaultSize: "10x10" });
+	assert.deepEqual(listSizes(findValidImageSettings({ saved: { sizes: [] } }, providers)), startingSizes);
 });
 
 test("the first pinned model is the default, and unpinning the default passes it on", () => {

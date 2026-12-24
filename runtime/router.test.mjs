@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import http from "node:http";
 import { after, before, test } from "node:test";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
@@ -105,6 +106,15 @@ test("a route saved while the router runs applies to the next request", async ()
 	const countBefore = lmstudio.requests.length;
 	await sendRequest(routerPort, { body: { model: "late-model", messages: [] } });
 	assert.equal(lmstudio.requests.length, countBefore + 1);
+});
+
+test("damaged image settings do not touch the chat routes", async () => {
+	saveRoutes({ "local-coder": "lmstudio" });
+	writeFileSync(router.imageSettingsPath, "{ broken");
+	const countBefore = lmstudio.requests.length;
+	assert.equal((await sendRequest(routerPort, { body: { model: "local-coder", messages: [] } })).status, 200);
+	assert.equal(lmstudio.requests.length, countBefore + 1);
+	saveRoutes({ "local-coder": "lmstudio" });
 });
 
 test("a tool use from any local provider is recorded with its model", async () => {

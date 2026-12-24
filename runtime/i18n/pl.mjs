@@ -43,7 +43,7 @@ export const pl = {
 	"store.defaultFailed": "Nie udało się ustawić {name} jako domyślnego",
 	"store.removeFailed": "Nie udało się usunąć {name}",
 	"store.claudeSettingsHint": "Sprawdź prawa do zapisu w ~/.claude/settings.json i spróbuj ponownie.",
-	"store.routesFileHint": "Sprawdź prawa do zapisu w ~/.local/share/claude-router/provider-routes.json i spróbuj ponownie.",
+	"store.routesFileHint": "Sprawdź prawa do zapisu w folderze ~/.local/share/claude-router i spróbuj ponownie.",
 
 	"providers.section": "Providerzy",
 	"providers.add": "Dodaj providera",

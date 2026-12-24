@@ -10,20 +10,25 @@ import {
 	isClaudeModel,
 	parseProviderRoutes,
 	removeModelRoute,
+	serialiseImageSettings,
 	serialiseProviderRoutes,
 } from "./runtime/providers.mjs";
 
 const defaultIndent = "  ";
 // The routes file may hold provider API keys, and only the owner's router reads it.
-const providerRoutesMode = 0o600;
+const ownerOnlyMode = 0o600;
 
 export function getProviderRoutes(paths) {
 	const text = findFileText(paths.providerRoutesPath);
-	return text === undefined ? createDefaultProviderRoutes(paths.homeDir) : parseProviderRoutes(text);
+	if (text === undefined) return createDefaultProviderRoutes(paths.homeDir);
+	const imageSettingsText = findFileText(paths.imageSettingsPath);
+	return parseProviderRoutes(text, imageSettingsText === undefined ? undefined : JSON.parse(imageSettingsText));
 }
 
 export function saveProviderRoutes(paths, routes) {
-	saveFileAtomically(paths.providerRoutesPath, serialiseProviderRoutes(routes), { mode: providerRoutesMode });
+	saveFileAtomically(paths.providerRoutesPath, serialiseProviderRoutes(routes), { mode: ownerOnlyMode });
+	// The routes go first: read with older image settings, their default model still wins.
+	saveFileAtomically(paths.imageSettingsPath, serialiseImageSettings(routes.imageSettings), { mode: ownerOnlyMode });
 }
 
 export function getClaudeSettings(paths) {

@@ -560,7 +560,7 @@ test("an upgrade raises the timeout of the existing hook entry once and adds no 
 	await runWithRouterPlugin(homeDir, { host }, async () => assert.deepEqual(listHookTimeouts(), [90]));
 });
 
-test("image models and sizes are saved in the routes file, and the Claude Code model picker never sees them", async () => {
+test("image models and sizes are saved in a file of their own, and the Claude Code model picker never sees them", async () => {
 	const { homeDir, paths } = createHome();
 	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
 		const painter = { providerId: "omlx", model: "painter" };
@@ -568,7 +568,7 @@ test("image models and sizes are saved in the routes file, and the Claude Code m
 		await worker.request("imageModels.pin", painter);
 		const { imageSettings, pinnedModels } = await worker.request("imageModels.setSteps", { ...painter, steps: 12 });
 		assert.deepEqual([imageSettings.pinnedModels, imageSettings.defaultModel], [[{ ...painter, steps: 12 }], painter]);
-		assert.deepEqual(readRoutes(paths).imageSettings, imageSettings);
+		assert.deepEqual(JSON.parse(readFileSync(paths.imageSettingsPath, "utf8")), imageSettings);
 		assert.equal(pinnedModels.some(({ model }) => model === "painter"), false);
 		assert.equal(readFileSync(paths.claudeSettingsPath, "utf8"), before);
 		await worker.request("imageSizes.add", { name: "Baner", size: "1500x500" });

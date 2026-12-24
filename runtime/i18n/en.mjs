@@ -44,7 +44,7 @@ export const en = {
 	"store.defaultFailed": "Could not make {name} the default",
 	"store.removeFailed": "Could not remove {name}",
 	"store.claudeSettingsHint": "Check write permission for ~/.claude/settings.json and try again.",
-	"store.routesFileHint": "Check write permission for ~/.local/share/claude-router/provider-routes.json and try again.",
+	"store.routesFileHint": "Check write permission for the folder ~/.local/share/claude-router and try again.",
 
 	"providers.section": "Providers",
 	"providers.add": "Add provider",

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +35,12 @@ export async function startTestRouter({ omlxApiKey, routes }) {
 	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: omlxApiKey } }));
 	const runtimeDir = mkdtempSync(join(tmpdir(), "router-test-runtime-"));
 	for (const fileName of routerFileNames) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
-	const saveRoutes = (nextRoutes) => writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify(nextRoutes));
+	const imageSettingsPath = join(runtimeDir, "image-settings.json");
+	const saveRoutes = ({ imageSettings, ...nextRoutes }) => {
+		writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify(nextRoutes));
+		if (imageSettings) writeFileSync(imageSettingsPath, JSON.stringify(imageSettings));
+		else rmSync(imageSettingsPath, { force: true });
+	};
 	saveRoutes(routes);
 	const port = await findFreePort();
 	const routerProcess = spawn(process.execPath, [join(runtimeDir, "router.mjs")], {
@@ -43,5 +48,5 @@ export async function startTestRouter({ omlxApiKey, routes }) {
 		stdio: "ignore",
 	});
 	await waitForRouter(port);
-	return { homeDir, port, saveRoutes, stop: () => routerProcess.kill() };
+	return { homeDir, port, imageSettingsPath, saveRoutes, stop: () => routerProcess.kill() };
 }

@@ -1,4 +1,4 @@
-import { assertImageSizeIsValid, isImageSize } from "./image-size.mjs";
+import { assertImageSizeIsValid, calculateDrawnSize, isImageSize } from "./image-size.mjs";
 import { ProviderError } from "./provider-error.mjs";
 
 const maxSizeNameLength = 40;
@@ -57,18 +57,33 @@ function listValidSizes(sizes) {
 	return valid;
 }
 
-/**
- * Reads the settings from a routes file. A file from before 0.12.0 has `imageDefaults` instead: its model
- * becomes the pinned default and keeps its steps, and its size gives way to the new default size.
- * @returns {ImageSettings}
- */
-export function findValidImageSettings(parsedRoutes, providers) {
+function findValidOwnSettings(saved, providers) {
 	const defaults = createDefaultImageSettings();
-	const saved = parsedRoutes?.imageSettings;
-	if (!saved) return withPinnedModels(defaults, listValidPinnedModels([parsedRoutes?.imageDefaults], providers));
+	if (!saved) return defaults;
 	const sizes = listValidSizes(saved.sizes);
 	const settings = { ...defaults, defaultSize: saved.defaultSize, defaultModel: saved.defaultModel };
 	return withPinnedModels(withSizes(settings, sizes.length > 0 ? sizes : defaults.sizes), listValidPinnedModels(saved.pinnedModels, providers));
+}
+
+/**
+ * Joins the saved settings with `imageDefaults` of the routes file, all that 0.11.0 knows. This version writes both,
+ * so where they differ 0.11.0 wrote last: its default model and steps win. Its size never does.
+ * @returns {ImageSettings}
+ */
+export function findValidImageSettings({ saved, imageDefaults }, providers) {
+	const settings = findValidOwnSettings(saved, providers);
+	const [chosen] = listValidPinnedModels([imageDefaults], providers);
+	if (!chosen) return settings;
+	// 0.11.0 clears the steps when the default model changes, so only for the same model are missing steps a choice.
+	const areStepsChosen = chosen.steps !== undefined || isSameModel(chosen, settings.defaultModel);
+	const withModel = pinImageModel(settings, chosen);
+	return setDefaultImageModel(areStepsChosen ? setImageModelSteps(withModel, chosen) : withModel, chosen);
+}
+
+/** `imageDefaults` for 0.11.0, which asks the model for exactly this size. Undefined without a default model. */
+export function findImageDefaults(settings) {
+	const pinned = settings.defaultModel && findPinnedImageModel(settings, settings.defaultModel);
+	return pinned && { ...pinned, size: calculateDrawnSize(settings.defaultSize) };
 }
 
 export function findPinnedImageModel(settings, imageModel) {

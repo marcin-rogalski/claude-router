@@ -163,3 +163,80 @@ test("relabelling writes nothing when no label changes and keeps the file's mode
 	assert.equal(statSync(paths.claudeSettingsPath).mode & 0o777, 0o600);
 	assert.equal(labelsOf(paths)[1], "Gemma Big (Ollama)");
 });
+
+const painter = { providerId: "omlx", model: "painter" };
+const sketcher = { providerId: "omlx", model: "sketcher" };
+
+/** What 0.11.0 makes of the routes file on any write: it keeps only the keys it knows, and `change` is what the owner did there. */
+function saveLikeVersion0110(paths, change = (routes) => routes) {
+	const { providers, defaultProviderId, providerIdsByModel, haikuRoute, imageDefaults } = readJson(paths.providerRoutesPath);
+	writeFileSync(paths.providerRoutesPath, JSON.stringify(change({ providers, defaultProviderId, providerIdsByModel, haikuRoute, imageDefaults })));
+}
+
+function createPathsWithImageSettings() {
+	const paths = createHome({});
+	const routes = getProviderRoutes(paths);
+	const imageSettings = {
+		pinnedModels: [{ ...painter, steps: 12 }, { ...sketcher, steps: 9 }],
+		defaultModel: painter,
+		sizes: [{ size: "1920x1080" }, { size: "1500x500", name: "Banner" }],
+		defaultSize: "1920x1080",
+	};
+	saveProviderRoutes(paths, { ...routes, imageSettings });
+	return { paths, imageSettings };
+}
+
+test("the image settings have a file of their own, readable by the owner alone, and 0.11.0 finds its default model and a size it can draw", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	assert.deepEqual(readJson(paths.imageSettingsPath), imageSettings);
+	assert.equal(statSync(paths.imageSettingsPath).mode & 0o777, 0o600);
+	const routes = readJson(paths.providerRoutesPath);
+	assert.deepEqual([routes.imageDefaults, routes.imageSettings], [{ ...painter, size: "1920x1088", steps: 12 }, undefined]);
+	assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
+});
+
+test("image settings survive a write of 0.11.0 that has nothing to do with them", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	saveLikeVersion0110(paths, (routes) => ({ ...routes, providerIdsByModel: { qwen: "omlx" } }));
+	assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
+});
+
+test("a default model chosen in 0.11.0 wins after the return, and every other setting stays", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...sketcher, size: "1024x1024" } }));
+	const expected = { ...imageSettings, defaultModel: sketcher };
+	assert.deepEqual(getProviderRoutes(paths).imageSettings, expected);
+	saveProviderRoutes(paths, getProviderRoutes(paths));
+	assert.deepEqual([getProviderRoutes(paths).imageSettings, readJson(paths.providerRoutesPath).imageDefaults], [expected, { ...sketcher, size: "1920x1088", steps: 9 }]);
+});
+
+test("a model that only 0.11.0 knew is pinned with its steps after the return", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	const newcomer = { providerId: "omlx", model: "newcomer" };
+	saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...newcomer, steps: 4 } }));
+	assert.deepEqual(getProviderRoutes(paths).imageSettings, { ...imageSettings, pinnedModels: [...imageSettings.pinnedModels, { ...newcomer, steps: 4 }], defaultModel: newcomer });
+});
+
+test("steps changed or cleared for the same default in 0.11.0 win after the return", () => {
+	for (const steps of [20, undefined]) {
+		const { paths } = createPathsWithImageSettings();
+		saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...routes.imageDefaults, steps } }));
+		const [first] = getProviderRoutes(paths).imageSettings.pinnedModels;
+		assert.equal(first.steps, steps);
+	}
+});
+
+test("a default cleared in 0.11.0, or one of a provider that is gone, leaves the own settings", () => {
+	for (const imageDefaults of [undefined, { size: "1024x1024" }, { providerId: "gone", model: "painter" }]) {
+		const { paths, imageSettings } = createPathsWithImageSettings();
+		saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults }));
+		assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
+	}
+});
+
+test("after the last image model is unpinned, nothing pins it again", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	const { defaultModel: _defaultModel, ...withoutDefault } = imageSettings;
+	saveProviderRoutes(paths, { ...getProviderRoutes(paths), imageSettings: { ...withoutDefault, pinnedModels: [] } });
+	assert.deepEqual([getProviderRoutes(paths).imageSettings.pinnedModels, readJson(paths.providerRoutesPath).imageDefaults], [[], undefined]);
+});
