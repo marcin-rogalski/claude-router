@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -194,3 +194,48 @@ for (const status of [301, 302, 303, 307, 308]) {
 		assert.match(text, new RegExp(`redirect.*HTTP ${status}`));
 	});
 }
+
+test("a provider that repeats the key it got in an error does not pass it on", async () => {
+	for (const [model, key] of [["local", omlxApiKey], ["keyed-model", ownApiKey]]) {
+		const body = JSON.stringify({ error: { message: `bad key ${key}` } });
+		provider.answer = `HTTP/1.1 401 Unauthorized\r\ncontent-length: ${body.length}\r\n\r\n${body}`;
+		const { status, text } = await sendMessage(model);
+		assert.deepEqual([status, JSON.parse(text)], [401, { error: { message: "bad key ***" } }]);
+	}
+});
+
+test("damaged oMLX settings are named by their path, without their content", async () => {
+	writeFileSync(join(router.homeDir, ".omlx", "settings.json"), `{"auth":{"api_key":${omlxApiKey}"}}`);
+	for (const { status, text } of [await send("/health"), await sendMessage("local")]) {
+		assert.ok(status >= 500);
+		assert.match(text, /\.omlx\/settings\.json is not valid JSON/);
+	}
+	assert.ok(!provider.requests.some((request) => request.startsWith("POST")));
+});
+
+for (const [scenario, text] of [
+	["cut in half", `{"providers":[{"id":"keyed","apiKey":${ownApiKey}`],
+	["empty", ""],
+	["not an object", "[]"],
+]) {
+	test(`with a routes file that is ${scenario}, a local model gets a clear error and Claude still answers`, async () => {
+		writeFileSync(router.providerRoutesPath, text);
+		const refused = await sendMessage("keyed-model");
+		assert.equal(refused.status, 500);
+		assert.match(refused.text, /provider-routes\.json is not valid/);
+		assert.equal(provider.requests.length, 0, "the conversation went to another provider");
+		assert.equal((await sendMessage("claude-any")).status, 200);
+		assert.equal(anthropic.requestCount, 1);
+		const health = await send("/health");
+		assert.equal(health.status, 503);
+		assert.match(JSON.parse(health.text).message, /provider-routes\.json is not valid/);
+		assert.match(await callTool("list_image_models", {}), /provider-routes\.json is not valid/);
+	});
+}
+
+test("damaged image settings are named by their path, without their content", async () => {
+	writeFileSync(router.imageSettingsPath, `{"note":${ownApiKey}`);
+	provider.answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+	assert.equal((await sendMessage("local")).status, 200);
+	assert.match(router.getLogText(), /image-settings\.json is not valid JSON/);
+});

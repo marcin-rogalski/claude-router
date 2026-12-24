@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDefaultImageSettings, findImageDefaults, findValidImageSettings, unpinProviderImageModels } from "./image-settings.mjs";
+import { parseJsonFile } from "./json-file.mjs";
 import { ProviderError } from "./provider-error.mjs";
+
+export const providerRoutesFileName = "provider-routes.json";
 
 export const providerKinds = [
 	{ kind: "omlx", name: "oMLX", baseUrl: "http://127.0.0.1:8099", apiKeySource: "omlx-settings" },
@@ -41,16 +44,18 @@ function findValidHaikuRoute(haikuRoute, providers) {
 
 /** `savedImageSettings` is the parsed content of the image settings file, undefined before the first save. */
 export function parseProviderRoutes(text, savedImageSettings) {
-	const parsed = JSON.parse(text);
-	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
-	const isDefaultKnown = providers.some((provider) => provider.id === parsed?.defaultProviderId);
+	const parsed = parseJsonFile(text, providerRoutesFileName);
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new ProviderError("damagedFile", { path: providerRoutesFileName });
+	const providers = Array.isArray(parsed.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
+	const { defaultProviderId = providers[0]?.id } = parsed;
 	const routes = {
 		providers,
-		defaultProviderId: isDefaultKnown ? parsed.defaultProviderId : providers[0]?.id,
-		providerIdsByModel: { ...parsed?.providerIdsByModel },
-		imageSettings: findValidImageSettings({ saved: savedImageSettings, imageDefaults: parsed?.imageDefaults }, providers),
+		// Another provider in its place would get conversations meant for the missing one.
+		defaultProviderId: providers.some((provider) => provider.id === defaultProviderId) ? defaultProviderId : undefined,
+		providerIdsByModel: { ...parsed.providerIdsByModel },
+		imageSettings: findValidImageSettings({ saved: savedImageSettings, imageDefaults: parsed.imageDefaults }, providers),
 	};
-	const haikuRoute = findValidHaikuRoute(parsed?.haikuRoute, providers);
+	const haikuRoute = findValidHaikuRoute(parsed.haikuRoute, providers);
 	return { ...routes, ...(haikuRoute && { haikuRoute }) };
 }
 
@@ -101,7 +106,8 @@ export function getProvider(routes, providerId) {
 }
 
 export function getProviderForModel(routes, model) {
-	const provider = findProvider(routes, routes.providerIdsByModel[model]) ?? findProvider(routes, routes.defaultProviderId);
+	if (Object.hasOwn(routes.providerIdsByModel, model)) return getProvider(routes, routes.providerIdsByModel[model]);
+	const provider = findProvider(routes, routes.defaultProviderId);
 	if (!provider) throw new ProviderError("modelHasNoProvider", { model });
 	return provider;
 }
@@ -219,7 +225,7 @@ export function findProviderApiKey(provider, homeDir) {
 	if (provider.apiKey) return provider.apiKey;
 	if (getProviderKind(provider.kind).apiKeySource !== "omlx-settings") return undefined;
 	const settingsPath = getOmlxSettingsPath(homeDir);
-	const apiKey = JSON.parse(readFileSync(settingsPath, "utf8"))?.auth?.api_key;
+	const apiKey = parseJsonFile(readFileSync(settingsPath, "utf8"), settingsPath)?.auth?.api_key;
 	if (!apiKey) throw new ProviderError("noOmlxApiKey", { path: settingsPath });
 	return apiKey;
 }

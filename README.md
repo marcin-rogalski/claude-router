@@ -259,7 +259,10 @@ The router listens on `127.0.0.1:8098` only.
   key again before the plugin checks or saves it, so a saved key cannot reach a new host by accident. The oMLX
   settings key may move to another address on this Mac (`127.0.0.1`, `localhost`, `::1`).
 - **The Anthropic credential never reaches a local provider.** The router removes `x-api-key` and `authorization`
-  from requests it sends to a local provider.
+  from requests it sends to a local provider. A provider that answers with a redirect gives an error, because your client
+  would follow it with that credential.
+- **A damaged `provider-routes.json` stops the local models, not Claude.** They get an error that names the file, and no
+  conversation goes to another provider instead. Every model named `claude…` goes to Anthropic, Haiku too, until you mend it.
 - **The approval hook is a convenience, not a security boundary.** In auto mode the hook sends each tool call from
   a local model to that same model and asks it to answer `allow` or `ask`. The tool call can contain text written
   by someone else (a web page, a file, a command output), so a prompt-injected model can approve something

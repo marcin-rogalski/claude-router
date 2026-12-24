@@ -69,9 +69,9 @@ test("a pinned model goes to its provider and an unpinned one to the default", (
 	assert.equal(getProviderForModel(routes, "Qwen4").id, "omlx");
 });
 
-test("a model routed to a provider that is gone falls back to the default", () => {
+test("a model routed to a provider that is gone goes to no other provider", () => {
 	const routes = { ...createRoutesWithOmlx(), providerIdsByModel: { m: "removed" } };
-	assert.equal(getProviderForModel(routes, "m").id, "omlx");
+	assert.throws(() => getProviderForModel(routes, "m"), { code: "noSuchProvider" });
 });
 
 test("saved routes read back the same", () => {
@@ -79,9 +79,12 @@ test("saved routes read back the same", () => {
 	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(routes)), routes);
 });
 
-test("a default provider that is not in the list falls back to the first provider", () => {
+test("a default provider that is not in the list is not replaced by another", () => {
 	const routes = parseProviderRoutes(JSON.stringify({ ...createRoutesWithOllama(), defaultProviderId: "gone" }));
-	assert.equal(routes.defaultProviderId, "omlx");
+	assert.equal(routes.defaultProviderId, undefined);
+	assert.throws(() => getProviderForModel(routes, "m"), { code: "modelHasNoProvider" });
+	const withoutDefault = parseProviderRoutes(JSON.stringify({ ...createRoutesWithOllama(), defaultProviderId: undefined }));
+	assert.equal(withoutDefault.defaultProviderId, "omlx", "a file that names no default means the first provider");
 });
 
 test("providers of an unknown kind are dropped when read", () => {

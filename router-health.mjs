@@ -18,6 +18,7 @@ function createRouterItem(health, translate) {
 			tooltip: translate("health.noProviders"),
 		};
 	}
+	if (health.body?.hasRoutes === false) return { tone: "warning", tooltip: translate("health.routesUnreadable") };
 	const providers = Array.isArray(health.body?.providers) ? health.body.providers : [];
 	if (health.body?.isHealthy) {
 		const names = providers.map((provider) => provider.name).join(", ");

@@ -5,25 +5,29 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { readAnswer } from "./bounded-answer.mjs";
 import { generateImage } from "./image-generation.mjs";
 import { createImageJob } from "./image-job.mjs";
 import { createImageJobEndpoint } from "./image-job-endpoint.mjs";
 import { createImageTools } from "./image-tools.mjs";
 import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
+import { parseJsonFile } from "./json-file.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
 import { routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
 	findLocalTarget,
 	findProviderApiKey,
+	isClaudeModel,
 	listRoutedProviders,
 	parseProviderRoutes,
+	providerRoutesFileName,
 } from "./providers.mjs";
 
 // The tests start a router on a free port; the plugin and the hook always use routerPort.
 const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
-const providerRoutesPath = join(runtimeDir, "provider-routes.json");
+const providerRoutesPath = join(runtimeDir, providerRoutesFileName);
 const imageSettingsPath = join(runtimeDir, "image-settings.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
@@ -38,7 +42,7 @@ const hopByHopHeaders = new Set([
 // Damaged image settings cost the images their defaults, never the chat its routes.
 function findSavedImageSettings() {
 	try {
-		return JSON.parse(readFileSync(imageSettingsPath, "utf8"));
+		return parseJsonFile(readFileSync(imageSettingsPath, "utf8"), imageSettingsPath);
 	} catch (error) {
 		if (error.code !== "ENOENT") console.error(`cannot read ${imageSettingsPath}: ${error.message}`);
 		return undefined;
@@ -47,11 +51,24 @@ function findSavedImageSettings() {
 
 // Read on every request so a model pinned in the plugin panel routes without a restart.
 function getProviderRoutes() {
+	let text;
 	try {
-		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"), findSavedImageSettings());
+		text = readFileSync(providerRoutesPath, "utf8");
 	} catch (error) {
-		if (error.code !== "ENOENT") console.error(`cannot read ${providerRoutesPath}: ${error.message}`);
-		return createDefaultProviderRoutes(homedir());
+		if (error.code === "ENOENT") return createDefaultProviderRoutes(homedir());
+		throw error;
+	}
+	return parseProviderRoutes(text, findSavedImageSettings());
+}
+
+function findTarget(model) {
+	try {
+		return findLocalTarget(getProviderRoutes(), model);
+	} catch (error) {
+		if (!isClaudeModel(model)) throw error;
+		// Without readable routes Claude keeps working; only a Haiku route is lost until the file is mended.
+		console.error(`cannot read the routes: ${error.message}`);
+		return undefined;
 	}
 }
 
@@ -180,19 +197,30 @@ function replaceRequestedModel(body, model) {
 	return Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8")), model }));
 }
 
+const maxErrorAnswerBytes = 1024 * 1024;
+
+// A provider may repeat the key it was sent, and what the client gets ends up in a transcript.
+async function sendErrorAnswer(response, upstreamResponse, apiKey) {
+	const text = (await readAnswer(upstreamResponse, maxErrorAnswerBytes)).toString("utf8").replaceAll(apiKey, "***");
+	const headers = { ...listForwardedHeaders(upstreamResponse.headers), "content-length": String(Buffer.byteLength(text)) };
+	response.writeHead(upstreamResponse.statusCode, headers);
+	response.end(text);
+}
+
 function forwardRequest(request, response, originalBody, model) {
 	const headers = listForwardedHeaders(request.headers);
 	let transport;
 	let options;
 	let body = originalBody;
 	let target = "anthropic";
-	const localTarget = findLocalTarget(getProviderRoutes(), model);
+	let apiKey;
+	const localTarget = findTarget(model);
 	const isLocal = localTarget !== undefined;
 	if (isLocal) {
 		const { provider } = localTarget;
 		target = localTarget.model === model ? provider.id : `${provider.id} as ${localTarget.model}`;
 		if (localTarget.model !== model) body = replaceRequestedModel(originalBody, localTarget.model);
-		const apiKey = findProviderApiKey(provider, homedir());
+		apiKey = findProviderApiKey(provider, homedir());
 		// The Anthropic credential must never reach a local provider.
 		delete headers["x-api-key"];
 		delete headers.authorization;
@@ -214,6 +242,10 @@ function forwardRequest(request, response, originalBody, model) {
 				// The client would follow with its own headers, the Anthropic credential among them.
 				if (upstreamResponse.statusCode >= 300 && upstreamResponse.statusCode < 400) {
 					throw new Error(`the provider answered with a redirect (HTTP ${upstreamResponse.statusCode}), and those are not followed`);
+				}
+				if (apiKey && upstreamResponse.statusCode >= 400) {
+					sendErrorAnswer(response, upstreamResponse, apiKey).catch(sendUpstreamError);
+					return;
 				}
 				upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
 			} else recordRateLimitHeaders(upstreamResponse.headers);
@@ -251,7 +283,12 @@ function fetchProviderReachability(provider) {
 }
 
 async function sendHealth(response) {
-	const routes = getProviderRoutes();
+	let routes;
+	try {
+		routes = getProviderRoutes();
+	} catch (error) {
+		return sendJson(response, 503, { isHealthy: false, hasRoutes: false, message: error.message, router: { port: listenPort }, providers: [] });
+	}
 	const providers = await Promise.all(
 		listRoutedProviders(routes).map(async (provider) => {
 			const summary = { id: provider.id, name: provider.name, baseUrl: provider.baseUrl };

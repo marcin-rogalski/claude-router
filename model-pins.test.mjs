@@ -240,3 +240,13 @@ test("after the last image model is unpinned, nothing pins it again", () => {
 	saveProviderRoutes(paths, { ...getProviderRoutes(paths), imageSettings: { ...withoutDefault, pinnedModels: [] } });
 	assert.deepEqual([getProviderRoutes(paths).imageSettings.pinnedModels, readJson(paths.providerRoutesPath).imageDefaults], [[], undefined]);
 });
+
+test("a damaged file is named by its path, and its content does not reach the panel or the log", () => {
+	const paths = createHome({ model: "sonnet" });
+	for (const path of [paths.claudeSettingsPath, paths.imageSettingsPath, paths.providerRoutesPath]) {
+		const text = readFileSync(path, "utf8");
+		writeFileSync(path, '{"env":{"TOKEN":sk-FAKE-token"}}');
+		assert.throws(() => listPinnedModels(paths), (error) => error.code === "damagedFile" && path.endsWith(error.params.path) && !error.message.includes("FAKE"));
+		writeFileSync(path, text);
+	}
+});
