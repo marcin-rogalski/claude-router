@@ -227,6 +227,7 @@ export const pl = {
 
 	"removal.title": "Usunąć {provider}?",
 	"removal.description": "Odepnie też z /model: {models}.",
+	"removal.imageModels": "Odepnie też z obrazów: {models}.",
 	"removal.confirm": "Usuń i odepnij",
 
 	"restart.running": "Uruchamiam router ponownie…",

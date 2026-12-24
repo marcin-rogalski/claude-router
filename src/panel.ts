@@ -156,13 +156,20 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
 		requestProviderRemoval(provider: { id: string; name: string }) {
 			const { config } = store.getState();
-			const pinnedModels = (config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => getModelName(config!.modelNames, provider.id, pinned.model));
-			if (pinnedModels.length === 0) return void store.removeProvider(provider.id, provider.name);
+			const listPinnedNames = (pinnedModels: { providerId?: string; model: string }[] = []) =>
+				pinnedModels.filter((pinned) => pinned.providerId === provider.id).map((pinned) => getModelName(config!.modelNames, provider.id, pinned.model));
+			const chatModels = listPinnedNames(config?.pinnedModels);
+			const imageModels = listPinnedNames(config?.imageSettings.pinnedModels);
+			const consequences = [
+				...(chatModels.length > 0 ? [translate("removal.description", { models: chatModels.join(", ") })] : []),
+				...(imageModels.length > 0 ? [translate("removal.imageModels", { models: imageModels.join(", ") })] : []),
+			];
+			if (consequences.length === 0) return void store.removeProvider(provider.id, provider.name);
 			openConfirmDialog(
 				translate,
 				{
 					title: translate("removal.title", { provider: provider.name }),
-					description: translate("removal.description", { models: pinnedModels.join(", ") }),
+					description: consequences.join(" "),
 					confirmLabel: translate("removal.confirm"),
 				},
 				() => {

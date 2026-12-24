@@ -737,6 +737,25 @@ test("removing a provider with pinned models asks first, and cancelling removes 
 	});
 });
 
+test("removing a provider names its pinned image models too, also when no chat model is pinned", async () => {
+	const imageModel = { providerId: "ollama", model: "Tiny-Painter-1.0-4bit" };
+	const imageSettings = { pinnedModels: [imageModel], defaultModel: imageModel };
+	for (const [pinned, question] of [
+		[[], "Odepnie też z obrazów: Malarz."],
+		[[{ providerId: "ollama", model: "gemma4:31b" }], "Odepnie też z /model: gemma4 31b. Odepnie też z obrazów: Malarz."],
+	]) {
+		await runWithPanel({ pinned, imageSettings, modelNames: { ollama: { [imageModel.model]: "Malarz" } } }, {}, async ({ page, paths, namesOf }) => {
+			await page.getByRole("tab", { name: "Providerzy" }).click();
+			await pressRowAction(page, "Ollama", "Usuń Ollama");
+			const dialog = page.getByRole("dialog", { name: "Usunąć Ollama?" });
+			await dialog.getByText(question, { exact: true }).waitFor();
+			assert.equal(namesOf().includes("providers.remove"), false);
+			await dialog.getByRole("button", { name: "Usuń i odepnij" }).click();
+			await eventually(() => assert.deepEqual(getProviderRoutes(paths).imageSettings.pinnedModels, []));
+		});
+	}
+});
+
 test("a provider is added through the modal: kind, name and address filled in, checked, then added", async () => {
 	await runWithPanel({}, {}, async ({ page, requests }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();

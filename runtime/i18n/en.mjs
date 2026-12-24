@@ -228,6 +228,7 @@ export const en = {
 
 	"removal.title": "Remove {provider}?",
 	"removal.description": "This also unpins from /model: {models}.",
+	"removal.imageModels": "This also unpins from images: {models}.",
 	"removal.confirm": "Remove and unpin",
 
 	"restart.running": "Restarting the router…",
