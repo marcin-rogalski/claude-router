@@ -26,13 +26,19 @@ export function createHookOutput(reviewer, permissionDecision, reason) {
 	};
 }
 
-function serialiseToolCall(input) {
+function serialiseToolCall(input, translate) {
 	const toolInput = JSON.stringify(input.tool_input ?? {});
-	return JSON.stringify({
-		tool_name: input.tool_name,
-		cwd: input.cwd,
-		tool_input: toolInput.length > maxToolInputChars ? `${toolInput.slice(0, maxToolInputChars)}…(truncated)` : toolInput,
-	});
+	// A verdict on a part of the call would also allow the part the reviewer never saw.
+	if (toolInput.length > maxToolInputChars) throw new Error(translate("hook.callTooLong", { max: maxToolInputChars }));
+	return JSON.stringify({ tool_name: input.tool_name, cwd: input.cwd, tool_input: toolInput });
+}
+
+function findJson(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
 }
 
 export function parseVerdict(reply) {
@@ -40,9 +46,9 @@ export function parseVerdict(reply) {
 		.filter((block) => block?.type === "text")
 		.map((block) => block.text)
 		.join("\n");
-	const verdictText = text.match(/\{[^{}]*"decision"[^{}]*\}/)?.[0];
-	if (!verdictText) throw new Error("no verdict in the reply");
-	const verdict = JSON.parse(verdictText);
+	// The model may quote a verdict from the call it reviews, so only a reply that is nothing but the verdict counts.
+	const verdict = findJson(text);
+	if (!verdict) throw new Error("the reply is not one JSON object");
 	if (verdict.decision !== "allow" && verdict.decision !== "ask") throw new Error(`unknown decision ${verdict.decision}`);
 	return { decision: verdict.decision, reason: String(verdict.reason ?? "") };
 }
@@ -66,7 +72,7 @@ async function fetchVerdict(input, reviewModel, { routerUrl, fetch, translate })
 			model: reviewModel,
 			max_tokens: 2048,
 			system: createReviewInstructions(translate),
-			messages: [{ role: "user", content: serialiseToolCall(input) }],
+			messages: [{ role: "user", content: serialiseToolCall(input, translate) }],
 		}),
 		signal: AbortSignal.timeout(reviewTimeoutMs),
 	});

@@ -292,5 +292,6 @@ export const en = {
 
 	"hook.reasonLanguage": "English",
 	"hook.unknownReviewer": "local model",
+	"hook.callTooLong": "the call is too long to review: over {max} characters",
 	"hook.cannotReview": "cannot review ({error}), the decision is yours",
 };

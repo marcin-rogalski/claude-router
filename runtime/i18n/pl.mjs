@@ -291,5 +291,6 @@ export const pl = {
 
 	"hook.reasonLanguage": "Polish",
 	"hook.unknownReviewer": "lokalny model",
+	"hook.callTooLong": "wywołanie jest za długie do oceny: ponad {max} znaków",
 	"hook.cannotReview": "nie mogę ocenić ({error}), decyzja należy do Ciebie",
 };

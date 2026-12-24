@@ -264,7 +264,9 @@ The router listens on `127.0.0.1:8098` only.
   a local model to that same model and asks it to answer `allow` or `ask`. The tool call can contain text written
   by someone else (a web page, a file, a command output), so a prompt-injected model can approve something
   it should not. A small local model is also less careful than Claude. Use the hook only when you accept that, and
-  keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. For Claude models it gives no opinion.
+  keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. It also asks, without a
+  review, when a call is over 6000 characters, and when the reply is anything but one JSON verdict. For Claude
+  models it gives no opinion.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
   rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one.
