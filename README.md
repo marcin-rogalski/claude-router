@@ -122,7 +122,7 @@ To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/tra
        "PreToolUse": [
          {
            "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__.*",
-           "hooks": [{ "type": "command", "command": "/opt/homebrew/bin/node /Users/you/.local/share/claude-router/local-model-approval-hook.mjs" }]
+           "hooks": [{ "type": "command", "command": "/opt/homebrew/bin/node /Users/you/.local/share/claude-router/local-model-approval-hook.mjs", "timeout": 300 }]
          }
        ]
      }
@@ -130,6 +130,12 @@ To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/tra
    ```
 
    Until the hook is registered, the status bar item shows a warning.
+
+   The review can wait behind an image, or behind another model that has to leave memory first. oMLX lets a request
+   queue for 300 seconds, so the hook waits 280 seconds for the verdict and then asks you. The `timeout` of 300 seconds
+   leaves room for Node to start, because Claude Code drops the answer of a hook that runs longer than its `timeout`.
+   When an existing entry has a shorter `timeout`, the plugin raises it to 300 once and adds no second entry. A shorter
+   value you set after that stays.
 3. **Node path (only when needed).** The plugin writes the launch agent with the Node path of the existing agent,
    and on a first install with the Node that the plugin worker runs in. Set the plugin setting `nodePath`
    (for example `/opt/homebrew/bin/node`) when you want a different, more stable Node.
@@ -145,7 +151,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | `~/.local/share/claude-router/` | Writes the router, `providers.mjs`, `router-port.mjs`, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` (mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
-| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), keeping its indentation and file mode, and only when something changes. |
+| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, and writes only when something changes. |
 | `~/.omlx/settings.json` | Reads the oMLX API key from it. |
 | `launchctl` | Runs `kickstart`, `bootstrap` and `bootout` for your own user's agent. |
 

@@ -1,5 +1,8 @@
 const maxToolInputChars = 6000;
-const reviewTimeoutMs = 50 * 1000;
+// A review can queue behind an image; oMLX itself gives up after 300 s, and Node's fetch does too.
+const reviewTimeoutMs = 280 * 1000;
+// Claude Code drops the answer of a hook that runs longer, so this covers the review, the router lookup and Node's start.
+export const approvalHookTimeoutSeconds = 300;
 
 export function createReviewInstructions(translate) {
 	return `You review one tool call that a coding agent wants to run on the user's Mac, in auto mode.

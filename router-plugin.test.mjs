@@ -544,3 +544,18 @@ test("activation that cannot read the settings file logs it and tries again next
 		assert.deepEqual(readPickerLabels(paths), ["Glimmer 1.5 (lokalny)", "Qwen4 35B (oMLX)"]);
 	});
 });
+
+test("an upgrade raises the timeout of the existing hook entry once and adds no second entry", async () => {
+	const { homeDir, paths } = createHome();
+	const host = createHost();
+	const saveHookTimeout = (timeout) => {
+		const hook = { type: "command", command: `${nodePath} ${paths.hookPath}`, timeout };
+		writeFileSync(paths.claudeSettingsPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [hook] }] } }));
+	};
+	const listHookTimeouts = () =>
+		JSON.parse(readFileSync(paths.claudeSettingsPath, "utf8")).hooks.PreToolUse.flatMap((group) => group.hooks.map((hook) => hook.timeout));
+	saveHookTimeout(60);
+	await runWithRouterPlugin(homeDir, { host }, async () => assert.deepEqual(listHookTimeouts(), [300]));
+	saveHookTimeout(90);
+	await runWithRouterPlugin(homeDir, { host }, async () => assert.deepEqual(listHookTimeouts(), [90]));
+});
