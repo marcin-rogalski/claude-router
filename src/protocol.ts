@@ -26,12 +26,16 @@ export type ModelNames = Record<string, Record<string, string>>;
 
 export type HaikuRoute = { providerId: string; model: string };
 
+/** Without a model the only image model is the default. Size and steps apply to the default model alone. */
+export type ImageDefaults = { providerId?: string; model?: string; size?: string; steps?: number };
+
 export type RouterConfig = {
 	providers: Provider[];
 	providerKinds: ProviderKind[];
 	pinnedModels: PinnedModel[];
 	modelNames: ModelNames;
 	haikuRoute: HaikuRoute | null;
+	imageDefaults: ImageDefaults | null;
 	isRestartPending: boolean;
 };
 
@@ -41,8 +45,10 @@ export type CatalogModel = {
 	isLoaded?: boolean;
 };
 
+export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
+
 export type ProviderCatalog =
-	| { providerId: string; isReachable: true; models: CatalogModel[] }
+	| { providerId: string; isReachable: true; capabilities: ProviderCapabilities; models: CatalogModel[]; imageModels: { id: string }[] }
 	| { providerId: string; isReachable: false; error: string; models: [] };
 
 export type RouterState = RouterConfig & { catalogs: ProviderCatalog[]; refreshedAtMs: number };

@@ -13,6 +13,8 @@ const englishMessages = {
 	nameTaken: ({ name }) => `a provider named “${name}” already exists`,
 	addressMovedKey: ({ name }) => `the address of ${name} changed, so type the API key again: the stored key does not go to a new address`,
 	cannotRemoveDefault: () => "the default provider cannot be removed: make another one the default first",
+	invalidImageSize: ({ text }) => `“${text}” is not an image size, for example 1024x1024`,
+	invalidImageSteps: ({ text }) => `“${text}” is not a number of steps: use a whole number from 1`,
 	noOmlxApiKey: ({ path }) => `no auth.api_key in ${path}`,
 };
 
@@ -67,6 +69,34 @@ function findValidHaikuRoute(haikuRoute, providers) {
 	return { providerId: haikuRoute.providerId, model: haikuRoute.model };
 }
 
+const imageSizePattern = /^[1-9]\d*x[1-9]\d*$/;
+
+const isImageSize = (size) => typeof size === "string" && imageSizePattern.test(size);
+
+const isImageStepCount = (steps) => Number.isInteger(steps) && steps >= 1;
+
+// The provider knows which sides its model takes, so only the form is checked here.
+export function assertImageSizeIsValid(size) {
+	if (!isImageSize(size)) throw new ProviderError("invalidImageSize", { text: String(size) });
+}
+
+export function assertImageStepsAreValid(steps) {
+	if (!isImageStepCount(steps)) throw new ProviderError("invalidImageSteps", { text: String(steps) });
+}
+
+function findValidImageDefaults(imageDefaults, providers) {
+	const { providerId, model, size, steps } = imageDefaults ?? {};
+	const hasModel = typeof model === "string" && model !== "";
+	// Size and steps belong to the chosen model, so they go with it when its provider is gone.
+	if (hasModel && !providers.some((provider) => provider.id === providerId)) return undefined;
+	const valid = {
+		...(hasModel && { providerId, model }),
+		...(isImageSize(size) && { size }),
+		...(isImageStepCount(steps) && { steps }),
+	};
+	return Object.keys(valid).length > 0 ? valid : undefined;
+}
+
 export function parseProviderRoutes(text) {
 	const parsed = JSON.parse(text);
 	const providers = Array.isArray(parsed?.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
@@ -77,7 +107,8 @@ export function parseProviderRoutes(text) {
 		providerIdsByModel: { ...parsed?.providerIdsByModel },
 	};
 	const haikuRoute = findValidHaikuRoute(parsed?.haikuRoute, providers);
-	return haikuRoute ? { ...routes, haikuRoute } : routes;
+	const imageDefaults = findValidImageDefaults(parsed?.imageDefaults, providers);
+	return { ...routes, ...(haikuRoute && { haikuRoute }), ...(imageDefaults && { imageDefaults }) };
 }
 
 export function serialiseProviderRoutes(routes) {
@@ -108,6 +139,17 @@ export function setHaikuRoute(routes, haikuRoute) {
 	if (isClaudeModel(haikuRoute.model)) throw new ProviderError("haikuIsClaude", { model: haikuRoute.model });
 	getProvider(routes, haikuRoute.providerId);
 	return { ...rest, haikuRoute: { providerId: haikuRoute.providerId, model: haikuRoute.model } };
+}
+
+/** Without a model the only image model is the default. Size and steps apply to the default model alone. */
+export function setImageDefaults(routes, { providerId, model, size, steps } = {}) {
+	if (model) getProvider(routes, providerId);
+	if (size !== undefined) assertImageSizeIsValid(size);
+	if (steps !== undefined) assertImageStepsAreValid(steps);
+	const rest = { ...routes };
+	delete rest.imageDefaults;
+	const imageDefaults = findValidImageDefaults({ providerId, model, size, steps }, routes.providers);
+	return imageDefaults ? { ...rest, imageDefaults } : rest;
 }
 
 export function findProvider(routes, providerId) {
@@ -222,7 +264,8 @@ export function removeProvider(routes, providerId) {
 		Object.entries(routes.providerIdsByModel).filter(([, routedProviderId]) => routedProviderId !== providerId),
 	);
 	const remaining = { ...routes, providers: routes.providers.filter((provider) => provider.id !== providerId), providerIdsByModel };
-	return routes.haikuRoute?.providerId === providerId ? setHaikuRoute(remaining, undefined) : remaining;
+	const withoutHaiku = routes.haikuRoute?.providerId === providerId ? setHaikuRoute(remaining, undefined) : remaining;
+	return routes.imageDefaults?.providerId === providerId ? setImageDefaults(withoutHaiku) : withoutHaiku;
 }
 
 export function setDefaultProvider(routes, providerId) {

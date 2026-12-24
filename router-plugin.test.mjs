@@ -559,3 +559,15 @@ test("an upgrade raises the timeout of the existing hook entry once and adds no 
 	saveHookTimeout(90);
 	await runWithRouterPlugin(homeDir, { host }, async () => assert.deepEqual(listHookTimeouts(), [90]));
 });
+
+test("the image defaults are saved in the routes file and shown in the config", async () => {
+	const { homeDir, paths } = createHome();
+	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
+		const imageDefaults = { providerId: "omlx", model: "painter", size: "1024x1024", steps: 12 };
+		assert.deepEqual((await worker.request("images.setDefaults", imageDefaults)).imageDefaults, imageDefaults);
+		assert.deepEqual(readRoutes(paths).imageDefaults, imageDefaults);
+		await assert.rejects(worker.request("images.setDefaults", { size: "huge" }), /nie jest rozmiarem obrazu/);
+		assert.equal((await worker.request("images.setDefaults", {})).imageDefaults, null);
+		assert.equal(readRoutes(paths).imageDefaults, undefined);
+	});
+});
