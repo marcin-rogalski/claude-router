@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { startTestRouter } from "./router-harness.mjs";
+
+const omlxApiKey = "sk-FAKE-omlx-0123456789";
+const ownApiKey = "sk-FAKE-own-9876543210";
+const secretPattern = /sk-FAKE|0123456789|9876543210|secret-login/;
+const megabyte = Buffer.alloc(1024 * 1024, "a");
+
+let provider;
+let anthropic;
+let router;
+let answers;
+
+function listen(server) {
+	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+}
+
+/** Speaks raw bytes, because Node's own server refuses to send most of what a broken one sends. */
+async function startRawProvider() {
+	const state = { answer: "", requests: [] };
+	const sockets = new Set();
+	const server = net.createServer((socket) => {
+		sockets.add(socket);
+		socket.on("error", () => {});
+		socket.on("close", () => sockets.delete(socket));
+		socket.once("data", (chunk) => {
+			state.requests.push(chunk.toString("latin1"));
+			if (typeof state.answer === "function") state.answer(socket, chunk.toString("latin1"));
+			else socket.end(state.answer);
+		});
+	});
+	state.port = await listen(server);
+	state.stop = () => {
+		for (const socket of sockets) socket.destroy();
+		server.close();
+	};
+	return state;
+}
+
+async function startAnthropic() {
+	const state = { requestCount: 0 };
+	const server = http.createServer((request, response) => {
+		request.resume();
+		state.requestCount += 1;
+		response.end('{"content":[]}');
+	});
+	state.port = await listen(server);
+	state.stop = () => server.close();
+	return state;
+}
+
+const createRoutes = (changes) => ({
+	providers: [
+		{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl: `http://127.0.0.1:${provider.port}` },
+		{ id: "keyed", name: "Keyed", kind: "compatible", baseUrl: `http://127.0.0.1:${provider.port}`, apiKey: ownApiKey },
+	],
+	defaultProviderId: "omlx",
+	providerIdsByModel: { "keyed-model": "keyed" },
+	...changes,
+});
+
+function send(path, { method = "GET", body } = {}) {
+	return new Promise((resolve, reject) => {
+		const request = http.request({ host: "127.0.0.1", port: router.port, path, method, timeout: 20_000 }, (response) => {
+			const chunks = [];
+			const finish = (isCut) => {
+				const text = Buffer.concat(chunks.map((chunk) => chunk.subarray(0, 10_000))).toString("utf8");
+				answers.push(text, JSON.stringify(response.headers));
+				resolve({ status: response.statusCode, headers: response.headers, text, isCut });
+			};
+			response.on("data", (chunk) => chunks.length < 20 && chunks.push(chunk));
+			response.on("end", () => finish(false));
+			response.on("error", () => finish(true));
+		});
+		request.on("timeout", () => request.destroy(new Error(`${method} ${path} got no answer`)));
+		request.on("error", reject);
+		request.end(body);
+	});
+}
+
+const sendMessage = (model, changes) => send("/v1/messages", { method: "POST", body: JSON.stringify({ model, messages: [] }), ...changes });
+
+async function callTool(name, input) {
+	const { text } = await send("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: input } }) });
+	return text;
+}
+
+beforeEach(async () => {
+	answers = [];
+	provider = await startRawProvider();
+	anthropic = await startAnthropic();
+	router = await startTestRouter({ omlxApiKey, routes: createRoutes(), anthropicPort: anthropic.port });
+});
+
+// Every test here ends with the same question: is the router alive, and did it keep the keys to itself?
+afterEach(async () => {
+	try {
+		assert.equal((await send("/usage")).status, 204, "the router no longer answers");
+		assert.ok(router.isRunning());
+		assert.doesNotMatch(answers.join("\n"), secretPattern);
+		assert.doesNotMatch(router.getLogText(), secretPattern);
+	} finally {
+		router.stop();
+		provider.stop();
+		anthropic.stop();
+	}
+});
+
+for (const [path, options] of [
+	["/tool-uses/%"],
+	["/tool-uses/%E0%A4%A"],
+	["/images/job", { method: "POST", body: "null" }],
+	["/images/job", { method: "POST", body: "{" }],
+	["/images/job", { method: "PUT" }],
+	["/mcp", { method: "POST", body: "[]" }],
+	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":null}' }],
+	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"generate_image","arguments":"x"}}' }],
+	["*", { method: "OPTIONS" }],
+	["//", { method: "POST", body: '{"model":"local"}' }],
+]) {
+	test(`${options?.method ?? "GET"} ${path} with ${options?.body ?? "no body"} does not end the router`, async () => {
+		provider.answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+		await send(path, options);
+	});
+}
+
+for (const [scenario, answer] of [
+	["a status that does not exist", "HTTP/1.1 099 Odd\r\ncontent-length: 2\r\n\r\n{}"],
+	["something that is not HTTP", "hello\r\n\r\n"],
+	["nothing", ""],
+	["a header that never ends", `HTTP/1.1 200 OK\r\nx-long: ${"a".repeat(100_000)}\r\n\r\n`],
+	["a change of protocol", "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n"],
+]) {
+	test(`a provider that sends ${scenario} gives 502`, async () => {
+		provider.answer = answer;
+		const { status, text } = await sendMessage("local");
+		assert.equal(status, 502);
+		assert.match(JSON.parse(text).error.message, /^claude-router: /);
+	});
+}
+
+test("an answer the provider cuts off is cut off for the client too", async () => {
+	provider.answer = (socket) => {
+		socket.write("HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{");
+		setTimeout(() => socket.destroy(), 50);
+	};
+	assert.equal((await sendMessage("local")).isCut, true);
+});
+
+const writeEndlessly = (start) => (socket) => {
+	let sentCount = 0;
+	const sendMore = () => {
+		while (!socket.destroyed && sentCount < 600) {
+			sentCount += 1;
+			if (!socket.write(megabyte)) return;
+		}
+		socket.end();
+	};
+	socket.on("drain", sendMore);
+	socket.write(start);
+	sendMore();
+};
+
+test("a chat answer of 600 MB on one line does not end the router", async () => {
+	provider.answer = writeEndlessly('HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {"');
+	assert.equal((await sendMessage("local")).status, 200);
+});
+
+test("an image answer of 600 MB is refused", async () => {
+	const { providers } = createRoutes();
+	router.saveRoutes(createRoutes({ providers: [providers[0]] }));
+	const models = JSON.stringify({ data: [{ id: "painter", model_type: "image" }] });
+	const sendHugeImage = writeEndlessly('HTTP/1.1 200 OK\r\n\r\n{"data":[{"b64_json":"');
+	provider.answer = (socket, request) => {
+		if (request.startsWith("POST")) sendHugeImage(socket);
+		else socket.end(`HTTP/1.1 200 OK\r\ncontent-length: ${models.length}\r\n\r\n${models}`);
+	};
+	const outputPath = join(mkdtempSync(join(tmpdir(), "router-hostile-")), "fox.png");
+	assert.match(await callTool("generate_image", { prompt: "a fox", output_path: outputPath, size: "512x512" }), /over 256 MB/);
+});

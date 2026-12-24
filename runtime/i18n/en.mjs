@@ -189,6 +189,7 @@ export const en = {
 	"imageError.timedOut": "{provider} did not finish the image in {minutes} min",
 	"imageError.stoppedAnswering": "{provider} at {address} stopped answering ({reason})",
 	"imageError.noImageInAnswer": "{provider} answered without an image",
+	"imageError.answerTooLarge": "{provider} sent an answer over {maxMegabytes} MB, so nothing was saved",
 	"imageError.folderNotWritable": "cannot write to {folder} ({reason})",
 	"imageError.imageNotSaved": "cannot save {path} ({reason})",
 	"imageError.imageModelGone": "the image model {model} is not available. Start its provider or choose another model",

@@ -3,12 +3,13 @@ import http from "node:http";
 import https from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { generateImage } from "./image-generation.mjs";
 import { createImageJob } from "./image-job.mjs";
 import { createImageJobEndpoint } from "./image-job-endpoint.mjs";
 import { createImageTools } from "./image-tools.mjs";
-import { createLocalRequestCheck } from "./local-requests.mjs";
+import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
 import { routerPort } from "./router-port.mjs";
 import {
@@ -130,18 +131,35 @@ function listToolUseIdsFromEvent(event) {
 	return [];
 }
 
+const maxRecordedLineLength = 16 * 1024 * 1024;
+
+function recordToolUsesInLine(line, model) {
+	const payload = line.startsWith("data:") ? line.slice(5) : line;
+	try {
+		for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, model);
+	} catch {}
+}
+
 function createToolUseRecorder(model) {
-	let pendingText = "";
+	let parts = [];
+	let lineLength = 0;
+	const append = (text) => {
+		lineLength += text.length;
+		// A provider that never ends its line must not fill the memory.
+		if (lineLength > maxRecordedLineLength) parts = [];
+		else parts.push(text);
+	};
+	const endLine = () => {
+		if (parts.length > 0) recordToolUsesInLine(parts.join(""), model);
+		parts = [];
+		lineLength = 0;
+	};
 	return (chunk) => {
-		pendingText += chunk.toString("utf8");
-		const lines = pendingText.split("\n");
-		pendingText = lines.pop() ?? "";
-		for (const line of lines) {
-			const payload = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
-			if (!payload.startsWith("{")) continue;
-			try {
-				for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, model);
-			} catch {}
+		const [firstText, ...nextTexts] = chunk.toString("utf8").split("\n");
+		append(firstText);
+		for (const text of nextTexts) {
+			endLine();
+			append(text);
 		}
 	};
 }
@@ -187,16 +205,25 @@ function forwardRequest(request, response, originalBody, model) {
 		headers.host = anthropicHost;
 	}
 	headers["content-length"] = String(body.length);
-	const upstream = transport.request(
-		{ ...options, method: request.method, headers },
-		(upstreamResponse) => {
+	let hasAnswer = false;
+	const sendUpstreamError = (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`);
+	const upstream = transport.request({ ...options, method: request.method, headers }, (upstreamResponse) => {
+		hasAnswer = true;
+		try {
 			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
 			else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
-			upstreamResponse.pipe(response);
-		},
-	);
-	upstream.on("error", (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`));
+			// An answer that breaks off closes the client's connection too, so the client does not wait for the rest.
+			pipeline(upstreamResponse, response, () => {});
+		} catch (error) {
+			upstreamResponse.destroy();
+			sendUpstreamError(error);
+		}
+	});
+	upstream.on("error", sendUpstreamError);
+	upstream.on("close", () => {
+		if (!hasAnswer && !response.headersSent) sendUpstreamError(new Error("the connection closed without an answer"));
+	});
 	response.on("close", () => upstream.destroy());
 	upstream.end(body);
 	return target;
@@ -254,50 +281,43 @@ const handleMcpRequest = createMcpEndpoint({
 	isFromThisMac,
 });
 
-const server = http.createServer((request, response) => {
-	if (request.url === "/mcp") {
-		handleMcpRequest(request, response);
-		return;
-	}
-	if (request.url === "/images/job") {
-		handleImageJobRequest(request, response);
-		return;
-	}
+async function readRequestBody(request) {
+	const chunks = [];
+	for await (const chunk of request) chunks.push(chunk);
+	return Buffer.concat(chunks);
+}
+
+async function handleRequest(request, response) {
+	if (request.url === "/mcp") return handleMcpRequest(request, response);
+	if (request.url === "/images/job") return handleImageJobRequest(request, response);
 	// A container reaches the router under another host name, so a forwarded request is judged by its Origin alone.
 	const isAllowed = ownAddressPattern.test(request.url) ? isFromThisMac(request) : hasNoForeignOrigin(request);
 	if (!isAllowed) {
 		request.resume();
-		sendRouterError(response, 403, "web pages may not use this address");
-		return;
+		return sendRouterError(response, 403, "web pages may not use this address");
 	}
-	if (request.method === "GET" && request.url === "/health") {
-		sendHealth(response);
-		return;
-	}
+	if (request.method === "GET" && request.url === "/health") return sendHealth(response);
 	if (request.method === "GET" && request.url.startsWith("/tool-uses/")) {
 		const toolUse = localToolUsesById.get(decodeURIComponent(request.url.slice("/tool-uses/".length)));
-		response.writeHead(toolUse ? 200 : 404, { "content-type": "application/json" });
-		response.end(JSON.stringify(toolUse ?? { error: "not a local model tool use" }));
-		return;
+		return sendJson(response, toolUse ? 200 : 404, toolUse ?? { error: "not a local model tool use" });
 	}
 	if (request.method === "GET" && request.url === "/usage") {
-		response.writeHead(latestUsage ? 200 : 204, { "content-type": "application/json" });
-		response.end(latestUsage ? JSON.stringify(latestUsage) : undefined);
-		return;
+		if (latestUsage) return sendJson(response, 200, latestUsage);
+		return response.writeHead(204).end();
 	}
-	const chunks = [];
-	request.on("data", (chunk) => chunks.push(chunk));
-	request.on("end", () => {
-		const body = Buffer.concat(chunks);
-		const model = findRequestedModel(body);
-		let target = "error";
-		try {
-			target = forwardRequest(request, response, body, model);
-		} catch (error) {
-			sendRouterError(response, 500, error.message);
-		}
+	const body = await readRequestBody(request);
+	const model = findRequestedModel(body);
+	let target = "error";
+	try {
+		target = forwardRequest(request, response, body, model);
+	} finally {
 		console.log(`${new Date().toISOString()} ${request.method} ${request.url} ${model ?? "-"} -> ${target}`);
-	});
+	}
+}
+
+// One request must never end the process: every open answer and the image being made would go with it.
+const server = http.createServer((request, response) => {
+	handleRequest(request, response).catch((error) => sendRouterError(response, error instanceof URIError ? 400 : 500, error.message));
 });
 
 server.listen(listenPort, "127.0.0.1", () => {

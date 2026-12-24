@@ -28,25 +28,48 @@ async function waitForRouter(port) {
 	throw new Error("router did not start");
 }
 
-/** Runs the files a deploy writes, in a home folder and on a port of their own. */
-export async function startTestRouter({ omlxApiKey, routes }) {
+// The router asks Anthropic by its real name, so without this a test would leave the Mac.
+const createAnthropicStub = (port) => `
+import http from "node:http";
+import https from "node:https";
+https.request = ({ servername, ...options }, onResponse) => http.request({ ...options, host: "127.0.0.1", port: ${port} }, onResponse);
+`;
+
+/**
+ * Runs the files a deploy writes, in a home folder and on a port of their own. What the router sends to
+ * Anthropic goes to `anthropicPort` on this Mac, and without one nowhere.
+ */
+export async function startTestRouter({ omlxApiKey, routes, anthropicPort }) {
 	const homeDir = mkdtempSync(join(tmpdir(), "router-test-home-"));
 	mkdirSync(join(homeDir, ".omlx"));
 	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: omlxApiKey } }));
 	const runtimeDir = mkdtempSync(join(tmpdir(), "router-test-runtime-"));
 	for (const fileName of routerFileNames) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
+	const providerRoutesPath = join(runtimeDir, "provider-routes.json");
 	const imageSettingsPath = join(runtimeDir, "image-settings.json");
 	const saveRoutes = ({ imageSettings, ...nextRoutes }) => {
-		writeFileSync(join(runtimeDir, "provider-routes.json"), JSON.stringify(nextRoutes));
+		writeFileSync(providerRoutesPath, JSON.stringify(nextRoutes));
 		if (imageSettings) writeFileSync(imageSettingsPath, JSON.stringify(imageSettings));
 		else rmSync(imageSettingsPath, { force: true });
 	};
 	saveRoutes(routes);
 	const port = await findFreePort();
-	const routerProcess = spawn(process.execPath, [join(runtimeDir, "router.mjs")], {
+	const stubUrl = `data:text/javascript,${encodeURIComponent(createAnthropicStub(anthropicPort ?? (await findFreePort())))}`;
+	const routerProcess = spawn(process.execPath, ["--import", stubUrl, join(runtimeDir, "router.mjs")], {
 		env: { ...process.env, HOME: homeDir, CLAUDE_ROUTER_PORT: String(port) },
-		stdio: "ignore",
+		stdio: ["ignore", "pipe", "pipe"],
 	});
+	let logText = "";
+	for (const stream of [routerProcess.stdout, routerProcess.stderr]) stream.on("data", (chunk) => (logText += chunk));
 	await waitForRouter(port);
-	return { homeDir, port, imageSettingsPath, saveRoutes, stop: () => routerProcess.kill() };
+	return {
+		homeDir,
+		port,
+		providerRoutesPath,
+		imageSettingsPath,
+		saveRoutes,
+		getLogText: () => logText,
+		isRunning: () => routerProcess.exitCode === null && routerProcess.signalCode === null,
+		stop: () => routerProcess.kill(),
+	};
 }

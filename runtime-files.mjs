@@ -13,6 +13,7 @@ export const runtimeFileNames = [
 	"image-error.mjs",
 	"image-details.mjs",
 	"image-files.mjs",
+	"bounded-answer.mjs",
 	"image-generation.mjs",
 	"local-requests.mjs",
 	"image-job.mjs",

@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { dirname } from "node:path";
+import { readAnswer } from "./bounded-answer.mjs";
 import { ImageError } from "./image-error.mjs";
 import { saveImageDetails } from "./image-details.mjs";
 import { fitImage, getImageFormatFromPath, getImagesDir, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
@@ -11,6 +12,8 @@ import { assertImageSizeIsValid, calculateDrawnSize, calculateEnlargement, isIma
 
 // A provider can queue for minutes and then load the model; this only ends a request that will never answer.
 const generationTimeoutMs = 15 * 60 * 1000;
+// Far above any image a model draws, and below the longest text Node can hold.
+const maxAnswerBytes = 256 * 1024 * 1024;
 const maxSeed = 2 ** 31 - 1;
 const maxErrorDetailLength = 500;
 const inputNames = ["prompt", "output_path", "size", "steps", "seed", "model"];
@@ -64,18 +67,15 @@ function getImageModel(catalog, routes, { model: requestedModel, providerId }) {
 
 // Node's fetch gives up when response headers take longer than 300 s, and an image can queue that long.
 function postJson(url, { apiKey, body, signal }) {
-	const bytes = Buffer.from(JSON.stringify(body));
-	const headers = { "content-type": "application/json", "content-length": String(bytes.length) };
+	const requestBytes = Buffer.from(JSON.stringify(body));
+	const headers = { "content-type": "application/json", "content-length": String(requestBytes.length) };
 	if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 	return new Promise((resolve, reject) => {
 		const request = (url.startsWith("https:") ? https : http).request(url, { method: "POST", headers, signal }, (response) => {
-			const chunks = [];
-			response.on("data", (chunk) => chunks.push(chunk));
-			response.on("error", reject);
-			response.on("end", () => resolve({ status: response.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+			readAnswer(response, maxAnswerBytes).then((bytes) => resolve({ status: response.statusCode, text: bytes.toString("utf8") }), reject);
 		});
 		request.on("error", reject);
-		request.end(bytes);
+		request.end(requestBytes);
 	});
 }
 
@@ -115,6 +115,10 @@ async function requestImage(provider, { apiKey, body, signal, getNowMs }) {
 		const { name, baseUrl } = provider;
 		const minutes = generationTimeoutMs / 60_000;
 		if (timeoutSignal.aborted) throw new ImageError("timedOut", { provider: name, minutes }, `${name} did not finish the image in ${minutes} minutes`);
+		if (error.code === "ANSWER_TOO_LARGE") {
+			const maxMegabytes = maxAnswerBytes / 1024 ** 2;
+			throw new ImageError("answerTooLarge", { provider: name, maxMegabytes }, `${name} sent an answer over ${maxMegabytes} MB, so nothing was saved`);
+		}
 		const reason = error.code ?? error.message;
 		throw new ImageError("stoppedAnswering", { provider: name, address: baseUrl, reason }, `${name} at ${baseUrl} stopped answering (${reason})`);
 	}

@@ -188,6 +188,7 @@ export const pl = {
 	"imageError.timedOut": "{provider} nie skończył obrazu w {minutes} min",
 	"imageError.stoppedAnswering": "{provider} pod {address} przestał odpowiadać ({reason})",
 	"imageError.noImageInAnswer": "{provider} odpowiedział bez obrazu",
+	"imageError.answerTooLarge": "{provider}: odpowiedź ma ponad {maxMegabytes} MB, więc nic nie zapisano",
 	"imageError.folderNotWritable": "nie można zapisać w {folder} ({reason})",
 	"imageError.imageNotSaved": "nie można zapisać {path} ({reason})",
 	"imageError.imageModelGone": "model obrazów {model} jest niedostępny. Uruchom jego providera albo wybierz inny model",
