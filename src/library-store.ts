@@ -58,15 +58,24 @@ export function createLibraryStore(admin: RouterAdminPort, translate: Translate,
 	async function loadThumbnails(): Promise<void> {
 		if (isLoadingThumbnails) return;
 		isLoadingThumbnails = true;
+		try {
+			await loadMissingThumbnails();
+		} catch {
+			// The tiles stay without a thumbnail, and the next load asks again.
+		} finally {
+			isLoadingThumbnails = false;
+		}
+	}
+
+	async function loadMissingThumbnails(): Promise<void> {
 		for (let missing = findImageWithoutThumbnail(); missing.length > 0; missing = findImageWithoutThumbnail()) {
-			const answers = await admin.listImageThumbnails(missing.map(({ path }) => path)).catch(() => []);
+			const answers = await admin.listImageThumbnails(missing.map(({ path }) => path));
 			const urlsByPath = new Map(answers.map(({ path, thumbnailUrl }) => [path, thumbnailUrl]));
 			// An answer without any of them means that the files are gone or cannot be read, so asking again would never end.
 			const answered = urlsByPath.size === 0 ? missing : missing.filter(({ path }) => urlsByPath.has(path));
 			const added = Object.fromEntries(answered.map((image) => [getThumbnailKey(image), urlsByPath.get(image.path) ?? null]));
 			change({ thumbnailUrls: { ...state.thumbnailUrls, ...added } });
 		}
-		isLoadingThumbnails = false;
 	}
 
 	/** Reads the library again from the newest image until at least `count` images are there. */

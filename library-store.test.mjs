@@ -57,6 +57,23 @@ test("thumbnails that never come do not make the panel ask for ever", async () =
 	assert.equal(count, 1);
 });
 
+test("after a failed thumbnail request the next refresh asks again, and no tile stays empty", async () => {
+	let count = 0;
+	const { store } = createStore(3, {
+		listImageThumbnails: async (paths) => {
+			count += 1;
+			if (count === 1) throw new Error("the plugin is restarting");
+			return paths.map((path) => ({ path, thumbnailUrl: `data:${path}` }));
+		},
+	});
+	await store.refresh();
+	await settle();
+	assert.deepEqual([count, store.getState().thumbnailUrls], [1, {}]);
+	await store.refresh();
+	await settle();
+	assert.deepEqual(Object.values(store.getState().thumbnailUrls), ["data:/images/0.png", "data:/images/1.png", "data:/images/2.png"]);
+});
+
 test("the answer to an older search does not replace the newer one", async () => {
 	const answers = {};
 	const { store } = createStore(0, { listImages: ({ query }) => new Promise((resolve) => (answers[query] = () => resolve({ images: createImages(1).map((image) => ({ ...image, name: query })), matchCount: 1, totalCount: 1, hasMore: false, timings: [] }))) });
