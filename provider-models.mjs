@@ -1,4 +1,5 @@
 import { canGenerateImages, isImageModel } from "./runtime/image-models.mjs";
+import { findDrawingLimits } from "./runtime/image-size.mjs";
 
 const requestTimeoutMs = 5000;
 const nonChatEngineTypes = new Set(["audio_stt", "audio_tts", "embedding", "reranker", "image"]);
@@ -83,7 +84,10 @@ async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
 export async function fetchProviderCatalog(provider, { apiKey, fetch, translate }) {
 	const reportedModels = await fetchReportedModels(provider, { apiKey, fetch, translate });
 	const ids = reportedModels.filter((model) => !isImageModel(model)).map((model) => model.id);
-	const imageModels = reportedModels.filter(canGenerateImages).map((model) => ({ id: model.id }));
+	const imageModels = reportedModels.filter(canGenerateImages).map((model) => {
+		const drawingLimits = findDrawingLimits(model.image_limits);
+		return { id: model.id, ...(drawingLimits && { drawingLimits }) };
+	});
 	const canGenerate = imageModels.length > 0;
 	let models;
 	try {

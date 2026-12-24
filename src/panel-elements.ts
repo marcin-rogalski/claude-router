@@ -1,6 +1,13 @@
 import { createButton, createListGroupLabel, createStatus } from "orca-plugin-ui";
 import type { Translate } from "../runtime/i18n/translator.mjs";
 
+export function createElement(className: string, ...children: Node[]): HTMLDivElement {
+	const element = document.createElement("div");
+	element.className = className;
+	element.append(...children);
+	return element;
+}
+
 export type NoteTone = "muted" | "danger";
 
 export function createNote(text: string, tone: NoteTone = "muted"): HTMLParagraphElement {

@@ -2,12 +2,13 @@ import { getModelName } from "../model-names.mjs";
 import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
+import { createImageModelsSection, type ImageModelsViewActions } from "./image-models-view.ts";
 import { createNote, createNoProviderNote, createNoteWithButton, setFocusKey } from "./panel-elements.ts";
 import { getModelRowKey, haikuNoteKey, type PanelState } from "./panel-store.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 import type { CatalogModel, HaikuRoute, Provider, ProviderCatalog, RouterConfig } from "./protocol.ts";
 
-export type ModelsViewActions = {
+export type ModelsViewActions = ImageModelsViewActions & {
 	pinModel(providerId: string, model: string): void;
 	unpinModel(model: string): void;
 	openRenameModelDialog(rowKey: string, providerId: string, model: string): void;
@@ -210,6 +211,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			meta: pinnedRows.length === 0 ? undefined : formatModelCount(pinnedRows.length, translate),
 			content: [pinnedContent],
 		}),
+		createImageModelsSection(state, config, actions, sections, translator),
 		...availableElements,
 	);
 	return elements;

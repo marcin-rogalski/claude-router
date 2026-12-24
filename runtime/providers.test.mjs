@@ -22,9 +22,9 @@ import {
 	serialiseProviderRoutes,
 	setDefaultProvider,
 	setHaikuRoute,
-	setImageDefaults,
 	updateProvider,
 } from "./providers.mjs";
+import { pinImageModel } from "./image-settings.mjs";
 
 function createHomeDir({ hasOmlx }) {
 	const homeDir = mkdtempSync(join(tmpdir(), "providers-home-"));
@@ -235,22 +235,11 @@ test("the haiku route survives saving, needs a local model and goes with its pro
 	assert.throws(() => setHaikuRoute(routes, { providerId: "gone", model: "m" }), { code: "noSuchProvider" });
 });
 
-test("the image defaults survive saving and go with their provider", () => {
-	const imageDefaults = { providerId: "ollama", model: "painter", size: "1024x768", steps: 12 };
-	const routes = setImageDefaults(createRoutesWithOllama(), imageDefaults);
-	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(routes)).imageDefaults, imageDefaults);
-	assert.equal(removeProvider(routes, "ollama").imageDefaults, undefined);
-	assert.equal(setImageDefaults(routes).imageDefaults, undefined);
-	assert.deepEqual(setImageDefaults(routes, { size: "512x512" }).imageDefaults, { size: "512x512" });
-});
-
-test("image defaults the router cannot use are refused when set and ignored when read", () => {
+test("the image settings survive saving, and a provider's image models go with it", () => {
+	const pinned = { providerId: "ollama", model: "painter", steps: 12 };
 	const routes = createRoutesWithOllama();
-	assert.throws(() => setImageDefaults(routes, { providerId: "gone", model: "painter" }), { code: "noSuchProvider" });
-	assert.throws(() => setImageDefaults(routes, { size: "large" }), { code: "invalidImageSize" });
-	assert.throws(() => setImageDefaults(routes, { steps: 0 }), { code: "invalidImageSteps" });
-	const readDefaults = (imageDefaults) => parseProviderRoutes(JSON.stringify({ ...routes, imageDefaults })).imageDefaults;
-	assert.deepEqual(readDefaults({ size: "large", steps: 8 }), { steps: 8 });
-	assert.equal(readDefaults({ providerId: "gone", model: "painter", steps: 8 }), undefined);
-	assert.equal(readDefaults(undefined), undefined);
+	const changed = { ...routes, imageSettings: { ...pinImageModel(routes.imageSettings, pinned), defaultSize: "1024x1024" } };
+	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(changed)).imageSettings, changed.imageSettings);
+	const { pinnedModels, defaultModel, defaultSize } = removeProvider(changed, "ollama").imageSettings;
+	assert.deepEqual([pinnedModels, defaultModel, defaultSize], [[], undefined, "1024x1024"]);
 });

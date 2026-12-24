@@ -1,6 +1,7 @@
 import { findFileText, saveFileAtomically } from "./file-store.mjs";
 import { addModelPickerOption, listModelPickerOptions, removeModelPickerOption, setModelPickerLabel } from "./model-picker.mjs";
 import { getModelName } from "./model-names.mjs";
+import { ProviderError } from "./runtime/provider-error.mjs";
 import {
 	addModelRoute,
 	createDefaultProviderRoutes,
@@ -8,7 +9,6 @@ import {
 	getProvider,
 	isClaudeModel,
 	parseProviderRoutes,
-	ProviderError,
 	removeModelRoute,
 	serialiseProviderRoutes,
 } from "./runtime/providers.mjs";

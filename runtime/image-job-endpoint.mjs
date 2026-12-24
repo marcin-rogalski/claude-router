@@ -3,8 +3,8 @@ import { readBody, sendJson } from "./local-requests.mjs";
 async function readImageRequest(request) {
 	const body = JSON.parse(await readBody(request));
 	if (typeof body !== "object" || body === null) throw new Error("the body is not a JSON object");
-	const { prompt, size, seed } = body;
-	return { prompt, size, seed };
+	const { prompt, size, seed, providerId, model } = body;
+	return { prompt, size, seed, providerId, model };
 }
 
 /** Serves the image job: GET tells its state, POST starts one, DELETE cancels it. Each answers with the state. */

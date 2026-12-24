@@ -232,7 +232,7 @@ const homeDir = homedir();
 const createImageOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
 
 const handleImageJobRequest = createImageJobEndpoint({
-	imageJob: createImageJob({ generate: (request, { signal }) => generateImage(request, { ...createImageOptions(), signal }) }),
+	imageJob: createImageJob({ generate: ({ providerId, ...input }, { signal }) => generateImage(input, { ...createImageOptions(), providerId, signal }) }),
 	isFromThisMac,
 });
 

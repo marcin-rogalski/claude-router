@@ -3,6 +3,17 @@ import { getModelName, removeProviderModelNames, setModelName } from "./model-na
 import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
 import { fetchProviderCatalog } from "./provider-models.mjs";
 import {
+	addImageSize,
+	pinImageModel,
+	removeImageSize,
+	setDefaultImageModel,
+	setDefaultImageSize,
+	setImageModelSteps,
+	unpinImageModel,
+	updateImageSize,
+} from "./runtime/image-settings.mjs";
+import { ProviderError } from "./runtime/provider-error.mjs";
+import {
 	addProvider,
 	assertNewProviderKeyIsTyped,
 	assertStoredKeyStaysAtAddress,
@@ -11,12 +22,10 @@ import {
 	getProviderKind,
 	listModelsRoutedTo,
 	parseProviderBaseUrl,
-	ProviderError,
 	providerKinds,
 	removeProvider,
 	setDefaultProvider,
 	setHaikuRoute,
-	setImageDefaults,
 	updateProvider,
 } from "./runtime/providers.mjs";
 import { getMessageFromError } from "./worker-language.mjs";
@@ -41,7 +50,7 @@ async function getModelsConfig(orca, paths, router) {
 		pinnedModels: listPinnedModels(paths),
 		modelNames: await getModelNames(orca),
 		haikuRoute: routes.haikuRoute ?? null,
-		imageDefaults: routes.imageDefaults ?? null,
+		imageSettings: routes.imageSettings,
 		isRestartPending: router.isRestartPending(),
 	};
 }
@@ -144,10 +153,23 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		return getConfig();
 	});
 
-	handle("images.setDefaults", async (imageDefaults) => {
-		saveProviderRoutes(paths, setImageDefaults(getProviderRoutes(paths), imageDefaults));
-		return getConfig();
-	});
+	// Image models stay out of the Claude Code model picker: they cannot chat.
+	const handleImageSettings = (name, change) =>
+		handle(name, async (input) => {
+			const routes = getProviderRoutes(paths);
+			if (input.providerId !== undefined) getProvider(routes, input.providerId);
+			saveProviderRoutes(paths, { ...routes, imageSettings: change(routes.imageSettings, input) });
+			return getConfig();
+		});
+
+	handleImageSettings("imageModels.pin", pinImageModel);
+	handleImageSettings("imageModels.unpin", unpinImageModel);
+	handleImageSettings("imageModels.setDefault", setDefaultImageModel);
+	handleImageSettings("imageModels.setSteps", setImageModelSteps);
+	handleImageSettings("imageSizes.add", addImageSize);
+	handleImageSettings("imageSizes.update", (settings, { previousSize, size, name }) => updateImageSize(settings, previousSize, { size, name }));
+	handleImageSettings("imageSizes.remove", (settings, { size }) => removeImageSize(settings, size));
+	handleImageSettings("imageSizes.setDefault", (settings, { size }) => setDefaultImageSize(settings, size));
 
 	handle("router.restart", async () => {
 		await router.restart();

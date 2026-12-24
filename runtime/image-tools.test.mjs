@@ -4,6 +4,8 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
+import { getImageSize } from "./image-files.mjs";
+import { listImageDetails } from "./image-details.mjs";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
@@ -102,7 +104,7 @@ test("an image is saved at the given path and comes back with its details and a 
 	assert.equal(isError, undefined);
 	const image = JSON.parse(content[0].text);
 	assert.deepEqual([image.path, image.seed, image.model, image.provider, typeof image.seconds], [outputPath, 7, "painter", "oMLX", "number"]);
-	assert.deepEqual(readFileSync(outputPath), imageBytes);
+	assert.ok(readFileSync(outputPath).equals(imageBytes));
 	const { body } = getLastImageRequest();
 	assert.deepEqual([body.model, body.seed, body.size, body.steps, body.output_format, body.n], ["painter", 7, "512x512", 4, "png", 1]);
 	if (process.platform === "darwin") {
@@ -116,9 +118,46 @@ test("without a path the image goes to the pictures folder, with a seed the agen
 	const image = JSON.parse((await callTool("generate_image", { prompt: "Żółty kot, 2 koty!" })).content[0].text);
 	assert.match(image.path, /Pictures\/claude-router\/\d{4}-\d{2}-\d{2}-\d{6}-zołty-kot-2-koty\.png$/);
 	assert.ok(image.path.startsWith(router.homeDir));
-	assert.deepEqual(readFileSync(image.path), imageBytes);
 	assert.equal(getLastImageRequest().body.seed, image.seed);
-	assert.equal(getLastImageRequest().body.size, "auto");
+	assert.equal(getLastImageRequest().body.size, "1920x1088", "Full HD, on the grid the model draws on");
+	if (process.platform !== "darwin") return;
+	assert.equal(await getImageSize(image.path), "1920x1080");
+	const details = (await listImageDetails([image.path])).get(image.path);
+	assert.deepEqual([details.prompt, details.providerId, details.model, details.size, details.drawnSize, details.seed], ["Żółty kot, 2 koty!", "omlx", "painter", "1920x1080", "512x512", image.seed]);
+});
+
+test("an image larger than the model draws is enlarged to the exact size, and the answer says so", { skip: process.platform !== "darwin" }, async () => {
+	for (const [size, extension] of [["3840x2160", "png"], ["700x300", "jpg"]]) {
+		const outputPath = join(outputDir, `large.${extension}`);
+		const image = JSON.parse((await callTool("generate_image", { prompt: "x", size, output_path: outputPath })).content[0].text);
+		assert.deepEqual([image.size, image.drawnSize, await getImageSize(outputPath)], [size, "512x512", size]);
+		assert.match(image.note, new RegExp(`drew 512x512.*enlarged to ${size}`));
+		assert.equal((await listImageDetails([outputPath])).size, 0, "only images of the library carry their details");
+	}
+	assert.equal(provider.requests.filter(({ path }) => path === "/v1/images/generations")[0].body.size, "2048x1152");
+});
+
+test("the limits a provider reports for its model decide the size asked of it", async () => {
+	const image_limits = { min_side: 256, max_side: 4096, max_pixels: 4_435_968, multiple_of: 16 };
+	for (const [models, askedSize] of [[[createImageModel("painter")], "2048x1152"], [[{ ...createImageModel("painter"), image_limits }], "2560x1440"]]) {
+		provider.models = models;
+		await callTool("generate_image", { prompt: "x", size: "2560x1440" });
+		assert.equal(getLastImageRequest().body.size, askedSize);
+	}
+});
+
+test("an image that only loses its edges is not called enlarged", { skip: process.platform !== "darwin" }, async () => {
+	const outputPath = join(outputDir, "cut.png");
+	const image = JSON.parse((await callTool("generate_image", { prompt: "x", size: "500x400", output_path: outputPath })).content[0].text);
+	assert.deepEqual([await getImageSize(outputPath), image.note], ["500x400", undefined]);
+});
+
+test("a file that cannot be fitted keeps the drawn image and says so", async () => {
+	const outputPath = join(outputDir, "fox.webp");
+	const image = JSON.parse((await callTool("generate_image", { prompt: "x", size: "640x480", output_path: outputPath })).content[0].text);
+	assert.ok(readFileSync(outputPath).equals(imageBytes));
+	assert.equal(image.size, "512x512");
+	assert.match(image.note, /has the size the model drew, not 640x480/);
 });
 
 test("an existing file, a relative path, an unknown extension and an unknown input are refused before the provider is asked for an image", async () => {
@@ -142,19 +181,26 @@ test("the provider gets its own key, never the Anthropic credential", async () =
 	}
 });
 
-test("the chosen default brings its size and steps, and another model does not get them", async () => {
+test("the default model and size serve agents that name none, and each pinned model brings its own steps", async () => {
 	provider.models = [createImageModel("painter"), createImageModel("sketcher")];
 	assert.match(await getToolError("generate_image", { prompt: "x" }), /several image models and no default: pass model, one of painter, sketcher/);
-	router.saveRoutes(createRoutes({ imageDefaults: { providerId: "omlx", model: "sketcher", size: "768x512", steps: 9 } }));
+	const sketcher = { providerId: "omlx", model: "sketcher" };
+	const sizes = [{ size: "1024x1024" }, { size: "768x512", name: "Small" }];
+	const imageSettings = { pinnedModels: [{ ...sketcher, steps: 9 }, { providerId: "omlx", model: "painter", steps: 3 }], defaultModel: sketcher, sizes, defaultSize: "768x512" };
+	router.saveRoutes(createRoutes({ imageSettings }));
+	const getAsked = () => [getLastImageRequest().body.model, getLastImageRequest().body.size, getLastImageRequest().body.steps];
 	await callTool("generate_image", { prompt: "x" });
-	assert.deepEqual([getLastImageRequest().body.model, getLastImageRequest().body.size, getLastImageRequest().body.steps], ["sketcher", "768x512", 9]);
+	assert.deepEqual(getAsked(), ["sketcher", "768x512", 9]);
 	await callTool("generate_image", { prompt: "x", model: "painter" });
-	assert.deepEqual([getLastImageRequest().body.model, getLastImageRequest().body.size, getLastImageRequest().body.steps], ["painter", "auto", undefined]);
+	assert.deepEqual(getAsked(), ["painter", "768x512", 3]);
+	await callTool("generate_image", { prompt: "x", steps: 5, size: "1024x1024" });
+	assert.deepEqual(getAsked(), ["sketcher", "1024x1024", 5]);
 	const list = JSON.parse((await callTool("list_image_models")).content[0].text);
 	assert.deepEqual(list.models, [
-		{ model: "sketcher", provider: "oMLX", isDefault: true, defaultSize: "768x512", defaultSteps: 9 },
-		{ model: "painter", provider: "oMLX", isDefault: false },
+		{ model: "sketcher", provider: "oMLX", isDefault: true, defaultSteps: 9 },
+		{ model: "painter", provider: "oMLX", isDefault: false, defaultSteps: 3 },
 	]);
+	assert.deepEqual([list.defaultSize, list.sizes], ["768x512", sizes]);
 });
 
 test("each refusal of the provider says what happened and hides its key", async () => {
@@ -182,7 +228,7 @@ test("no provider, no image model, an unknown model and a provider that is down 
 test("when the client leaves, the request to the provider is closed", async () => {
 	provider.isSilent = true;
 	const controller = new AbortController();
-	await postMessage({ id: 5, method: "tools/call", params: { name: "generate_image", arguments: { prompt: "x" } } }, { signal: controller.signal });
+	const response = await postMessage({ id: 5, method: "tools/call", params: { name: "generate_image", arguments: { prompt: "x" } } }, { signal: controller.signal });
 	const waitFor = async (check) => {
 		for (let attempt = 0; attempt < 200 && !check(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10));
 		assert.ok(check());
@@ -191,4 +237,6 @@ test("when the client leaves, the request to the provider is closed", async () =
 	assert.equal(provider.closedCount, 0);
 	controller.abort();
 	await waitFor(() => provider.closedCount === 1);
+	// Reading it here keeps it alive until now: a collected response closes its connection early.
+	assert.equal(response.status, 200);
 });

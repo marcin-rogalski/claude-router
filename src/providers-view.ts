@@ -1,10 +1,9 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
 import { formatAddress, formatModelCount } from "./format.ts";
-import { createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
+import { createElement, createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
 import { getProviderRowKey, type PanelState } from "./panel-store.ts";
-import type { Provider, ProviderCatalog } from "./protocol.ts";
-import { createProviderDetails, type SetImageDefaults } from "./provider-images-view.ts";
+import type { Provider, ProviderCapabilities, ProviderCatalog } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
 export type ProvidersViewActions = {
@@ -12,8 +11,12 @@ export type ProvidersViewActions = {
 	openEditProviderDialog(provider: Provider): void;
 	setDefaultProvider(provider: Provider): void;
 	requestProviderRemoval(provider: Provider): void;
-	setImageDefaults: SetImageDefaults;
 };
+
+function createCapabilityBadges({ canChat, canGenerateImages }: ProviderCapabilities, translate: Translate): HTMLElement | undefined {
+	const badges = [...(canChat ? [translate("providers.canChat")] : []), ...(canGenerateImages ? [translate("providers.canGenerateImages")] : [])];
+	return badges.length === 0 ? undefined : createElement("router-provider-badges", ...badges.map((text) => createBadge({ text })));
+}
 
 export const addProviderFocusKey = { row: "providers-head", action: "add" };
 
@@ -72,7 +75,8 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	wrapper.append(row);
 	const rowError = state.rowErrors[rowKey];
 	if (rowError !== undefined) wrapper.append(createNote(rowError, "danger"));
-	if (catalog?.isReachable) wrapper.append(createProviderDetails(catalog, state, actions.setImageDefaults, translate));
+	const badges = catalog?.isReachable ? createCapabilityBadges(catalog.capabilities, translate) : undefined;
+	if (badges) wrapper.append(badges);
 	return wrapper;
 }
 

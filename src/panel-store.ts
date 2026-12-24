@@ -1,6 +1,6 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
 import { getErrorMessage } from "./format.ts";
-import type { HaikuRoute, ImageDefaults, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
+import type { HaikuRoute, ImageModelRef, NamedImageSize, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export const panelTabs = ["models", "images", "providers"] as const;
@@ -23,8 +23,8 @@ export type PanelState = {
 export const haikuNoteKey = "haiku-note";
 export const getModelRowKey = (model: string) => `model:${model}`;
 export const getProviderRowKey = (providerId: string) => `provider:${providerId}`;
-
-export const getProviderImagesRowKey = (providerId: string) => `provider-images:${providerId}`;
+export const getImageModelRowKey = ({ providerId, model }: ImageModelRef) => `image-model:${providerId}:${model}`;
+export const getImageSizeRowKey = (size: string) => `image-size:${size}`;
 
 export type PanelStore = ReturnType<typeof createPanelStore>;
 
@@ -112,8 +112,25 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
-		setImageDefaults: (providerId: string, imageDefaults: ImageDefaults) =>
-			changeConfig(getProviderImagesRowKey(providerId), translate("store.imageDefaultsFailed"), routesFileHint, () => admin.setImageDefaults(imageDefaults)),
+		pinImageModel: (imageModel: ImageModelRef) =>
+			changeConfig(getImageModelRowKey(imageModel), translate("store.pinFailed", { model: imageModel.model }), routesFileHint, () => admin.pinImageModel(imageModel)),
+		unpinImageModel: (imageModel: ImageModelRef) =>
+			changeConfig(getImageModelRowKey(imageModel), translate("store.unpinFailed", { model: imageModel.model }), routesFileHint, () => admin.unpinImageModel(imageModel)),
+		setDefaultImageModel: (imageModel: ImageModelRef) =>
+			changeConfig(getImageModelRowKey(imageModel), translate("store.defaultFailed", { name: imageModel.model }), routesFileHint, () => admin.setDefaultImageModel(imageModel)),
+		async setImageModelSteps(imageModel: ImageModelRef, steps: number | undefined) {
+			change({ config: await admin.setImageModelSteps(imageModel, steps) });
+		},
+		async addImageSize(imageSize: NamedImageSize) {
+			change({ config: await admin.addImageSize(imageSize) });
+		},
+		async updateImageSize(previousSize: string, imageSize: NamedImageSize) {
+			change({ config: await admin.updateImageSize(previousSize, imageSize) });
+		},
+		removeImageSize: (size: string) =>
+			changeConfig(getImageSizeRowKey(size), translate("store.removeFailed", { name: size }), routesFileHint, () => admin.removeImageSize(size)),
+		setDefaultImageSize: (size: string) =>
+			changeConfig(getImageSizeRowKey(size), translate("store.defaultFailed", { name: size }), routesFileHint, () => admin.setDefaultImageSize(size)),
 		setDefaultProvider: (providerId: string, name: string) =>
 			changeConfig(getProviderRowKey(providerId), translate("store.defaultFailed", { name }), routesFileHint, () =>
 				admin.setDefaultProvider(providerId),

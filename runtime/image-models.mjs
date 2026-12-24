@@ -1,3 +1,5 @@
+import { findDrawingLimits } from "./image-size.mjs";
+
 const requestTimeoutMs = 5000;
 
 /** Reads one entry of a provider's /v1/models. An image model cannot chat, whatever it can do with images. */
@@ -20,7 +22,7 @@ async function fetchProviderImageModels(provider, { findApiKey, fetch, signal })
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
 	const reportedModels = (await response.json())?.data;
 	if (!Array.isArray(reportedModels)) throw new Error("no model list");
-	return reportedModels.filter((model) => typeof model?.id === "string" && canGenerateImages(model)).map((model) => ({ model: model.id, provider }));
+	return reportedModels.filter((model) => typeof model?.id === "string" && canGenerateImages(model)).map((model) => ({ model: model.id, provider, drawingLimits: findDrawingLimits(model.image_limits) }));
 }
 
 /** Asks every provider. One that fails is listed in `failures`, so its models are not reported as missing. */
@@ -38,7 +40,7 @@ export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
 }
 
 /** The model the owner chose or, when nothing is chosen, the only one there is. */
-export function findDefaultImageModel(imageModels, imageDefaults) {
-	if (imageDefaults?.model === undefined) return imageModels.length === 1 ? imageModels[0] : undefined;
-	return imageModels.find(({ model, provider }) => model === imageDefaults.model && provider.id === imageDefaults.providerId);
+export function findDefaultImageModel(imageModels, { defaultModel }) {
+	if (defaultModel === undefined) return imageModels.length === 1 ? imageModels[0] : undefined;
+	return imageModels.find(({ model, provider }) => model === defaultModel.model && provider.id === defaultModel.providerId);
 }

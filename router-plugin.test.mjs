@@ -560,14 +560,20 @@ test("an upgrade raises the timeout of the existing hook entry once and adds no 
 	await runWithRouterPlugin(homeDir, { host }, async () => assert.deepEqual(listHookTimeouts(), [90]));
 });
 
-test("the image defaults are saved in the routes file and shown in the config", async () => {
+test("image models and sizes are saved in the routes file, and the Claude Code model picker never sees them", async () => {
 	const { homeDir, paths } = createHome();
 	await runWithRouterPlugin(homeDir, {}, async ({ worker }) => {
-		const imageDefaults = { providerId: "omlx", model: "painter", size: "1024x1024", steps: 12 };
-		assert.deepEqual((await worker.request("images.setDefaults", imageDefaults)).imageDefaults, imageDefaults);
-		assert.deepEqual(readRoutes(paths).imageDefaults, imageDefaults);
-		await assert.rejects(worker.request("images.setDefaults", { size: "huge" }), /nie jest rozmiarem obrazu/);
-		assert.equal((await worker.request("images.setDefaults", {})).imageDefaults, null);
-		assert.equal(readRoutes(paths).imageDefaults, undefined);
+		const painter = { providerId: "omlx", model: "painter" };
+		const before = readFileSync(paths.claudeSettingsPath, "utf8");
+		await worker.request("imageModels.pin", painter);
+		const { imageSettings, pinnedModels } = await worker.request("imageModels.setSteps", { ...painter, steps: 12 });
+		assert.deepEqual([imageSettings.pinnedModels, imageSettings.defaultModel], [[{ ...painter, steps: 12 }], painter]);
+		assert.deepEqual(readRoutes(paths).imageSettings, imageSettings);
+		assert.equal(pinnedModels.some(({ model }) => model === "painter"), false);
+		assert.equal(readFileSync(paths.claudeSettingsPath, "utf8"), before);
+		await worker.request("imageSizes.add", { name: "Baner", size: "1500x500" });
+		assert.equal((await worker.request("imageSizes.setDefault", { size: "1500x500" })).imageSettings.defaultSize, "1500x500");
+		await assert.rejects(worker.request("imageSizes.add", { name: "Baner", size: "huge" }), /nie jest rozmiarem obrazu/);
+		await assert.rejects(worker.request("imageSizes.add", { name: "Drugi", size: "1500x500" }), /już jest na liście/);
 	});
 });

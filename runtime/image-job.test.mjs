@@ -78,7 +78,7 @@ async function answerImage({ status, body }) {
 }
 
 test("a started image goes on after the caller has left, and a later caller finds it saved with its seed and time", async () => {
-	const started = await askJob("POST", { prompt: "a fox", size: "1024x1024" });
+	const started = await askJob("POST", { prompt: "a fox", size: "512x512" });
 	assert.equal(started.status, 202);
 	assert.equal(started.body.phase, "running");
 	assert.ok(started.body.elapsedMs >= 0);
@@ -86,9 +86,9 @@ test("a started image goes on after the caller has left, and a later caller find
 	await answerImage(finishedAnswer);
 
 	const { image, ...job } = await waitForPhase("finished");
-	assert.deepEqual(job, { phase: "finished", prompt: "a fox", size: "1024x1024" });
+	assert.deepEqual(job, { phase: "finished", prompt: "a fox", size: "512x512" });
 	assert.ok(image.path.startsWith(join(router.homeDir, "Pictures", "claude-router")));
-	assert.deepEqual(readFileSync(image.path), imageBytes);
+	assert.ok(readFileSync(image.path).equals(imageBytes));
 	assert.equal(image.seed, provider.imageRequests[0].seed);
 	assert.equal(typeof image.seconds, "number");
 });
@@ -135,12 +135,13 @@ test("every failure carries a code and the values that a dictionary needs", asyn
 	const cases = [
 		[{ request: { prompt: " " } }, "emptyPrompt", {}],
 		[{ request: { prompt: "x", seed: -1 } }, "invalidSeed", { max: 2 ** 31 - 1 }],
-		[{ request: { prompt: "x", size: "big" } }, "invalidImageSize", { text: "big" }],
+		[{ request: { prompt: "x", size: "big" } }, "invalidImageSize", { text: "big", max: 8192 }],
 		[{ routes: { providers: [], providerIdsByModel: {} } }, "noProvider", {}],
 		[{ models: [] }, "noImageModelOffered", { providers: "oMLX" }],
 		[{ routes: { ...provider.routes, providers: [downProvider] } }, "noImageModelAvailable", { failures: `oMLX (${downUrl}, ECONNREFUSED)` }],
 		[{ models: twoModels }, "noDefaultImageModel", {}],
 		[{ routes: { ...provider.routes, imageDefaults: { providerId: "omlx", model: "gone" } } }, "defaultImageModelGone", { model: "gone" }],
+		[{ request: { prompt: "x", providerId: "omlx", model: "gone" } }, "imageModelGone", { model: "gone" }],
 		[refuse(507, "Waited"), "outOfMemory", { provider: "oMLX", seconds: 0, detail: "Waited" }],
 		[refuse(422, `no ${omlxApiKey}`), "requestRefused", { provider: "oMLX", detail: "no ***" }],
 		[refuse(403, "no"), "apiKeyRefused", { provider: "oMLX", status: 403 }],
@@ -163,6 +164,15 @@ test("every failure carries a code and the values that a dictionary needs", asyn
 		}
 		await askJob("DELETE");
 	}
+});
+
+test("the model chosen in the panel makes the image, and the job tells which one it was", async () => {
+	provider.models = [createImageModel("painter"), createImageModel("sketcher")];
+	router.saveRoutes({ ...provider.routes, imageDefaults: { providerId: "omlx", model: "painter", steps: 4 } });
+	await askJob("POST", { prompt: "a fox", size: "512x512", providerId: "omlx", model: "sketcher" });
+	await answerImage(finishedAnswer);
+	const job = await waitForPhase("finished");
+	assert.deepEqual([job.providerId, job.model, job.image.model, provider.imageRequests[0].model, provider.imageRequests[0].steps], ["omlx", "sketcher", "sketcher", "sketcher", undefined]);
 });
 
 test("the caller cannot choose where the image is saved", async () => {

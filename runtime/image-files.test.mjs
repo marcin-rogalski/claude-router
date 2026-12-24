@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -23,14 +23,15 @@ test("a prompt without letters or digits still gives a file name, and a long one
 	assert.ok(longPath.split("/").at(-1).length < 80);
 });
 
-test("the image list has only images, the newest first, and a missing folder gives an empty one", async () => {
+test("the image list has only images and no links, the newest first, and a missing folder gives an empty one", async () => {
 	const folder = createFolder();
 	for (const [name, savedAtSeconds] of [["old.png", 100], ["new.JPG", 300], ["middle.webp", 200], ["notes.txt", 400], [".hidden.png", 500]]) {
 		writeFileSync(join(folder, name), "x");
 		utimesSync(join(folder, name), savedAtSeconds, savedAtSeconds);
 	}
 	mkdirSync(join(folder, "folder.png"));
-	assert.deepEqual(await listImageFiles(folder), [
+	symlinkSync(join(folder, "old.png"), join(folder, "link.png"));
+	assert.deepEqual((await listImageFiles(folder)).map(({ path, savedAtMs }) => ({ path, savedAtMs })), [
 		{ path: join(folder, "new.JPG"), savedAtMs: 300_000 },
 		{ path: join(folder, "middle.webp"), savedAtMs: 200_000 },
 		{ path: join(folder, "old.png"), savedAtMs: 100_000 },

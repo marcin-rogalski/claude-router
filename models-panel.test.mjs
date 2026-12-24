@@ -52,7 +52,7 @@ async function listAvailableTitles(page) {
 test("the models tab lists pinned models, then one section per provider", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
-		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
+		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "Modele obrazów", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
 		assert.equal(await page.getByText("widoczne w /model").count(), 0);
 		assert.deepEqual(await listTitlesBySection(page), {
 			Przypięte: [qwen, nemo, gemma],
@@ -144,15 +144,17 @@ test("a pinned row whose provider is down shows the problem instead of the pin",
 	});
 });
 
+const noImageModelsText = "Żaden provider nie ma modelu obrazów.";
+
 test("messages on the models tab are hints, and the one below the lists keeps clear space above it", async () => {
 	const omlxModelIds = [qwenId, nemoId, museId];
 	const allPinned = omlxModelIds.map((model) => ({ providerId: "omlx", model }));
 	await runWithPanel({ providers: [], omlxModelIds, pinned: allPinned, haikuModel: undefined }, {}, async ({ page }) => {
-		const hint = page.getByRole("note");
+		const hint = page.getByRole("note").filter({ hasNotText: noImageModelsText });
 		await hint.waitFor();
 		assert.equal(await hint.innerText(), "Wszystkie modele są przypięte albo providerzy nie mają innych.");
 		assert.equal(await hint.evaluate((element) => element.classList.contains("ds-hint")), true);
-		assert.equal(await page.locator(".ds-section .ds-hint").count(), 0, "the hint sits outside the section");
+		assert.equal(await page.locator(".ds-section .ds-hint").filter({ hasNotText: noImageModelsText }).count(), 0, "the hint sits outside the section");
 		const sectionBox = await page.locator(".ds-section").last().boundingBox();
 		const hintBox = await hint.boundingBox();
 		assert.ok(hintBox.y - (sectionBox.y + sectionBox.height) >= 16, "at least 16 px between the section and the hint");
@@ -164,7 +166,7 @@ test("messages on the models tab are hints, and the one below the lists keeps cl
 	});
 	await runWithPanel({ isOllamaUp: true }, {}, async ({ page }) => {
 		await page.getByRole("button", { name: /^LM Studio/ }).click();
-		assert.equal(await page.locator(".ds-section .ds-hint").innerText(), "Przypięte modele zostają.");
+		assert.equal(await page.locator(".ds-section .ds-hint").filter({ hasNotText: noImageModelsText }).innerText(), "Przypięte modele zostają.");
 		assert.equal(await page.locator(".router-note").count(), 0, "no plain note is left on the models tab");
 	});
 });
