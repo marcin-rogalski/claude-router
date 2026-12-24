@@ -24,8 +24,14 @@
 			"theme": "dark"
 		},
 		{
+			"path": "assets/screenshots/images.png",
+			"alt": "The Images tab: a prompt, the finished image with its seed and time, and the recent images",
+			"caption": "Make images with a local model",
+			"theme": "dark"
+		},
+		{
 			"path": "assets/screenshots/providers.png",
-			"alt": "The Providers tab: oMLX as the default provider, Ollama working, LM Studio not answering",
+			"alt": "The Providers tab: oMLX as the default provider with its image settings, Ollama working, LM Studio not answering",
 			"caption": "See which provider answers",
 			"theme": "dark"
 		}
