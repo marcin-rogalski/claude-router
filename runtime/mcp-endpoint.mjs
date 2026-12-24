@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { readBody, sendJson } from "./local-requests.mjs";
 
 const supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const maxBodyBytes = 1024 * 1024;
 // Claude Code ends an HTTP tool call after 5 minutes without a response or progress.
 const defaultProgressIntervalMs = 10 * 1000;
 const errorCodes = { parse: -32700, invalidRequest: -32600, methodNotFound: -32601, invalidParams: -32602 };
@@ -14,26 +14,7 @@ class RpcError extends Error {
 	}
 }
 
-function sendJson(response, status, body, headers = {}) {
-	response.writeHead(status, { "content-type": "application/json", ...headers });
-	response.end(JSON.stringify(body));
-}
-
 const createErrorMessage = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
-
-function readBody(request) {
-	return new Promise((resolve, reject) => {
-		const chunks = [];
-		let length = 0;
-		request.on("data", (chunk) => {
-			length += chunk.length;
-			if (length > maxBodyBytes) reject(new RpcError(errorCodes.invalidRequest, "the request is too large"));
-			else chunks.push(chunk);
-		});
-		request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-		request.on("error", reject);
-	});
-}
 
 async function readMessage(request) {
 	const text = await readBody(request);
@@ -52,15 +33,8 @@ async function readMessage(request) {
  * without a new handshake. A tool is `{ definition, call(input, { signal }) }`; `call` returns MCP
  * content, and what it throws reaches the agent as the tool's error.
  */
-export function createMcpEndpoint({ serverInfo, instructions, tools, port, progressIntervalMs = defaultProgressIntervalMs }) {
-	const ownHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-	const ownOrigins = new Set([...ownHosts].map((host) => `http://${host}`));
+export function createMcpEndpoint({ serverInfo, instructions, tools, isFromThisMac, progressIntervalMs = defaultProgressIntervalMs }) {
 	const callsByKey = new Map();
-
-	// A page whose name was rebound to 127.0.0.1 still sends its own Host and Origin.
-	function isFromThisMac({ headers }) {
-		return ownHosts.has(headers.host?.toLowerCase()) && (headers.origin === undefined || ownOrigins.has(headers.origin));
-	}
 
 	// Request ids repeat between clients, so a call is known by its session too.
 	function createCallKey(request, id) {

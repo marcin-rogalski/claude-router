@@ -11,11 +11,11 @@ export function canGenerateImages(reportedModel) {
 	return !Array.isArray(tasks) || tasks.length === 0 || tasks.includes("generation");
 }
 
-async function fetchProviderImageModels(provider, { findApiKey, fetch }) {
+async function fetchProviderImageModels(provider, { findApiKey, fetch, signal }) {
 	const apiKey = findApiKey(provider);
 	const response = await fetch(`${provider.baseUrl.replace(/\/$/, "")}/v1/models`, {
 		headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-		signal: AbortSignal.timeout(requestTimeoutMs),
+		signal: AbortSignal.any([AbortSignal.timeout(requestTimeoutMs), ...(signal ? [signal] : [])]),
 	});
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
 	const reportedModels = (await response.json())?.data;
@@ -24,12 +24,12 @@ async function fetchProviderImageModels(provider, { findApiKey, fetch }) {
 }
 
 /** Asks every provider. One that fails is listed in `failures`, so its models are not reported as missing. */
-export async function fetchImageCatalog(routes, { findApiKey, fetch }) {
+export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
 	const isDefault = (provider) => provider.id === routes.defaultProviderId;
 	const providers = [...routes.providers].sort((left, right) => Number(isDefault(right)) - Number(isDefault(left)));
 	const imageModels = [];
 	const failures = [];
-	const answers = await Promise.allSettled(providers.map((provider) => fetchProviderImageModels(provider, { findApiKey, fetch })));
+	const answers = await Promise.allSettled(providers.map((provider) => fetchProviderImageModels(provider, { findApiKey, fetch, signal })));
 	answers.forEach((answer, index) => {
 		if (answer.status === "fulfilled") imageModels.push(...answer.value);
 		else failures.push({ provider: providers[index], reason: answer.reason?.cause?.code ?? answer.reason?.message ?? String(answer.reason) });

@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import http from "node:http";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { startTestRouter } from "./router-harness.mjs";
+
+const omlxApiKey = "omlx-test-key";
+const imageBytes = readFileSync(new URL("../assets/icon.png", import.meta.url));
+const finishedAnswer = { status: 200, body: { data: [{ b64_json: imageBytes.toString("base64"), size: "1024x1024", steps: 12 }] } };
+const provider = { waiting: [], imageRequests: [], closedCount: 0 };
+let router;
+
+before(async () => {
+	provider.server = http.createServer((request, response) => {
+		const chunks = [];
+		request.on("data", (chunk) => chunks.push(chunk));
+		request.on("end", () => {
+			if (request.url === "/v1/images/generations") {
+				provider.imageRequests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+				provider.waiting.push(response);
+				response.on("close", () => (provider.closedCount += 1));
+				return;
+			}
+			response.writeHead(200, { "content-type": "application/json" });
+			response.end(JSON.stringify({ data: [{ id: "painter", model_type: "image" }] }));
+		});
+	});
+	await new Promise((resolve) => provider.server.listen(0, "127.0.0.1", resolve));
+	const baseUrl = `http://127.0.0.1:${provider.server.address().port}`;
+	router = await startTestRouter({ omlxApiKey, routes: { providers: [{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl }], defaultProviderId: "omlx", providerIdsByModel: {} } });
+});
+
+beforeEach(async () => {
+	await askJob("DELETE");
+	Object.assign(provider, { waiting: [], imageRequests: [], closedCount: 0 });
+});
+
+after(() => {
+	router?.stop();
+	provider.server?.close();
+});
+
+function askJob(method = "GET", body, headers = {}) {
+	return new Promise((resolve, reject) => {
+		const request = http.request({ host: "127.0.0.1", port: router.port, path: "/images/job", method, headers }, (response) => {
+			const chunks = [];
+			response.on("data", (chunk) => chunks.push(chunk));
+			response.on("end", () => {
+				const text = Buffer.concat(chunks).toString("utf8");
+				resolve({ status: response.statusCode, body: text ? JSON.parse(text) : undefined });
+			});
+		});
+		request.on("error", reject);
+		request.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
+	});
+}
+
+async function waitFor(find) {
+	for (let attempt = 0; attempt < 200; attempt += 1) {
+		const found = await find();
+		if (found) return found;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	throw new Error("the condition never became true");
+}
+
+const waitForPhase = (phase) => waitFor(async () => ((await askJob()).body.phase === phase ? (await askJob()).body : undefined));
+
+async function answerImage({ status, body }) {
+	const response = await waitFor(() => provider.waiting.shift());
+	response.writeHead(status, { "content-type": "application/json" });
+	response.end(JSON.stringify(body));
+}
+
+test("a started image goes on after the caller has left, and a later caller finds it saved with its seed and time", async () => {
+	const started = await askJob("POST", { prompt: "a fox", size: "1024x1024" });
+	assert.equal(started.status, 202);
+	assert.equal(started.body.phase, "running");
+	assert.ok(started.body.elapsedMs >= 0);
+	assert.equal((await askJob()).body.phase, "running");
+	await answerImage(finishedAnswer);
+
+	const { image, ...job } = await waitForPhase("finished");
+	assert.deepEqual(job, { phase: "finished", prompt: "a fox", size: "1024x1024" });
+	assert.ok(image.path.startsWith(join(router.homeDir, "Pictures", "claude-router")));
+	assert.deepEqual(readFileSync(image.path), imageBytes);
+	assert.equal(image.seed, provider.imageRequests[0].seed);
+	assert.equal(typeof image.seconds, "number");
+});
+
+test("a second image is refused while the first one runs, and the first goes on", async () => {
+	await askJob("POST", { prompt: "first" });
+	const second = await askJob("POST", { prompt: "second" });
+	assert.equal(second.status, 409);
+	assert.equal((await askJob()).body.prompt, "first");
+	await answerImage(finishedAnswer);
+	await waitForPhase("finished");
+	assert.equal(provider.imageRequests.length, 1);
+});
+
+test("a cancel closes the request to the provider, saves nothing and leaves room for the next image", async () => {
+	await askJob("POST", { prompt: "cancelled picture" });
+	await waitFor(() => provider.waiting.length === 1);
+	assert.deepEqual((await askJob("DELETE")).body, { phase: "cancelled", prompt: "cancelled picture" });
+	await waitFor(() => provider.closedCount === 1);
+	const imagesDir = join(router.homeDir, "Pictures", "claude-router");
+	assert.deepEqual((existsSync(imagesDir) ? readdirSync(imagesDir) : []).filter((name) => name.includes("cancelled")), []);
+	assert.equal((await askJob("POST", { prompt: "next" })).status, 202);
+});
+
+test("a refusal of the provider ends in its own words, without its key", async () => {
+	await askJob("POST", { prompt: "too big", size: "4096x4096" });
+	await answerImage({ status: 400, body: { error: { message: `size is too large for ${omlxApiKey}` } } });
+	const job = await waitForPhase("failed");
+	assert.equal(job.error, "oMLX refused the request: size is too large for ***");
+	assert.equal(job.prompt, "too big");
+});
+
+test("an empty prompt fails with the reason and never reaches the provider", async () => {
+	await askJob("POST", { prompt: " " });
+	assert.match((await waitForPhase("failed")).error, /prompt must be/);
+	assert.equal(provider.imageRequests.length, 0);
+});
+
+test("the caller cannot choose where the image is saved", async () => {
+	await askJob("POST", { prompt: "a fox", output_path: "/tmp/elsewhere.png" });
+	await answerImage(finishedAnswer);
+	assert.ok((await waitForPhase("finished")).image.path.startsWith(router.homeDir));
+});
+
+test("a web page can neither start, read nor cancel an image", async () => {
+	for (const headers of [{ host: "evil.example" }, { host: `evil.example:${router.port}` }, { origin: "https://evil.example" }, { origin: "null" }]) {
+		for (const method of ["GET", "POST", "DELETE"]) assert.equal((await askJob(method, method === "POST" ? { prompt: "a fox" } : undefined, headers)).status, 403, `${method} ${JSON.stringify(headers)}`);
+	}
+	assert.notEqual((await askJob()).body.phase, "running");
+	assert.equal(provider.imageRequests.length, 0);
+});
+
+test("a body that is not an object and an unknown method are refused", async () => {
+	assert.equal((await askJob("POST", "{")).status, 400);
+	assert.equal((await askJob("POST", "null")).status, 400);
+	assert.equal((await askJob("PUT", {})).status, 405);
+});

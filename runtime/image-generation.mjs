@@ -131,7 +131,7 @@ export async function listImageModels({ routes, findApiKey, fetch }) {
 export async function generateImage(input, { routes, homeDir, findApiKey, fetch, signal, getNowMs = Date.now }) {
 	assertInputIsValid(input);
 	const { prompt, seed = randomInt(maxSeed), output_path: outputPath } = input;
-	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch });
+	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch, signal });
 	const imageModel = getImageModel(catalog, routes, input.model);
 	const defaults = imageModel === findDefaultImageModel(catalog.imageModels, routes.imageDefaults) ? routes.imageDefaults : undefined;
 	const path = await (outputPath === undefined ? prepareDefaultPath({ homeDir, prompt, at: new Date(getNowMs()) }) : prepareChosenPath(outputPath));
