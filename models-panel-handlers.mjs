@@ -109,10 +109,11 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		const storedProvider = providerId ? getProvider(getProviderRoutes(paths), providerId) : undefined;
 		if (storedProvider) assertStoredKeyStaysAtAddress(storedProvider, { baseUrl, apiKey });
 		else assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey });
+		const checkedKind = storedProvider?.kind ?? kind;
 		const provider = {
 			id: "check",
-			name: getProviderKind(kind).name,
-			kind,
+			name: getProviderKind(checkedKind).name,
+			kind: checkedKind,
 			baseUrl: parseProviderBaseUrl(baseUrl ?? ""),
 			apiKey: apiKey?.trim() || storedProvider?.apiKey,
 		};
