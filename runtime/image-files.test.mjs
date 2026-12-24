@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listImageFiles, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
+import { listImageFiles, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
 
 const createFolder = () => mkdtempSync(join(tmpdir(), "image-files-"));
 
@@ -36,4 +36,13 @@ test("the image list has only images, the newest first, and a missing folder giv
 		{ path: join(folder, "old.png"), savedAtMs: 100_000 },
 	]);
 	assert.deepEqual(await listImageFiles(join(folder, "missing")), []);
+});
+
+test("a folder that cannot be written and a file that cannot be saved carry a code the panel can translate", async () => {
+	const folder = createFolder();
+	const blockingPath = join(folder, "file");
+	writeFileSync(blockingPath, "");
+	const missingPath = join(folder, "missing", "fox.png");
+	await assert.rejects(prepareChosenPath(join(blockingPath, "in", "fox.png")), { code: "folderNotWritable", params: { folder: join(blockingPath, "in"), reason: "ENOTDIR" } });
+	await assert.rejects(saveNewImage(missingPath, Buffer.from("")), { code: "imageNotSaved", params: { path: missingPath, reason: "ENOENT" } });
 });

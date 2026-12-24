@@ -41,11 +41,11 @@ test("an error status and an answer without a model list are refused", async () 
 
 const omlx = { id: "omlx", name: "oMLX", kind: "omlx", baseUrl: "http://127.0.0.1:8099" };
 
-function createOmlxFetch({ isAdminUp = true } = {}) {
+function createOmlxFetch({ isAdminUp = true, imageModels = [] } = {}) {
 	const requests = [];
 	const fetch = async (url, options = {}) => {
 		requests.push({ url, cookie: options.headers?.cookie });
-		if (url.endsWith("/v1/models")) return Response.json({ data: [{ id: "chat" }, { id: "draft" }, { id: "voice" }, { id: "vectors" }] });
+		if (url.endsWith("/v1/models")) return Response.json({ data: [{ id: "chat" }, { id: "draft" }, { id: "voice" }, { id: "vectors" }, ...imageModels] });
 		if (!isAdminUp) return new Response("", { status: 500 });
 		if (url.endsWith("/admin/api/login")) return new Response("{}", { headers: { "set-cookie": "session=abc; Path=/; HttpOnly" } });
 		return Response.json({
@@ -72,6 +72,13 @@ test("oMLX helper, speech and embedding models are left out, and size and loaded
 test("when the oMLX admin API fails the provider fails and no helper model is listed", async () => {
 	const { fetch } = createOmlxFetch({ isAdminUp: false });
 	await assert.rejects(fetchProviderCatalog(omlx, { apiKey: "k", fetch, translate }), /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
+});
+
+test("when only the oMLX admin API fails, the image models stay and the chat list says why it is missing", async () => {
+	const { fetch } = createOmlxFetch({ isAdminUp: false, imageModels: [{ id: "painter", model_type: "image", tasks: ["generation"] }] });
+	const { chatModelsError, ...catalog } = await fetchProviderCatalog(omlx, { apiKey: "k", fetch, translate });
+	assert.deepEqual(catalog, { capabilities: { canChat: false, canGenerateImages: true }, models: [], imageModels: [{ id: "painter" }] });
+	assert.match(chatModelsError, /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
 });
 
 test("an oMLX provider without a key fails before any model is listed", async () => {

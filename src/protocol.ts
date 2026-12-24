@@ -48,7 +48,15 @@ export type CatalogModel = {
 export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
 
 export type ProviderCatalog =
-	| { providerId: string; isReachable: true; capabilities: ProviderCapabilities; models: CatalogModel[]; imageModels: { id: string }[] }
+	| {
+			providerId: string;
+			isReachable: true;
+			capabilities: ProviderCapabilities;
+			models: CatalogModel[];
+			imageModels: { id: string }[];
+			/** Why the chat models are missing while the image models are there. */
+			chatModelsError?: string;
+	  }
 	| { providerId: string; isReachable: false; error: string; models: [] };
 
 export type RouterState = RouterConfig & { catalogs: ProviderCatalog[]; refreshedAtMs: number };
@@ -70,7 +78,7 @@ export type ImageJob =
 	| { phase: "idle" }
 	| ({ phase: "running"; elapsedMs: number } & ImageRequest)
 	| ({ phase: "finished"; image: GeneratedImage } & ImageRequest)
-	| ({ phase: "failed"; error: string } & ImageRequest)
+	| ({ phase: "failed"; error: string; /** Names a dictionary text for `error`, which is written for agents. */ errorCode?: string; errorParams?: Record<string, string | number> } & ImageRequest)
 	| ({ phase: "cancelled" } & ImageRequest);
 
 export type RecentImage = { path: string; name: string; savedAtMs: number; thumbnailUrl: string | null };

@@ -76,11 +76,21 @@ async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
 		.map((id) => ({ id, ...details.detailsById.get(id) }));
 }
 
-/** What one provider can do: the models that chat, and the models that make images and cannot chat. */
+/**
+ * What one provider can do: the models that chat, and the models that make images and cannot chat.
+ * `chatModelsError` says why the chat models are missing while the image models are there.
+ */
 export async function fetchProviderCatalog(provider, { apiKey, fetch, translate }) {
 	const reportedModels = await fetchReportedModels(provider, { apiKey, fetch, translate });
 	const ids = reportedModels.filter((model) => !isImageModel(model)).map((model) => model.id);
-	const models = provider.kind === "omlx" ? await fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) : ids.map((id) => ({ id }));
 	const imageModels = reportedModels.filter(canGenerateImages).map((model) => ({ id: model.id }));
-	return { capabilities: { canChat: models.length > 0, canGenerateImages: imageModels.length > 0 }, models, imageModels };
+	const canGenerate = imageModels.length > 0;
+	let models;
+	try {
+		models = provider.kind === "omlx" ? await fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) : ids.map((id) => ({ id }));
+	} catch (error) {
+		if (!canGenerate) throw error;
+		return { capabilities: { canChat: false, canGenerateImages: true }, models: [], imageModels, chatModelsError: error.message };
+	}
+	return { capabilities: { canChat: models.length > 0, canGenerateImages: canGenerate }, models, imageModels };
 }

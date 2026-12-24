@@ -7,6 +7,7 @@ export const runtimeFileNames = [
 	"router-port.mjs",
 	"providers.mjs",
 	"image-models.mjs",
+	"image-error.mjs",
 	"image-files.mjs",
 	"image-generation.mjs",
 	"local-requests.mjs",

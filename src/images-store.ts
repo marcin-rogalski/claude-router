@@ -13,6 +13,8 @@ export type ImagesState = {
 	/** The router restarted during the image, so nobody knows its result. */
 	isImageLost: boolean;
 	jobError: string | null;
+	/** Why the last start failed. It is not part of `job`, which every refresh replaces with the router's state. */
+	startError: string | null;
 	recentImages: RecentImage[] | null;
 	recentError: string | null;
 	selectedPath: string | null;
@@ -29,6 +31,7 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 		isCancelling: false,
 		isImageLost: false,
 		jobError: null,
+		startError: null,
 		recentImages: null,
 		recentError: null,
 		selectedPath: null,
@@ -39,7 +42,8 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 	const finishedJobsByPath = new Map<string, Extract<ImageJob, { phase: "finished" }>>();
 	let isPolling = false;
 	let isStartingOrCancelling = false;
-	let starting: Promise<void> = Promise.resolve();
+	/** Resolves to whether the router accepted the image. */
+	let starting: Promise<boolean> | undefined;
 	// Counts starts and cancels, so a state asked for before one does not overwrite what came after it.
 	let jobRevision = 0;
 
@@ -96,19 +100,32 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 		}
 	}
 
-	async function startJob(request: ImageRequest): Promise<void> {
+	async function startJob(request: ImageRequest): Promise<boolean> {
+		const { job: previousJob, selectedPath: previousPath } = state;
 		jobRevision += 1;
 		isStartingOrCancelling = true;
-		change({ job: { phase: "running", elapsedMs: 0, ...request }, startedAtMs: getNowMs(), isImageLost: false, jobError: null, selectedPath: null, actionResult: null });
+		change({ job: { phase: "running", elapsedMs: 0, ...request }, startedAtMs: getNowMs(), isImageLost: false, jobError: null, startError: null });
+		let isAccepted = false;
 		try {
-			applyJob(await admin.startImageJob(request));
+			const startedJob = await admin.startImageJob(request);
+			isAccepted = true;
+			if (state.selectedPath === previousPath) change({ selectedPath: null, actionResult: null });
+			applyJob(startedJob);
 		} catch (error) {
-			change({ job: { phase: "failed", error: getErrorMessage(error), ...request }, isCancelling: false });
 			// Another panel may have started an image first; that one is worth showing.
 			const actualJob = await admin.getImageJob().catch(() => undefined);
 			if (actualJob?.phase === "running") applyJob(actualJob);
+			else change({ job: previousJob, startError: getErrorMessage(error) });
+			change({ isCancelling: false });
 		}
 		isStartingOrCancelling = false;
+		starting = undefined;
+		return isAccepted;
+	}
+
+	async function refresh(): Promise<void> {
+		const shownPath = state.selectedPath;
+		await Promise.all([refreshJob(), refreshRecent(), shownPath === null ? undefined : refreshPreview(shownPath)]);
 	}
 
 	async function runAction(path: string, action: (path: string) => Promise<void>, successText?: string): Promise<void> {
@@ -129,10 +146,8 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 			return () => listeners.delete(listener);
 		},
 		findFinishedJob: (path: string) => finishedJobsByPath.get(path),
-		async refresh(): Promise<void> {
-			const shownPath = state.selectedPath;
-			await Promise.all([refreshJob(), refreshRecent(), shownPath === null ? undefined : refreshPreview(shownPath)]);
-		},
+		refresh,
+		clearStartError: () => change({ startError: null }),
 		/** Asks for the job only while an image is being made, and never twice at once. */
 		async pollRunningJob(): Promise<void> {
 			if (isPolling || state.job?.phase !== "running") return;
@@ -140,15 +155,15 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 			await refreshJob();
 			isPolling = false;
 		},
-		start(request: ImageRequest): Promise<void> {
+		async start(request: ImageRequest): Promise<void> {
 			if (state.job?.phase !== "running") starting = startJob(request);
-			return starting;
+			await starting;
 		},
 		async cancel(): Promise<void> {
 			if (state.isCancelling) return;
 			change({ isCancelling: true });
-			// A cancel that overtakes its start would find nothing to cancel.
-			await starting;
+			// A cancel that overtakes its start would find nothing to cancel, and after a refused start only another panel's image.
+			if (starting && !(await starting)) return;
 			jobRevision += 1;
 			isStartingOrCancelling = true;
 			try {

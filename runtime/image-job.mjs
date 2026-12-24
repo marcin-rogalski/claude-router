@@ -1,3 +1,7 @@
+function describeFailure({ message, code, params }) {
+	return { error: message, ...(params !== undefined && { errorCode: code, errorParams: params }) };
+}
+
 /**
  * Runs one image at a time and remembers the last one, so whoever asked may leave and come back.
  * `generate(request, { signal })` makes and saves the image. A state's `phase` is `idle`, `running`,
@@ -15,7 +19,7 @@ export function createImageJob({ generate, getNowMs = Date.now }) {
 			// An image that was saved before the cancel arrived is still a finished image.
 			state = { phase: "finished", ...request, image: await generate(request, { signal }) };
 		} catch (error) {
-			state = signal.aborted ? { phase: "cancelled", ...request } : { phase: "failed", ...request, error: error.message };
+			state = signal.aborted ? { phase: "cancelled", ...request } : { phase: "failed", ...request, ...describeFailure(error) };
 		}
 	}
 

@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, parse } from "node:path";
 import { promisify } from "node:util";
+import { ImageError } from "./image-error.mjs";
 
 const runFile = promisify(execFile);
 const imageFormatsByExtension = { ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp" };
@@ -43,7 +44,8 @@ async function prepareFolder(folder) {
 		await mkdir(folder, { recursive: true });
 		await access(folder, constants.W_OK);
 	} catch (error) {
-		throw new Error(`cannot write to ${folder}: ${error.code ?? error.message}`);
+		const reason = error.code ?? error.message;
+		throw new ImageError("folderNotWritable", { folder, reason }, `cannot write to ${folder}: ${reason}`);
 	}
 }
 
@@ -72,7 +74,9 @@ export async function saveNewImage(path, bytes) {
 			await writeFile(candidatePath, bytes, { flag: "wx" });
 			return candidatePath;
 		} catch (error) {
-			if (error.code !== "EEXIST") throw new Error(`cannot save ${candidatePath}: ${error.code ?? error.message}`);
+			if (error.code === "EEXIST") continue;
+			const reason = error.code ?? error.message;
+			throw new ImageError("imageNotSaved", { path: candidatePath, reason }, `cannot save ${candidatePath}: ${reason}`);
 		}
 	}
 }

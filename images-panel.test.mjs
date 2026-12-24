@@ -40,6 +40,12 @@ const buttonOf = (page, name) => page.getByRole("button", { name, exact: true })
 const thumbnailOf = (page, name) => page.getByRole("button", { name: `Pokaż obraz: ${name}` });
 const listPosts = (panel) => panel.requests.filter(({ name }) => name === "images.startJob").map(({ input }) => input);
 
+async function pressEnterTwice(page, name) {
+	await buttonOf(page, name).focus();
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+}
+
 async function openImagesTab(page) {
 	await page.getByRole("tab", { name: "Obrazy" }).click();
 	await page.locator(".router-images").waitFor();
@@ -115,6 +121,32 @@ test("Cancel stops the job in the router and says that oMLX may still keep the G
 	});
 });
 
+test("a double click starts one image, and a double Enter does too", async () => {
+	for (const press of [(page) => buttonOf(page, "Generuj obraz").dblclick(), (page) => pressEnterTwice(page, "Generuj obraz")]) {
+		await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, imageJob, namesOf }) => {
+			await promptOf(page).fill("Pies");
+			await press(page);
+			await page.getByText(/Generuję obraz, \d+ s/).waitFor();
+			await page.waitForTimeout(300);
+			assert.equal(imageJob.getState().phase, "running");
+			assert.equal(namesOf().includes("images.cancelJob"), false);
+			await buttonOf(page, "Anuluj").click();
+			await page.getByText("Anulowano").waitFor();
+		});
+	}
+});
+
+test("a double click on Cancel does not start the next image", async () => {
+	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async (panel) => {
+		const { page } = panel;
+		await generate(page);
+		await buttonOf(page, "Anuluj").click({ clickCount: 2, delay: 60 });
+		await page.getByText("Anulowano").waitFor();
+		await page.waitForTimeout(300);
+		assert.equal(listPosts(panel).length, 1);
+	});
+});
+
 test("a failed image shows the provider's own message and keeps the prompt", async () => {
 	const generateImage = async () => {
 		throw new Error("oMLX refused the request: size area must not exceed 4194304 pixels");
@@ -123,7 +155,52 @@ test("a failed image shows the provider's own message and keeps the prompt", asy
 		await generate(page);
 		await page.getByText("Nie udało się wygenerować obrazu: oMLX refused the request: size area must not exceed 4194304 pixels").waitFor();
 		assert.equal(await promptOf(page).inputValue(), "Pies na unicyklu");
-		assert.equal(await buttonOf(page, "Generuj obraz").isEnabled(), true);
+		await eventually(async () => assert.equal(await buttonOf(page, "Generuj obraz").isEnabled(), true));
+	});
+});
+
+test("a failure the router names is told in the panel's language, with the provider's own detail", async () => {
+	const failures = [
+		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model obrazów przez 300 s: Waited 300 s"],
+		[{ code: "invalidImageSize", params: { text: "big" } }, "Nie udało się wygenerować obrazu: „big” nie jest rozmiarem obrazu"],
+		[{ code: "somethingNew", params: {} }, "Nie udało się wygenerować obrazu: written for agents"],
+	];
+	for (const [failure, text] of failures) {
+		const generateImage = async () => {
+			throw Object.assign(new Error("written for agents"), failure);
+		};
+		await runOnImagesTab({ generateImage }, {}, async ({ page }) => {
+			await generate(page);
+			await page.getByText(text).waitFor();
+		});
+	}
+});
+
+test("a panel opened again has the size and seed the image was asked for", async () => {
+	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page }) => {
+		await page.getByLabel("Rozmiar").selectOption("1536x1024");
+		await seedOf(page).fill("7");
+		await generate(page);
+		await buttonOf(page, "Anuluj").waitFor();
+		await page.reload();
+		await openImagesTab(page);
+		await buttonOf(page, "Anuluj").waitFor();
+		assert.deepEqual([await promptOf(page).inputValue(), await page.getByLabel("Rozmiar").inputValue(), await seedOf(page).inputValue()], ["Pies na unicyklu", "1536x1024", "7"]);
+	});
+});
+
+test("a panel opened again after an image of the default size still follows a new default", async () => {
+	const { generateImage } = createGenerator();
+	await runOnImagesTab({ generateImage }, {}, async ({ page }) => {
+		await generate(page);
+		await page.getByText("Ziarno 41, 33 s").waitFor();
+		await page.reload();
+		await openImagesTab(page);
+		await page.getByText("Ziarno 41, 33 s").waitFor();
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByLabel("Domyślny rozmiar").selectOption("1344x768");
+		await openImagesTab(page);
+		await eventually(async () => assert.equal(await page.getByLabel("Rozmiar").inputValue(), "1344x768"));
 	});
 });
 
@@ -174,12 +251,41 @@ test("while a new router waits for its restart, the prompt goes nowhere", async 
 	});
 });
 
+test("restarting the router from the notice clears what the old router said", async () => {
+	await runOnImagesTab({ isRestartPending: true }, {}, async ({ page }) => {
+		await page.getByText("Nie wiem, co robi router").waitFor();
+		await buttonOf(page, "Uruchom ponownie").click();
+		await page.getByText("Nie wiem, co robi router").waitFor({ state: "detached", timeout: 5000 });
+	});
+	await runOnImagesTab({ isRestartPending: true }, {}, async ({ page }) => {
+		await generate(page);
+		await page.getByText("Nie udało się wygenerować obrazu").waitFor();
+		await buttonOf(page, "Uruchom ponownie").click();
+		await page.getByText("Nie udało się wygenerować obrazu").waitFor({ state: "detached", timeout: 5000 });
+	});
+});
+
 test("a router that does not answer is named, and Try again asks it once more", async () => {
 	await runOnImagesTab({ isRouterUp: false }, {}, async ({ page, scenario }) => {
 		await page.getByText("Nie wiem, co robi router: router nie odpowiada (ECONNREFUSED)").waitFor();
 		scenario.isRouterUp = true;
 		await buttonOf(page, "Spróbuj ponownie").click();
 		await page.getByText("Nie wiem, co robi router").waitFor({ state: "detached" });
+	});
+});
+
+test("when only the list of chat models fails, images still work and each tab says what is wrong", async () => {
+	const { generateImage } = createGenerator();
+	await runOnImagesTab({ generateImage, isOmlxAdminUp: false }, {}, async ({ page }) => {
+		await generate(page);
+		await page.getByText("Ziarno 41, 33 s").waitFor();
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów działają/ }).waitFor();
+		await page.getByLabel("Domyślny model obrazów").waitFor();
+		assert.equal(await page.getByText("0 modeli").count(), 0);
+		await page.getByRole("tab", { name: "Modele" }).click();
+		await page.getByRole("button", { name: /^oMLX\s*brak listy modeli czatu$/ }).waitFor();
+		assert.equal(await page.getByText("nie podaje już tego modelu").count(), 0, "a pinned model is not reported as gone");
 	});
 });
 
@@ -322,6 +428,28 @@ test("a refresh leaves the prompt being typed and the cursor alone", async () =>
 		await eventually(() => assert.ok(countLists() > before));
 		await page.waitForTimeout(100);
 		assert.deepEqual(await promptOf(page).evaluate((field) => [field.value, field.selectionStart, field === document.activeElement]), ["Pies na", 6, true]);
+	});
+});
+
+test("a refresh that fails, and the one that works again, leave the prompt being typed alone", async () => {
+	await runOnImagesTab({}, {}, async ({ page, paths }) => {
+		await promptOf(page).fill("Pies na");
+		await promptOf(page).press("ArrowLeft");
+		const refresh = () =>
+			page.evaluate(() => {
+				window.__setVisibility("hidden");
+				window.__setVisibility("visible");
+			});
+		const getTyping = () => promptOf(page).evaluate((field) => [field.value, field.selectionStart, field === document.activeElement]);
+		const failure = page.locator("main").getByRole("alert").filter({ hasText: "Nie udało się odświeżyć listy" });
+		writeFileSync(paths.claudeSettingsPath, "{");
+		await refresh();
+		await failure.waitFor();
+		assert.deepEqual(await getTyping(), ["Pies na", 6, true]);
+		writeFileSync(paths.claudeSettingsPath, "{}\n");
+		await refresh();
+		await failure.waitFor({ state: "detached" });
+		assert.deepEqual(await getTyping(), ["Pies na", 6, true]);
 	});
 });
 

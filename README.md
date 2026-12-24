@@ -159,6 +159,8 @@ Below are the nine newest images of that folder, including those that agents mad
   one the router made for it. Older files show their name, Show in Finder and Copy path.
 - The Providers tab shows what each provider can do: chat, images or both. A provider with images has the default model,
   size and steps there. Choosing another model clears the size and steps, because they belonged to the previous one.
+- When oMLX answers but its list of chat models cannot be read, its image models keep working. The Models and Providers tabs
+  then say what is wrong with the chat list.
 
 ## Images for agents
 

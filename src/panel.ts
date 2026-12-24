@@ -7,7 +7,7 @@ import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
 import { createModelsView } from "./models-view.ts";
 import { createImagesStore } from "./images-store.ts";
 import { createImagesView } from "./images-view.ts";
-import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, restoreFocus } from "./panel-elements.ts";
+import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, replaceChildrenInPlace, restoreFocus } from "./panel-elements.ts";
 import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
 import type { ImageDefaults, Provider } from "./protocol.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
@@ -44,9 +44,14 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const store = createPanelStore(admin, translate, options.initialTab);
 	const sections = createSectionMemory(options.initialCollapsedSectionIds ?? [], (collapsedSectionIds) => options.onCollapsedSectionsChange?.(collapsedSectionIds));
 
+	function refreshImagesByHand() {
+		imagesStore.clearStartError();
+		if (store.getState().tab === "images") void imagesStore.refresh();
+	}
+
 	function refreshByHand() {
 		void store.refreshByHand();
-		if (store.getState().tab === "images") void imagesStore.refresh();
+		refreshImagesByHand();
 	}
 
 	const refreshButton = createIconButton({ label: translate("panel.refresh"), icon: "refresh", onClick: refreshByHand });
@@ -135,7 +140,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const imagesView = createImagesView(imagesStore, { openProviders: () => tabs.setValue("providers"), openAddProviderDialog: openAddDialog }, sections, translator);
 	imagesStore.subscribe(imagesView.sync);
 
-	const restartNotice = createRestartNotice(translate, () => void store.restartRouter());
+	const restartNotice = createRestartNotice(translate, () => void store.restartRouter().then(refreshImagesByHand));
 
 	function createBody(state: PanelState): HTMLElement[] {
 		if (!state.config) return [];
@@ -159,9 +164,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const body = createBody(state);
 		const loading = !state.config && state.loadError === null ? [createNote(translate("panel.loading"))] : [];
 		const drawn = [...(loadError ? [loadError] : []), ...loading, ...body];
-		// Putting the same view back would take the keyboard focus out of a prompt being typed.
-		if (drawn.length === content.children.length && drawn.every((element, index) => element === content.children[index])) return;
-		content.replaceChildren(...drawn);
+		replaceChildrenInPlace(content, drawn);
 		restoreFocus(content, focused);
 	}
 	store.subscribe(draw);

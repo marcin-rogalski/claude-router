@@ -32,6 +32,14 @@ export function createGroupLabelWithStatus(name: string, statusText: string): HT
 	return label;
 }
 
+/** Leaves a child that stays where it is, because taking it out of the page would end the typing in it. */
+export function replaceChildrenInPlace(container: HTMLElement, children: HTMLElement[]): void {
+	for (const child of [...container.children]) if (!children.includes(child as HTMLElement)) child.remove();
+	children.forEach((child, index) => {
+		if (container.children[index] !== child) container.insertBefore(child, container.children[index] ?? null);
+	});
+}
+
 /** Lets the panel put keyboard focus back on a control after it has redrawn its rows. */
 export function setFocusKey<Control extends HTMLElement>(control: Control, rowKey: string, action: string): Control {
 	control.dataset.focusRow = rowKey;

@@ -108,7 +108,8 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 			apiKey: apiKey?.trim() || storedProvider?.apiKey,
 		};
 		const catalog = await fetchCatalog(provider, { homeDir, fetch, translate });
-		if (!catalog.isReachable) throw new Error(catalog.error);
+		const error = catalog.isReachable ? catalog.chatModelsError : catalog.error;
+		if (error !== undefined) throw new Error(error);
 		return { modelCount: catalog.models.length };
 	});
 

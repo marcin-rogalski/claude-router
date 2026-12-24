@@ -3,11 +3,13 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { startTestRouter } from "./router-harness.mjs";
+import { dictionariesByLanguage } from "./i18n/translator.mjs";
+import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const omlxApiKey = "omlx-test-key";
 const imageBytes = readFileSync(new URL("../assets/icon.png", import.meta.url));
 const finishedAnswer = { status: 200, body: { data: [{ b64_json: imageBytes.toString("base64"), size: "1024x1024", steps: 12 }] } };
+const createImageModel = (id) => ({ id, model_type: "image" });
 const provider = { waiting: [], imageRequests: [], closedCount: 0 };
 let router;
 
@@ -23,17 +25,19 @@ before(async () => {
 				return;
 			}
 			response.writeHead(200, { "content-type": "application/json" });
-			response.end(JSON.stringify({ data: [{ id: "painter", model_type: "image" }] }));
+			response.end(JSON.stringify({ data: provider.models }));
 		});
 	});
 	await new Promise((resolve) => provider.server.listen(0, "127.0.0.1", resolve));
 	const baseUrl = `http://127.0.0.1:${provider.server.address().port}`;
-	router = await startTestRouter({ omlxApiKey, routes: { providers: [{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl }], defaultProviderId: "omlx", providerIdsByModel: {} } });
+	provider.routes = { providers: [{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl }], defaultProviderId: "omlx", providerIdsByModel: {} };
+	router = await startTestRouter({ omlxApiKey, routes: provider.routes });
 });
 
 beforeEach(async () => {
 	await askJob("DELETE");
-	Object.assign(provider, { waiting: [], imageRequests: [], closedCount: 0 });
+	Object.assign(provider, { waiting: [], imageRequests: [], closedCount: 0, models: [createImageModel("painter")] });
+	router.saveRoutes(provider.routes);
 });
 
 after(() => {
@@ -121,6 +125,44 @@ test("an empty prompt fails with the reason and never reaches the provider", asy
 	await askJob("POST", { prompt: " " });
 	assert.match((await waitForPhase("failed")).error, /prompt must be/);
 	assert.equal(provider.imageRequests.length, 0);
+});
+
+test("every failure carries a code and the values that a dictionary needs", async () => {
+	const refuse = (status, message) => ({ answer: { status, body: { error: { message } } } });
+	const downUrl = `http://127.0.0.1:${await findFreePort()}`;
+	const downProvider = { ...provider.routes.providers[0], baseUrl: downUrl };
+	const twoModels = [createImageModel("painter"), createImageModel("sketcher")];
+	const cases = [
+		[{ request: { prompt: " " } }, "emptyPrompt", {}],
+		[{ request: { prompt: "x", seed: -1 } }, "invalidSeed", { max: 2 ** 31 - 1 }],
+		[{ request: { prompt: "x", size: "big" } }, "invalidImageSize", { text: "big" }],
+		[{ routes: { providers: [], providerIdsByModel: {} } }, "noProvider", {}],
+		[{ models: [] }, "noImageModelOffered", { providers: "oMLX" }],
+		[{ routes: { ...provider.routes, providers: [downProvider] } }, "noImageModelAvailable", { failures: `oMLX (${downUrl}, ECONNREFUSED)` }],
+		[{ models: twoModels }, "noDefaultImageModel", {}],
+		[{ routes: { ...provider.routes, imageDefaults: { providerId: "omlx", model: "gone" } } }, "defaultImageModelGone", { model: "gone" }],
+		[refuse(507, "Waited"), "outOfMemory", { provider: "oMLX", seconds: 0, detail: "Waited" }],
+		[refuse(422, `no ${omlxApiKey}`), "requestRefused", { provider: "oMLX", detail: "no ***" }],
+		[refuse(403, "no"), "apiKeyRefused", { provider: "oMLX", status: 403 }],
+		[refuse(500, "broken"), "badStatus", { provider: "oMLX", status: 500, detail: "broken" }],
+		[{ isCutOff: true }, "stoppedAnswering", { provider: "oMLX", address: provider.routes.providers[0].baseUrl, reason: "ECONNRESET" }],
+		[{ answer: { status: 200, body: { data: [] } } }, "noImageInAnswer", { provider: "oMLX" }],
+	];
+	for (const [{ request = { prompt: "x" }, routes = provider.routes, models, answer, isCutOff }, code, params] of cases) {
+		provider.models = models ?? [createImageModel("painter")];
+		router.saveRoutes(routes);
+		await askJob("POST", request);
+		if (answer) await answerImage(answer);
+		if (isCutOff) (await waitFor(() => provider.waiting.shift())).destroy();
+		const job = await waitForPhase("failed");
+		assert.deepEqual([job.errorCode, job.errorParams], [code, params], job.error);
+		assert.ok(job.error.length > 0);
+		for (const dictionary of Object.values(dictionariesByLanguage)) {
+			const text = dictionary[`imageError.${code}`] ?? dictionary[`providerError.${code}`];
+			assert.deepEqual([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort(), Object.keys(params).sort(), code);
+		}
+		await askJob("DELETE");
+	}
 });
 
 test("the caller cannot choose where the image is saved", async () => {
