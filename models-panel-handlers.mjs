@@ -1,7 +1,7 @@
 import { getModelNames, saveModelNames } from "./model-name-store.mjs";
 import { getModelName, removeProviderModelNames, setModelName } from "./model-names.mjs";
 import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
-import { fetchProviderModels } from "./provider-models.mjs";
+import { fetchProviderCatalog } from "./provider-models.mjs";
 import {
 	addProvider,
 	assertNewProviderKeyIsTyped,
@@ -16,6 +16,7 @@ import {
 	removeProvider,
 	setDefaultProvider,
 	setHaikuRoute,
+	setImageDefaults,
 	updateProvider,
 } from "./runtime/providers.mjs";
 import { getMessageFromError } from "./worker-language.mjs";
@@ -40,14 +41,15 @@ async function getModelsConfig(orca, paths, router) {
 		pinnedModels: listPinnedModels(paths),
 		modelNames: await getModelNames(orca),
 		haikuRoute: routes.haikuRoute ?? null,
+		imageDefaults: routes.imageDefaults ?? null,
 		isRestartPending: router.isRestartPending(),
 	};
 }
 
 async function fetchCatalog(provider, { homeDir, fetch, translate }) {
 	try {
-		const models = await fetchProviderModels(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch, translate });
-		return { providerId: provider.id, isReachable: true, models };
+		const catalog = await fetchProviderCatalog(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch, translate });
+		return { providerId: provider.id, isReachable: true, ...catalog };
 	} catch (error) {
 		return { providerId: provider.id, isReachable: false, error: getMessageFromError(error, translate), models: [] };
 	}
@@ -138,6 +140,11 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 	handle("haiku.set", async ({ providerId, model } = {}) => {
 		const haikuRoute = model ? { providerId, model } : undefined;
 		saveProviderRoutes(paths, setHaikuRoute(getProviderRoutes(paths), haikuRoute));
+		return getConfig();
+	});
+
+	handle("images.setDefaults", async (imageDefaults) => {
+		saveProviderRoutes(paths, setImageDefaults(getProviderRoutes(paths), imageDefaults));
 		return getConfig();
 	});
 

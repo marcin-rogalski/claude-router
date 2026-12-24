@@ -144,6 +144,8 @@ export const en = {
 	"providerError.nameTaken": "a provider named “{name}” already exists",
 	"providerError.addressMovedKey": "the address of {name} changed, so type the API key again: the stored key does not go to a new address",
 	"providerError.cannotRemoveDefault": "the default provider cannot be removed: make another one the default first",
+	"providerError.invalidImageSize": "“{text}” is not an image size, for example 1024x1024",
+	"providerError.invalidImageSteps": "“{text}” is not a number of steps: use a whole number from 1",
 	"providerError.noOmlxApiKey": "no auth.api_key in {path}",
 
 	"hook.reasonLanguage": "English",

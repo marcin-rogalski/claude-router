@@ -1,11 +1,13 @@
+import { canGenerateImages, isImageModel } from "./runtime/image-models.mjs";
+
 const requestTimeoutMs = 5000;
-const nonChatEngineTypes = new Set(["audio_stt", "audio_tts", "embedding", "reranker"]);
+const nonChatEngineTypes = new Set(["audio_stt", "audio_tts", "embedding", "reranker", "image"]);
 
 function trimBaseUrl(provider) {
 	return provider.baseUrl.replace(/\/$/, "");
 }
 
-export async function fetchProviderModelIds(provider, { apiKey, fetch, translate }) {
+async function fetchReportedModels(provider, { apiKey, fetch, translate }) {
 	const url = `${trimBaseUrl(provider)}/v1/models`;
 	let response;
 	try {
@@ -20,9 +22,8 @@ export async function fetchProviderModelIds(provider, { apiKey, fetch, translate
 	const body = await response.json();
 	if (!Array.isArray(body?.data)) throw new Error(translate("catalog.noList", { provider: provider.name }));
 	return body.data
-		.map((model) => model?.id)
-		.filter((id) => typeof id === "string" && id.length > 0)
-		.sort((left, right) => left.localeCompare(right));
+		.filter((model) => typeof model?.id === "string" && model.id.length > 0)
+		.sort((left, right) => left.id.localeCompare(right.id));
 }
 
 function isOmlxHelper(model) {
@@ -75,8 +76,11 @@ async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
 		.map((id) => ({ id, ...details.detailsById.get(id) }));
 }
 
-export async function fetchProviderModels(provider, { apiKey, fetch, translate }) {
-	const ids = await fetchProviderModelIds(provider, { apiKey, fetch, translate });
-	if (provider.kind === "omlx") return fetchOmlxModels(provider, { ids, apiKey, fetch, translate });
-	return ids.map((id) => ({ id }));
+/** What one provider can do: the models that chat, and the models that make images and cannot chat. */
+export async function fetchProviderCatalog(provider, { apiKey, fetch, translate }) {
+	const reportedModels = await fetchReportedModels(provider, { apiKey, fetch, translate });
+	const ids = reportedModels.filter((model) => !isImageModel(model)).map((model) => model.id);
+	const models = provider.kind === "omlx" ? await fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) : ids.map((id) => ({ id }));
+	const imageModels = reportedModels.filter(canGenerateImages).map((model) => ({ id: model.id }));
+	return { capabilities: { canChat: models.length > 0, canGenerateImages: imageModels.length > 0 }, models, imageModels };
 }

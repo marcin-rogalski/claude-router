@@ -143,6 +143,8 @@ export const pl = {
 	"providerError.nameTaken": "provider o nazwie „{name}” już jest",
 	"providerError.addressMovedKey": "adres {name} się zmienił, więc wpisz klucz API jeszcze raz: zapisany klucz nie trafi pod nowy adres",
 	"providerError.cannotRemoveDefault": "domyślnego providera nie da się usunąć: najpierw ustaw jako domyślny innego",
+	"providerError.invalidImageSize": "„{text}” nie jest rozmiarem obrazu, na przykład 1024x1024",
+	"providerError.invalidImageSteps": "„{text}” nie jest liczbą kroków: podaj liczbę całkowitą od 1",
 	"providerError.noOmlxApiKey": "brak auth.api_key w {path}",
 
 	"hook.reasonLanguage": "Polish",

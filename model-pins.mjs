@@ -36,7 +36,7 @@ export function getClaudeSettings(paths) {
 	};
 }
 
-function saveClaudeSettings(paths, { settings, indent, hasTrailingNewline }) {
+export function saveClaudeSettings(paths, { settings, indent, hasTrailingNewline }) {
 	saveFileAtomically(paths.claudeSettingsPath, `${JSON.stringify(settings, null, indent)}${hasTrailingNewline ? "\n" : ""}`);
 }
 

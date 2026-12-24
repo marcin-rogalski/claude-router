@@ -6,6 +6,11 @@ import { findFileText, saveFileAtomically } from "./file-store.mjs";
 export const runtimeFileNames = [
 	"router-port.mjs",
 	"providers.mjs",
+	"image-models.mjs",
+	"image-files.mjs",
+	"image-generation.mjs",
+	"image-tools.mjs",
+	"mcp-endpoint.mjs",
 	"router.mjs",
 	"i18n/en.mjs",
 	"i18n/pl.mjs",
@@ -13,7 +18,7 @@ export const runtimeFileNames = [
 	"local-model-approval.mjs",
 	"local-model-approval-hook.mjs",
 ];
-export const routerFileNames = ["router-port.mjs", "providers.mjs", "router.mjs"];
+export const routerFileNames = runtimeFileNames.slice(0, runtimeFileNames.indexOf("router.mjs") + 1);
 
 export function saveChangedRuntimeFiles(sourceDir, runtimeDir) {
 	const changedFileNames = [];

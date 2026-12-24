@@ -1,12 +1,13 @@
 import { join } from "node:path";
-import { isApprovalHookRegistered } from "./claude-settings.mjs";
+import { isApprovalHookRegistered, raiseApprovalHookTimeout } from "./claude-settings.mjs";
 import { deleteFile, findFileText, saveFileAtomically } from "./file-store.mjs";
 import { bootOutPreviousRouter, createLaunchAgentPlist, findNodePathInPlist, previousRouterLabel, restartRouter, routerLabel, startRouter } from "./launch-agent.mjs";
 import { getModelNames } from "./model-name-store.mjs";
-import { relabelPinnedModels } from "./model-pins.mjs";
+import { getClaudeSettings, relabelPinnedModels, saveClaudeSettings } from "./model-pins.mjs";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { createHealthItem } from "./router-health.mjs";
 import { routerFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
+import { approvalHookTimeoutSeconds } from "./runtime/local-model-approval.mjs";
 import { routerUrl } from "./runtime/router-port.mjs";
 import { createStatusBarItem } from "./usage-bar.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
@@ -16,6 +17,7 @@ const requestTimeoutMs = 5000;
 const itemIdsByWindowId = { "5h": "window-5h", "7d": "window-7d" };
 const restartPendingKey = "isRestartPending";
 const pickerLabelsMigratedKey = "arePickerLabelsMigrated";
+const hookTimeoutRaisedKey = "isApprovalHookTimeoutRaised";
 
 export function getRouterPaths(homeDir) {
 	const runtimeDir = join(homeDir, ".local", "share", "claude-router");
@@ -60,6 +62,19 @@ async function migratePickerLabels(orca, paths) {
 		await orca.storage.set(pickerLabelsMigratedKey, true);
 	} catch (error) {
 		console.error(`claude-router: cannot rename the picker entries to display names: ${error.message}`);
+	}
+}
+
+// Once only: the flag keeps a shorter timeout the owner sets later.
+async function migrateApprovalHookTimeout(orca, paths, deployment) {
+	if (!deployment.isApprovalHookRegistered || (await orca.storage.get(hookTimeoutRaisedKey)) === true) return;
+	try {
+		const claudeSettings = getClaudeSettings(paths);
+		const settings = raiseApprovalHookTimeout(claudeSettings.settings, paths.hookPath, approvalHookTimeoutSeconds);
+		if (settings !== claudeSettings.settings) saveClaudeSettings(paths, { ...claudeSettings, settings });
+		await orca.storage.set(hookTimeoutRaisedKey, true);
+	} catch (error) {
+		console.error(`claude-router: cannot raise the timeout of the approval hook: ${error.message}`);
 	}
 }
 
@@ -139,6 +154,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 	});
 	saveLocaleForApprovalHook(paths, language.getLocale());
 	await migratePickerLabels(orca, paths);
+	await migrateApprovalHookTimeout(orca, paths, deployment);
 
 	async function clearRestartPending() {
 		await orca.storage.set(restartPendingKey, false);
