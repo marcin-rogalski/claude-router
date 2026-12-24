@@ -239,3 +239,10 @@ test("damaged image settings are named by their path, without their content", as
 	assert.equal((await sendMessage("local")).status, 200);
 	assert.match(router.getLogText(), /image-settings\.json is not valid JSON/);
 });
+
+test("a login in a saved address is not shown", async () => {
+	router.saveRoutes(createRoutes({ providers: [{ id: "omlx", name: "oMLX", kind: "omlx", baseUrl: `http://user:secret-login@127.0.0.1:${provider.port}` }] }));
+	provider.answer = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\n\r\n{\"data\":[]}";
+	assert.equal(JSON.parse((await send("/health")).text).providers[0].baseUrl, `http://127.0.0.1:${provider.port}`);
+	await callTool("list_image_models", {});
+});

@@ -30,10 +30,20 @@ export function createDefaultProviderRoutes(homeDir) {
 	return { providers, defaultProviderId: providers[0]?.id, providerIdsByModel: {}, imageSettings: createDefaultImageSettings() };
 }
 
+// No request ever used a login in the address, and the address is shown in the panel and in /health.
+function removeLogin(baseUrl) {
+	if (!URL.canParse(baseUrl)) return baseUrl;
+	const url = new URL(baseUrl);
+	if (!url.username && !url.password) return baseUrl;
+	url.username = "";
+	url.password = "";
+	return url.href.replace(/\/$/, "");
+}
+
 function findValidProvider(provider) {
 	if (typeof provider?.id !== "string" || typeof provider.baseUrl !== "string") return undefined;
 	if (!providerKinds.some((candidate) => candidate.kind === provider.kind)) return undefined;
-	const parsed = { id: provider.id, name: String(provider.name ?? provider.id), kind: provider.kind, baseUrl: provider.baseUrl };
+	const parsed = { id: provider.id, name: String(provider.name ?? provider.id), kind: provider.kind, baseUrl: removeLogin(provider.baseUrl) };
 	return typeof provider.apiKey === "string" && provider.apiKey ? { ...parsed, apiKey: provider.apiKey } : parsed;
 }
 
@@ -136,6 +146,7 @@ export function parseProviderBaseUrl(text) {
 		throw new ProviderError("invalidAddress", { text });
 	}
 	if (url.protocol !== "http:" && url.protocol !== "https:") throw new ProviderError("invalidScheme");
+	if (url.username || url.password) throw new ProviderError("addressHasLogin");
 	return url.href.replace(/\/$/, "");
 }
 

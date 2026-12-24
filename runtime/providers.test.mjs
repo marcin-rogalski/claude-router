@@ -98,6 +98,12 @@ test("a second provider of the same kind gets its own id", () => {
 	assert.deepEqual(routes.providers.map((provider) => provider.id), ["omlx", "ollama", "ollama-2"]);
 });
 
+test("an address with a login in it is refused, and the error does not repeat it", () => {
+	for (const baseUrl of ["http://user:secret@h:1", "http://user@h:1", "http://:secret@h:1"]) {
+		assert.throws(() => addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "O", baseUrl }), (error) => error.code === "addressHasLogin" && !error.message.includes("secret"));
+	}
+});
+
 test("a provider needs a unique name and an http address", () => {
 	assert.throws(() => addProvider(createRoutesWithOllama(), { kind: "ollama", name: "Ollama", baseUrl: "http://h:1" }), { code: "nameTaken" });
 	assert.throws(() => addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "O", baseUrl: "localhost" }), { code: "invalidAddress" });

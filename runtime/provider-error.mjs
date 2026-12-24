@@ -6,6 +6,7 @@ const englishMessages = {
 	modelHasNoProvider: ({ model }) => `model ${model} has no provider, and no default provider is set`,
 	invalidAddress: ({ text }) => `“${text}” is not an address, for example http://127.0.0.1:11434`,
 	invalidScheme: () => "the address must start with http:// or https://",
+	addressHasLogin: () => "the address must not hold a user name or a password: type the key in the API key field",
 	remoteOmlxNeedsKey: () => "oMLX at an address other than this computer needs its own API key: the oMLX settings key does not go there",
 	nameTaken: ({ name }) => `a provider named “${name}” already exists`,
 	addressMovedKey: ({ name }) => `the address of ${name} changed, so type the API key again: the stored key does not go to a new address`,

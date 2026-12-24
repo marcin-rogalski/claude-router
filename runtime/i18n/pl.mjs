@@ -278,6 +278,7 @@ export const pl = {
 	"providerError.modelHasNoProvider": "model {model} nie ma providera, a domyślnego providera nie ustawiono",
 	"providerError.invalidAddress": "„{text}” nie jest adresem, na przykład http://127.0.0.1:11434",
 	"providerError.invalidScheme": "adres musi zaczynać się od http:// albo https://",
+	"providerError.addressHasLogin": "adres nie może zawierać nazwy użytkownika ani hasła: wpisz klucz w polu klucza API",
 	"providerError.remoteOmlxNeedsKey": "oMLX pod innym adresem niż ten komputer potrzebuje własnego klucza API: klucz z ustawień oMLX tam nie trafi",
 	"providerError.nameTaken": "provider o nazwie „{name}” już jest",
 	"providerError.addressMovedKey": "adres {name} się zmienił, więc wpisz klucz API jeszcze raz: zapisany klucz nie trafi pod nowy adres",

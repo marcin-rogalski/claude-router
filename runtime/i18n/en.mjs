@@ -279,6 +279,7 @@ export const en = {
 	"providerError.modelHasNoProvider": "model {model} has no provider, and no default provider is set",
 	"providerError.invalidAddress": "“{text}” is not an address, for example http://127.0.0.1:11434",
 	"providerError.invalidScheme": "the address must start with http:// or https://",
+	"providerError.addressHasLogin": "the address must not hold a user name or a password: type the key in the API key field",
 	"providerError.remoteOmlxNeedsKey": "oMLX at an address other than this computer needs its own API key: the oMLX settings key does not go there",
 	"providerError.nameTaken": "a provider named “{name}” already exists",
 	"providerError.addressMovedKey": "the address of {name} changed, so type the API key again: the stored key does not go to a new address",
