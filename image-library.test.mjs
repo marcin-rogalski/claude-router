@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { createImageLibrary } from "./image-library.mjs";
 import { moveToTrash } from "./mac-desktop.mjs";
@@ -52,6 +52,39 @@ test("links, folders and other files are not in the library, and a missing folde
 	mkdirSync(join(imagesDir, "folder.png"));
 	assert.deepEqual(namesOf(await createImageLibrary({ imagesDir }).listImages({})), ["real.png"]);
 	assert.deepEqual(await createImageLibrary({ imagesDir: join(imagesDir, "missing") }).listImages({}), { images: [], matchCount: 0, totalCount: 0, hasMore: false, timings: [] });
+});
+
+test("a slow list that ends in the middle of another one does not lose the details of a newer image", async () => {
+	const imagesDir = createFolder(["old.png"]);
+	const answers = {};
+	const listDetails = async (paths) => {
+		if (paths.length > 0) await new Promise((resolve) => (answers[paths.map((path) => basename(path)).join()] = resolve));
+		return new Map(paths.map((path) => [path, details]));
+	};
+	const library = createImageLibrary({ imagesDir, listDetails });
+	const startList = async (askedName) => {
+		const list = library.listImages({});
+		while (!answers[askedName]) await new Promise((resolve) => setImmediate(resolve));
+		return {
+			finish() {
+				answers[askedName]();
+				return list;
+			},
+		};
+	};
+	const detailsOf = ({ images }) => images.map((image) => [image.name, image.details?.prompt]);
+
+	const slowList = await startList("old.png");
+	rmSync(join(imagesDir, "old.png"));
+	writeFileSync(join(imagesDir, "newer.png"), icon);
+	utimesSync(join(imagesDir, "newer.png"), 1000, 1000);
+	await (await startList("newer.png")).finish();
+	writeFileSync(join(imagesDir, "newest.png"), icon);
+	const thirdList = await startList("newest.png");
+	await slowList.finish();
+	const expected = [["newest.png", details.prompt], ["newer.png", details.prompt]];
+	assert.deepEqual(detailsOf(await thirdList.finish()), expected);
+	assert.deepEqual(detailsOf(await library.listImages({})), expected);
 });
 
 test("a search finds every word in the description or the name, whatever the case and the diacritics", { skip: !isMac }, async () => {

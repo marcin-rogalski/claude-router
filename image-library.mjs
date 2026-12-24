@@ -35,16 +35,19 @@ export async function createPreviewUrl(path, sidePx) {
 }
 
 /** The images directly inside `imagesDir`, read anew on every call, so a file changed in Finder counts at once. */
-export function createImageLibrary({ imagesDir }) {
+export function createImageLibrary({ imagesDir, listDetails = listImageDetails }) {
 	let detailsByKey = new Map();
 	const thumbnailsByKey = new Map();
 
 	async function listFiles() {
 		const files = await listImageFiles(imagesDir);
-		const newFiles = files.filter((file) => !detailsByKey.has(createFileKey(file)));
-		const newDetails = await listImageDetails(newFiles.map(({ path }) => path));
-		detailsByKey = new Map(files.map((file) => [createFileKey(file), detailsByKey.get(createFileKey(file)) ?? newDetails.get(file.path) ?? null]));
-		return files.map((file) => ({ ...file, details: detailsByKey.get(createFileKey(file)) }));
+		// Another list may replace `detailsByKey` during the wait below, and drop what this one relies on.
+		const knownDetailsByKey = detailsByKey;
+		const newFiles = files.filter((file) => !knownDetailsByKey.has(createFileKey(file)));
+		const newDetails = await listDetails(newFiles.map(({ path }) => path));
+		const listed = files.map((file) => ({ ...file, details: knownDetailsByKey.get(createFileKey(file)) ?? newDetails.get(file.path) ?? null }));
+		detailsByKey = new Map(listed.map((file) => [createFileKey(file), file.details]));
+		return listed;
 	}
 
 	const toLibraryImage = ({ path, savedAtMs, details }) => ({ path, name: basename(path), savedAtMs, details });
