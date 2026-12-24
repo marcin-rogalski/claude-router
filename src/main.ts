@@ -3,7 +3,7 @@ import "./panel.css";
 import { createTranslator } from "../runtime/i18n/translator.mjs";
 import { createOrcaFrameRouterAdmin, type OrcaFramePlugin } from "./orca-frame-router-admin.ts";
 import { mountPanel } from "./panel.ts";
-import type { PanelTab } from "./panel-store.ts";
+import { panelTabs, type PanelTab } from "./panel-store.ts";
 
 type OrcaFrame = {
 	/** Orca's UI language as a BCP-47 tag, or the browser's when Orca gave none. */
@@ -30,7 +30,7 @@ async function findCollapsedSectionIds(frame: OrcaFrame): Promise<string[]> {
 async function findSavedTab(frame: OrcaFrame): Promise<PanelTab | undefined> {
 	try {
 		const saved = await frame.storage.get(selectedTabKey);
-		return saved === "providers" || saved === "models" ? saved : undefined;
+		return panelTabs.find((tab) => tab === saved);
 	} catch {
 		return undefined;
 	}

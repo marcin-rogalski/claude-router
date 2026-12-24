@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mountWorker } from "orca/testing";
+import { registerImagesPanelHandlers } from "./images-panel-handlers.mjs";
 import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { saveModelNames } from "./model-name-store.mjs";
 import { calculateDefaultModelName } from "./model-names.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
-import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
+import { getImagesDir } from "./runtime/image-files.mjs";
+import { createImageJob } from "./runtime/image-job.mjs";
+import { addProvider, createDefaultProviderRoutes, setHaikuRoute, setImageDefaults } from "./runtime/providers.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
 
@@ -73,13 +76,27 @@ const omlxModels = [
 
 const getOmlxModels = (scenario) => omlxModels.filter(({ id }) => scenario.omlxModelIds === undefined || scenario.omlxModelIds.includes(id));
 
+const listImageModels = (ids) => ids.map((id) => ({ id, model_type: "image", engine_type: "image", tasks: ["generation"] }));
+
+async function answerImageJob(imageJob, { method, body }) {
+	if (method === "DELETE") return Response.json(await imageJob.cancel());
+	if (method === "GET") return Response.json(imageJob.getState());
+	if (imageJob.isRunning()) return Response.json({ error: "busy" }, { status: 409 });
+	return Response.json(imageJob.start(JSON.parse(body)), { status: 202 });
+}
+
 /** A fetch that answers from fixtures and refuses every address the test did not name, so no test reaches the network. */
-function createFixtureFetch(scenario, fetched) {
+function createFixtureFetch(scenario, fetched, imageJob) {
 	return async (url, options = {}) => {
 		const { origin, pathname } = new URL(url);
 		fetched.push({ url: String(url), authorization: options.headers?.authorization });
+		if (origin === "http://127.0.0.1:8098" && pathname === "/images/job") {
+			if (!scenario.isRouterUp) throw connectionRefused();
+			return answerImageJob(imageJob, options);
+		}
 		if (origin === "http://127.0.0.1:8099") {
-			if (pathname === "/v1/models") return Response.json({ data: getOmlxModels(scenario).map(({ id }) => ({ id })) });
+			if (!scenario.isOmlxUp) throw connectionRefused();
+			if (pathname === "/v1/models") return Response.json({ data: [...getOmlxModels(scenario).map(({ id }) => ({ id })), ...listImageModels(scenario.imageModelIds)] });
 			if (pathname.startsWith("/admin/") && !scenario.isOmlxAdminUp) return new Response("", { status: 500 });
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
 			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: getOmlxModels(scenario) });
@@ -109,7 +126,13 @@ function createHome(scenario) {
 	let routes = createDefaultProviderRoutes(homeDir);
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
+	if (scenario.imageDefaults) routes = setImageDefaults(routes, scenario.imageDefaults);
 	saveProviderRoutes(paths, routes);
+	for (const [name, { bytes, savedAt }] of Object.entries(scenario.imageFiles)) {
+		mkdirSync(getImagesDir(homeDir), { recursive: true });
+		writeFileSync(join(getImagesDir(homeDir), name), bytes);
+		utimesSync(join(getImagesDir(homeDir), name), savedAt, savedAt);
+	}
 	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, modelName: calculateDefaultModelName(model), translate: createTranslator("pl").translate });
 	return { homeDir, paths };
 }
@@ -128,6 +151,14 @@ export const defaultScenario = {
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
 	modelNames: {},
 	omlxModelIds: undefined,
+	imageModelIds: [],
+	imageDefaults: undefined,
+	imageFiles: {},
+	generateImage: async () => {
+		throw new Error("the test has no image");
+	},
+	isRouterUp: true,
+	isOmlxUp: true,
 	isOllamaUp: true,
 	isOmlxAdminUp: true,
 	isRestartPending: false,
@@ -163,7 +194,7 @@ function installFrameStub() {
  * Opens the built panel in Chromium under Orca's content security policy. Its requests go to the real
  * worker handlers on a temporary home, with every outside address answered from fixtures.
  */
-export async function openPanel(overrides = {}, { theme = "dark", clock = false } = {}) {
+export async function openPanel(overrides = {}, { theme = "dark", clock = false, width = 340, height = 560 } = {}) {
 	const scenario = { ...defaultScenario, ...overrides };
 	const { homeDir, paths } = createHome(scenario);
 	const router = {
@@ -174,11 +205,20 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 		},
 	};
 	const fetched = [];
+	const commands = [];
+	const imageJob = createImageJob({ generate: (request, { signal }) => scenario.generateImage(request, { signal, imagesDir: getImagesDir(homeDir) }) });
+	const fetch = createFixtureFetch(scenario, fetched, imageJob);
+	const runFile = (file, args, options) => {
+		const command = { file, args, options };
+		commands.push(command);
+		return Object.assign(Promise.resolve(), { child: { stdin: { end: (text) => (command.input = text) } } });
+	};
 	const worker = await mountWorker({
 		default: async (orca) => {
 			await saveModelNames(orca, scenario.modelNames);
 			const language = await startWorkerLanguage(orca, { systemLocale: scenario.workerLocale, onChange: () => {} });
-			registerModelsPanelHandlers(orca, { paths, homeDir, fetch: createFixtureFetch(scenario, fetched), getNowMs: () => 0, router, language });
+			registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs: () => 0, router, language });
+			registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate: language.translate });
 		},
 	});
 	const requests = [];
@@ -186,7 +226,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 	const outsideRequests = [];
 	const consoleProblems = [];
 
-	const context = await (await getBrowser()).newContext({ viewport: { width: 340, height: 560 } });
+	const context = await (await getBrowser()).newContext({ viewport: { width, height } });
 	const page = await context.newPage();
 	page.on("console", (message) => {
 		if (message.type() === "error" || message.type() === "warning") consoleProblems.push(message.text());
@@ -241,6 +281,9 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false 
 		consoleProblems,
 		scenario,
 		paths,
+		commands,
+		imageJob,
+		imagesDir: getImagesDir(homeDir),
 		namesOf: () => requests.map((request) => request.name),
 		async close() {
 			await context.close();

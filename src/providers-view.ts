@@ -4,6 +4,7 @@ import { formatAddress, formatModelCount } from "./format.ts";
 import { createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
 import { getProviderRowKey, type PanelState } from "./panel-store.ts";
 import type { Provider, ProviderCatalog } from "./protocol.ts";
+import { createProviderDetails, type SetImageDefaults } from "./provider-images-view.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
 export type ProvidersViewActions = {
@@ -11,6 +12,7 @@ export type ProvidersViewActions = {
 	openEditProviderDialog(provider: Provider): void;
 	setDefaultProvider(provider: Provider): void;
 	requestProviderRemoval(provider: Provider): void;
+	setImageDefaults: SetImageDefaults;
 };
 
 export const addProviderFocusKey = { row: "providers-head", action: "add" };
@@ -69,6 +71,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	wrapper.append(row);
 	const rowError = state.rowErrors[rowKey];
 	if (rowError !== undefined) wrapper.append(createNote(rowError, "danger"));
+	if (catalog?.isReachable) wrapper.append(createProviderDetails(catalog, state, actions.setImageDefaults, translate));
 	return wrapper;
 }
 

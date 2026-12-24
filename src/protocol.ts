@@ -60,3 +60,17 @@ export type ProviderCheck = { providerId?: string; kind: string; baseUrl: string
 
 /** An empty `apiKey` keeps the stored key. */
 export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string };
+
+export type ImageRequest = { prompt: string; size?: string; seed?: number };
+
+export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; steps?: number; seconds: number };
+
+/** The router runs one image at a time and remembers the last one until it restarts. */
+export type ImageJob =
+	| { phase: "idle" }
+	| ({ phase: "running"; elapsedMs: number } & ImageRequest)
+	| ({ phase: "finished"; image: GeneratedImage } & ImageRequest)
+	| ({ phase: "failed"; error: string } & ImageRequest)
+	| ({ phase: "cancelled" } & ImageRequest);
+
+export type RecentImage = { path: string; name: string; savedAtMs: number; thumbnailUrl: string | null };

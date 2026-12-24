@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { isApprovalHookRegistered, raiseApprovalHookTimeout } from "./claude-settings.mjs";
 import { deleteFile, findFileText, saveFileAtomically } from "./file-store.mjs";
+import { registerImagesPanelHandlers } from "./images-panel-handlers.mjs";
 import { bootOutPreviousRouter, createLaunchAgentPlist, findNodePathInPlist, previousRouterLabel, restartRouter, routerLabel, startRouter } from "./launch-agent.mjs";
 import { getModelNames } from "./model-name-store.mjs";
 import { getClaudeSettings, relabelPinnedModels, saveClaudeSettings } from "./model-pins.mjs";
@@ -196,14 +197,9 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 		await refresh();
 	}
 
-	registerModelsPanelHandlers(orca, {
-		paths,
-		homeDir,
-		fetch,
-		getNowMs,
-		router: { isRestartPending: () => deployment.isRestartPending === true, restart: restartRouterNow },
-		language,
-	});
+	const router = { isRestartPending: () => deployment.isRestartPending === true, restart: restartRouterNow };
+	registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router, language });
+	registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate: language.translate });
 
 	orca.commands.register("restart-router", async () => {
 		try {

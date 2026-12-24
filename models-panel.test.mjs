@@ -854,18 +854,18 @@ async function measureLastItemAgainstNotice(page) {
 	});
 }
 
-test("the last item scrolls clear of the floating notice on both tabs, also when the notice is tall", async () => {
+test("the last item scrolls clear of the floating notice on every tab, also when the notice is tall", async () => {
 	const longFailure = "launchctl: Operation not permitted, and a long explanation that makes the notice wrap over several lines in a narrow panel";
 	await runWithPanel({ isRestartPending: true, restartFailure: longFailure }, {}, async ({ page }) => {
 		await page.getByRole("status").waitFor();
-		for (const tab of ["Modele", "Providerzy"]) {
+		for (const tab of ["Modele", "Obrazy", "Providerzy"]) {
 			await page.getByRole("tab", { name: tab }).click();
 			const { lastItemBottom, noticeTop } = await measureLastItemAgainstNotice(page);
 			assert.ok(lastItemBottom <= noticeTop, `${tab}: the last item ends at ${lastItemBottom}, the notice starts at ${noticeTop}`);
 		}
 		await page.getByRole("button", { name: "Uruchom ponownie" }).click();
 		await page.getByRole("alert").filter({ hasText: "Nie udało się uruchomić routera" }).waitFor();
-		for (const tab of ["Modele", "Providerzy"]) {
+		for (const tab of ["Modele", "Obrazy", "Providerzy"]) {
 			await page.getByRole("tab", { name: tab }).click();
 			const { lastItemBottom, noticeTop } = await measureLastItemAgainstNotice(page);
 			assert.ok(lastItemBottom <= noticeTop, `${tab} with the failure notice: the last item ends at ${lastItemBottom}, the notice starts at ${noticeTop}`);

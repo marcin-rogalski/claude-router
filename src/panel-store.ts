@@ -1,9 +1,10 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
 import { getErrorMessage } from "./format.ts";
-import type { HaikuRoute, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
+import type { HaikuRoute, ImageDefaults, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
-export type PanelTab = "models" | "providers";
+export const panelTabs = ["models", "images", "providers"] as const;
+export type PanelTab = (typeof panelTabs)[number];
 
 export type RestartProgress = { phase: "idle" } | { phase: "running" } | { phase: "failed"; message: string };
 
@@ -22,6 +23,8 @@ export type PanelState = {
 export const haikuNoteKey = "haiku-note";
 export const getModelRowKey = (model: string) => `model:${model}`;
 export const getProviderRowKey = (providerId: string) => `provider:${providerId}`;
+
+export const getProviderImagesRowKey = (providerId: string) => `provider-images:${providerId}`;
 
 export type PanelStore = ReturnType<typeof createPanelStore>;
 
@@ -109,6 +112,8 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
+		setImageDefaults: (providerId: string, imageDefaults: ImageDefaults) =>
+			changeConfig(getProviderImagesRowKey(providerId), translate("store.imageDefaultsFailed"), routesFileHint, () => admin.setImageDefaults(imageDefaults)),
 		setDefaultProvider: (providerId: string, name: string) =>
 			changeConfig(getProviderRowKey(providerId), translate("store.defaultFailed", { name }), routesFileHint, () =>
 				admin.setDefaultProvider(providerId),

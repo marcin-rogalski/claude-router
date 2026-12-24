@@ -39,15 +39,21 @@ export function setFocusKey<Control extends HTMLElement>(control: Control, rowKe
 	return control;
 }
 
-export function restoreFocus(root: HTMLElement, previous: { row: string; action: string } | undefined): void {
+export type FocusedKey = { row: string; action: string; /** Text typed but not saved yet. */ draft?: string };
+
+export function restoreFocus(root: HTMLElement, previous: FocusedKey | undefined): void {
 	if (!previous) return;
 	const controls = [...root.querySelectorAll<HTMLElement>("[data-focus-row]")].filter((control) => control.dataset.focusRow === previous.row);
-	(controls.find((control) => control.dataset.focusAction === previous.action) ?? controls[0])?.focus();
+	const control = controls.find((candidate) => candidate.dataset.focusAction === previous.action) ?? controls[0];
+	if (previous.draft !== undefined && control instanceof HTMLInputElement) control.value = previous.draft;
+	control?.focus();
 }
 
-export function getFocusedKey(root: HTMLElement): { row: string; action: string } | undefined {
+export function getFocusedKey(root: HTMLElement): FocusedKey | undefined {
 	const active = document.activeElement;
 	if (!(active instanceof HTMLElement) || !root.contains(active)) return undefined;
 	const { focusRow, focusAction } = active.dataset;
-	return focusRow === undefined || focusAction === undefined ? undefined : { row: focusRow, action: focusAction };
+	if (focusRow === undefined || focusAction === undefined) return undefined;
+	const hasDraft = active instanceof HTMLInputElement && active.value !== active.defaultValue;
+	return { row: focusRow, action: focusAction, ...(hasDraft && { draft: active.value }) };
 }
