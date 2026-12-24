@@ -35,7 +35,9 @@ for (const [size, drawnSize] of drawnSizesWithReportedLimits) {
 
 const usualLimits = { min_side: 256, max_side: 2048, max_pixels: 2048 * 2048, multiple_of: 16 };
 const oddLimits = { min_side: 300, max_side: 3000, max_pixels: 1_500_000, multiple_of: 64 };
-for (const [name, limits] of Object.entries({ usualLimits, reportedLimits, oddLimits })) {
+const uncountableSideLimits = { min_side: 51, max_side: 687, max_pixels: 2048 * 2048, multiple_of: 120 };
+const uncountableAreaLimits = { min_side: 51, max_side: 4000, max_pixels: 687 * 687, multiple_of: 120 };
+for (const [name, limits] of Object.entries({ usualLimits, reportedLimits, oddLimits, uncountableSideLimits, uncountableAreaLimits })) {
 	test(`every drawn size keeps to the side, the area and the step of ${name}, and nothing is drawn smaller without need`, () => {
 		for (let widthPx = 1; widthPx <= maxImageSidePx; widthPx += 97) {
 			for (let heightPx = 1; heightPx <= maxImageSidePx; heightPx += 101) {
@@ -51,6 +53,11 @@ for (const [name, limits] of Object.entries({ usualLimits, reportedLimits, oddLi
 		}
 	});
 }
+
+test("sides that cannot be reached in whole steps are rounded down, also for an almost square image", () => {
+	assert.equal(calculateDrawnSize("6842x6642", findDrawingLimits(uncountableSideLimits)), "600x600");
+	assert.equal(calculateDrawnSize("6842x6642", findDrawingLimits(uncountableAreaLimits)), "720x600");
+});
 
 test("limits that are missing, damaged or cannot be met count as not reported", () => {
 	const bad = [undefined, null, {}, "2048", { ...reportedLimits, max_side: "4096" }, { ...reportedLimits, multiple_of: 0 }, { ...reportedLimits, min_side: 5000 }, { ...reportedLimits, max_pixels: 1000 }];

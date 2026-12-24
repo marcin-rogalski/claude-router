@@ -75,10 +75,10 @@ export function calculateDrawnSize(size, limits = usualDrawingLimits) {
 	const exactSides = scale === largestScale ? findExactSides(sides, limits) : undefined;
 	if (exactSides && Math.max(...exactSides) >= longestPx * scale * minExactSideShare) return exactSides.join("x");
 
+	const roundDown = (sidePx) => Math.floor(sidePx / stepPx) * stepPx;
 	const lowestPx = Math.ceil(minSidePx / stepPx) * stepPx;
-	const drawnShortestPx = Math.max(Math.round((shortestPx * scale) / stepPx) * stepPx, lowestPx);
-	const highestPx = Math.floor(Math.min(maxSidePx, maxAreaPx / drawnShortestPx) / stepPx) * stepPx;
-	const drawnLongestPx = clamp(Math.round((longestPx * scale) / stepPx) * stepPx, lowestPx, highestPx);
+	const drawnShortestPx = clamp(Math.round((shortestPx * scale) / stepPx) * stepPx, lowestPx, roundDown(Math.min(maxSidePx, Math.sqrt(maxAreaPx))));
+	const drawnLongestPx = clamp(Math.round((longestPx * scale) / stepPx) * stepPx, lowestPx, roundDown(Math.min(maxSidePx, maxAreaPx / drawnShortestPx)));
 	return (widthPx >= heightPx ? [drawnLongestPx, drawnShortestPx] : [drawnShortestPx, drawnLongestPx]).join("x");
 }
 
