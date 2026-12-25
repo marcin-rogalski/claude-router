@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { omitUndefinedKeys } from "./json-message.mjs";
 import { createPreview, listImageFiles } from "./runtime/image-files.mjs";
 import { listImageDetails } from "./runtime/image-details.mjs";
 
@@ -76,7 +77,7 @@ export function createImageLibrary({ imagesDir, listDetails = listImageDetails }
 			const timings = files
 				.filter(({ details }) => details?.seconds !== undefined)
 				.slice(0, maxTimings)
-				.map(({ details }) => ({ providerId: details.providerId, model: details.model, drawnSize: details.drawnSize ?? details.size, steps: details.steps, seconds: details.seconds, isEdit: details.photoPaths !== undefined }));
+				.map(({ details }) => omitUndefinedKeys({ providerId: details.providerId, model: details.model, drawnSize: details.drawnSize ?? details.size, steps: details.steps, seconds: details.seconds, isEdit: details.photoPaths !== undefined }));
 			return { images, matchCount: matching.length, totalCount: files.length, hasMore: images.length < following.length, timings };
 		},
 		/** Whether an image of the library was made from this file. */

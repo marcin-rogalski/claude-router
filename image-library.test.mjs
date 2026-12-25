@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { createImageLibrary } from "./image-library.mjs";
 import { moveToTrash } from "./mac-desktop.mjs";
+import { assertMessageIsJson } from "./orca-json.mjs";
 import { saveImageDetails } from "./runtime/image-details.mjs";
 
 const icon = readFileSync(new URL("./assets/icon.png", import.meta.url));
@@ -125,4 +126,13 @@ test("the Trash gets the paths as arguments, never as part of the script", async
 	assert.equal(calls[0].file, "/usr/bin/osascript");
 	assert.deepEqual(calls[0].args.slice(-2), paths);
 	assert.equal(calls[0].args[3].includes("doBadThing"), false);
+});
+
+test("an image made with the provider's own steps gives a page Orca accepts", async () => {
+	const imagesDir = createFolder(["a.png"]);
+	const { steps, ...detailsWithoutSteps } = details;
+	const listDetails = async (paths) => new Map(paths.map((path) => [path, detailsWithoutSteps]));
+	const page = await createImageLibrary({ imagesDir, listDetails }).listImages({});
+	assertMessageIsJson(page, "the page");
+	assert.deepEqual(page.timings, [{ providerId: "omlx", model: "painter", drawnSize: "1920x1088", seconds: 89, isEdit: false }]);
 });
