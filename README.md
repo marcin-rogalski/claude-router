@@ -10,10 +10,10 @@ What it does:
 - Shows a panel that lists the models of every provider you add, pins them to the Claude Code model
   picker, picks the default provider and picks the model that answers Claude Haiku requests. Each model shows a
   short display name, which you can change.
-- Makes and edits images in the panel with a local model, and keeps them in a library you can search and tidy up. See
-  [The Images tab](#the-images-tab).
-- Gives agents three MCP tools, `generate_image`, `edit_image` and `list_image_models`, for images from a local model. See
-  [Images for agents](#images-for-agents).
+- Has a Studio in the panel that makes and edits images, reads texts aloud, transcribes recordings and draws vector pictures
+  with local models, and keeps the files in libraries you can search and tidy up. See [The Studio](#the-studio).
+- Gives agents MCP tools for the same work. See [Images for agents](#images-for-agents) and
+  [Speech, transcripts and vectors for agents](#speech-transcripts-and-vectors-for-agents).
 - Shows router health and your Claude 5-hour and weekly limits in the Orca status bar.
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
   You register that hook yourself (see below).
@@ -146,7 +146,50 @@ To add a language, copy `en.mjs`, translate it, register it in `runtime/i18n/tra
 4. **Add a provider.** On a Mac with `~/.omlx/settings.json` the panel starts with oMLX at `http://127.0.0.1:8099`.
    On any other Mac it starts with no provider and the status bar says so. Open the panel and add one.
 
-## The Images tab
+## What each model can do
+
+The plugin asks every provider what its models do, and turns the answer into one list: chat, makes images, edits images, speech
+from text, text from recordings, embeddings, or unknown. The Models tab lists only models that chat. The Studio offers each model
+only where it fits.
+
+| Provider | Where the answer comes from |
+| --- | --- |
+| oMLX | `model_type` and `tasks` in `/v1/models`. Its admin API adds helper models, the size and whether a model is in memory. |
+| Ollama | `capabilities` in `/api/tags`. Image models are offered nowhere, because the Ollama server refuses them. A model transcribes when it has both `completion` and `audio`. |
+| LM Studio | `type` in `/api/v1/models`: `llm`, `embedding` or `decision`. An older server without that list gives only names. |
+| Any other server | The same fields as oMLX when it has them, and otherwise only names. |
+
+**A model with only a name counts as a chat model**, so nothing that works disappears. You can say what it really does: on the
+Providers tab open "What the models do" of that provider. The plugin keeps your choice. Where the provider answers for itself, its answer
+counts and there is nothing to choose.
+
+## The Studio
+
+The Studio tab has three tabs of its own. **Images** makes and edits images, **Vectors** draws SVG pictures, and **Audio** reads a
+text aloud or transcribes a recording. The panel opens on the one you left.
+
+**The router does one heavy thing at a time.** Images, speech, transcripts and drawings share one queue, whether you or an agent
+asked. A job that waits says so.
+
+### Audio and vectors
+
+- **Speech.** Write a text of up to 10,000 characters, choose a model and a voice, and press Generate speech. Ollama takes up to
+  4096 characters. The sound is saved as a WAV file and plays in the panel.
+- **Transcript.** Choose a recording in the macOS window: WAV, MP3, M4A, MP4, AAC, FLAC, OGG, WebM, AIFF or CAF, up to 100 MB. The text is
+  saved as a `.txt` file and can be copied. **The recording leaves this computer when the provider is on another one**, and the form then
+  names the provider and its address. The provider does not get the file name.
+- **Vector.** Describe the drawing, and a chat model writes it as SVG. How good it is depends on the model.
+- **A drawing from a model is not trusted.** The router removes scripts, event handlers, animations and every reference to something outside the file, and
+  says when it removed something. It refuses a drawing over 512 KB, a damaged one, and one that would take too long to draw. The panel shows a
+  drawing only as an image, never as part of the page.
+- **Models.** The list holds every model that can do the job. **A model you choose here becomes the default for agents too.** A chosen
+  model that is not available stays chosen, and the start waits until you start its provider or choose another. So a recording never
+  goes to another provider by itself.
+- **Libraries.** Sounds and transcripts are in `~/Music/claude-router`, drawings in `~/Pictures/claude-router/vectors`. Search, Use
+  again and Move to Trash work as for images. The details of a file are kept on it in the extended attribute
+  `dev.claude-router.studio`, with the text and the full path of the recording.
+
+### Images
 
 Write what the image shows, choose a model and a size, and press Generate. An empty seed means a random one. The image is
 saved in `~/Pictures/claude-router`, and the tab shows it with its seed and time. New version repeats the prompt with a new
@@ -191,7 +234,7 @@ made there. An image an agent saved elsewhere is not in it, and links are left o
   file when you rename it. The description and the full paths of edited photos are part of them, and some ways of sharing a file keep such attributes. Remove
   it with `xattr -d dev.claude-router.image <file>`. An image from before 0.12.0 has no details and shows its name and date.
 
-### Sizes
+#### Sizes
 
 A model draws only some sizes. The router asks it for the closest one it can draw, and then cuts or enlarges the file with
 the macOS tool `sips` to exactly the size you chose.
@@ -234,7 +277,8 @@ model draws when that image is larger. It answers like `generate_image` and wait
 - **A provider on another computer gets no photo from an agent until you allow it.** Edit the provider on the Providers tab and
   set "Files from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
   refusal tells the agent what to ask you for. Changing the address of the provider brings "Refuse" back.
-- The setting covers `edit_image` only. On the Images tab you choose the photos yourself, so the form just tells you where they go.
+- The setting covers `edit_image` and `transcribe_audio`, so it is for photos and recordings alike. A consent given before version 0.14.0
+  covers recordings too. In the Studio you choose the files yourself, so the form just tells you where they go.
 
 **`list_image_models`** lists the image models, your sizes, and the providers that do not answer. For each model it says whether it
 generates (`canGenerate`), edits (`canEdit`), is the default for either (`isDefault`, `isDefaultForEditing`), runs on this
@@ -249,7 +293,7 @@ tab. Pinning one never adds it to the Claude Code model picker.
 
 **The model for an edit.** Without `model`, `edit_image` takes the default model when it edits, and otherwise the first pinned
 one that does. When a pinned model that comes earlier is not available, or no pinned model edits, the call is refused and the
-agent must name a model. So a photo never goes to another provider just because one of them is down. The Images tab follows the
+agent must name a model. So a photo never goes to another provider just because one of them is down. The Studio follows the
 same rule: a model that is not available stays chosen, and Generate waits until you start its provider or choose another.
 
 **The default model.** Agents get the default image model when they name none. The first one you pin becomes the default, and
@@ -266,16 +310,35 @@ at once and reports progress every 10 seconds, and it gives up after 15 minutes.
 - When the client cancels or disconnects, the router closes its request to the provider. oMLX then drops an image that is
   still queued. An image it has already started runs to its end, and nothing is saved.
 
+## Speech, transcripts and vectors for agents
+
+The same MCP server has four more tools. They wait in the same queue as images, report progress the same way, and never overwrite a file.
+
+| Tool | Inputs | What it does |
+| --- | --- | --- |
+| `generate_speech` | `text`, `voice`, `model`, `output_path` | Saves the text read aloud as a `.wav` file. |
+| `transcribe_audio` | `audio_path`, `model`, `output_path` | Returns the text of a recording and saves it as a `.txt` file. |
+| `generate_vector` | `prompt`, `model`, `output_path` | Saves a drawing as a `.svg` file, cleaned as in the Studio. |
+| `list_media_models` | | Lists the models for each tool, the defaults, the voices, and the providers that do not answer. |
+
+Only `text`, `audio_path` and `prompt` are required. Without `output_path` a file goes to its library. Without `model` an agent gets the
+one you chose in the Studio, or the only one there is. With several models and no choice, it must name one.
+
+`transcribe_audio` checks the bytes and sends only files that start like a sound recording. A provider on another computer gets a recording only
+after you set "Files from agents" to "Allow".
+
 ## What the plugin touches on disk
 
 The plugin is a `trusted-worker`: it runs with your user account, not in a sandbox.
 
 | Path | What happens |
 | --- | --- |
-| `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` and `image-settings.json` (both mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
-| `~/Pictures/claude-router/` | The images of the Images tab, and those of `generate_image` that got no `output_path`. With one, the router writes a new image file at that path. The router writes how an image was made onto the file, as the extended attribute `dev.claude-router.image`. The panel reads this folder and moves an image to the macOS Trash when you confirm it. |
+| `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json`, `image-settings.json` and `studio-settings.json` (all mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
+| `~/Pictures/claude-router/` | The images of the Studio, and those of `generate_image` that got no `output_path`. With one, the router writes a new image file at that path. The router writes how an image was made onto the file, as the extended attribute `dev.claude-router.image`. The panel reads this folder and moves an image to the macOS Trash when you confirm it. |
+| `~/Pictures/claude-router/vectors/`, `~/Music/claude-router/` | The drawings, and the sounds and transcripts, of the Studio and of agents that gave no `output_path`. How a file was made is in the extended attribute `dev.claude-router.studio`. The panel reads these folders and moves a file to the macOS Trash when you confirm it. |
+| Recordings you transcribe | Read when you choose them and again at the start, and sent to the provider of the model. Never changed. |
 | The system's temporary folder | A small JPEG preview of an image, the image itself while `sips` fits it to its size, and a copy of a photo while its size is read. All are removed at once. |
-| `open`, `pbcopy`, `osascript` | Show in Finder runs `open -R`. Copy path replaces the contents of the clipboard. Move to Trash runs `osascript`, which asks macOS to move the file. Add photos runs `osascript`, which opens the window for files. |
+| `open`, `pbcopy`, `osascript` | Show in Finder runs `open -R`. Copy path and Copy text replace the contents of the clipboard. Move to Trash runs `osascript`, which asks macOS to move the file. Add photos and Choose a recording run `osascript`, which opens the window for files. |
 | Photos you edit | Read when you add them and again when you press Generate, and sent to the provider of the model. Never changed. |
 | `sips`, `xattr` | Read the size of an image, fit it, make previews, and write and read its details. |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
@@ -310,17 +373,18 @@ The router listens on `127.0.0.1:8098` only.
   models it gives no opinion.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
-  rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one,
-  and send image files it names to a provider you added. A provider on another computer gets them only after you allow it.
+  rebinding. Through it a caller can only create new image, sound, text and SVG files, with your account's rights, and never overwrite one,
+  and send image files and recordings it names to a provider you added. A provider on another computer gets them only after you allow it.
   This limits the tool, not an agent that can run commands: such an agent can send files and change settings without it.
   Provider keys are never returned, and the headers an agent sends never reach a provider.
-- **The image job address, `/images/job`, follows the same rules.** Any program on this Mac can read the last prompt, start an
-  image or cancel it. A web page cannot. It takes the bytes of photos and opens no file by its path.
+- **The job addresses, `/images/job` and `/studio/jobs/<kind>`, follow the same rules.** Any program on this Mac can read the last prompt or
+  text, start a job or cancel it. A web page cannot. They take the bytes of photos and recordings and open no file by its path.
 - `/health`, `/usage` and `/tool-uses/<id>` on the router answer without authentication, on the loopback interface only, and
   refuse web pages in the same way. A request to a model is refused when it carries another site's `Origin`. Its `Host` is not
   checked, so a container or a tunnel can still reach the router under another name.
-- **The panel can name only images directly inside `~/Pictures/claude-router`.** The worker refuses every other path,
-  and it moves only image files to the Trash, never links or folders. As a photo to edit it also accepts a file you chose in the
+- **The panel can name only files directly inside the folders of its libraries.** The worker refuses every other path,
+  and it moves only files of the kinds kept there to the Trash, never links or folders. It sends only a recording you chose in the macOS window, or
+  one that a transcript of the library was made from. As a photo to edit it also accepts a file you chose in the
   macOS window, and one that an image of the library was made from. A file that was replaced by a link after that is refused.
 
 ## Glossary
@@ -349,11 +413,15 @@ The router listens on `127.0.0.1:8098` only.
   sure.
 - **Image model**: a model the provider reports as an image model. It makes images, edits them or both, and cannot chat.
 - **Photo**: an image given to a model to edit, whether a camera or a model made it.
-- **Pinned image model**: an image model offered on the Images tab, with its own number of steps. One of them is the default,
+- **Pinned image model**: an image model offered in the Studio, with its own number of steps. One of them is the default,
   which agents get. It is not a pin in the Claude Code model picker.
 - **Image size**: a named width and height in the owner's list. One is the default. The **drawn size** is the one the model
   was asked for, before the file is cut or enlarged.
-- **Image job**: the one image the router makes or edits for the Images tab. It is running, finished, failed or cancelled.
+- **Media kind**: something the Studio makes besides images: speech, a transcript or a vector drawing. `runtime/media-kinds.mjs` describes each
+  one once, and the router, the worker and the panel read it.
+- **Job**: one file the router makes for the Studio. It is running, finished, failed or cancelled, and a running one may wait in the queue. The
+  router remembers the last job of images and of each media kind.
+- **Library**: the files of one folder of the Studio, with how each was made.
 - **Haiku route**: the local model that answers the requests Claude Code makes to its small Haiku model.
 
 ## Development
@@ -373,7 +441,7 @@ npm run test:node      # the tests that do not need Orca
 - The panel tests drive a real Chromium through `playwright-core`. Install the browser once:
   `npx playwright-core install chromium`.
 - No test reaches the network: providers, the router's upstreams and the launch agent are stubbed or run on local ports.
-- `runtime/fixtures/providers-0.11.0.mjs` is the code of a released version, unchanged. The tests save and read the routes file with
+- `runtime/fixtures/providers-0.11.0.mjs` and `providers-0.13.1.mjs` are the code of released versions, unchanged. The tests save and read the routes file with
   it, so that going back one version costs nothing. When you release a version that people go back to, add its copy.
 - `orca plugin check` runs the real worker on your machine, so it is not part of the tests.
 - CI runs on Linux without the Orca CLI, so it runs `npm run test:node` and not the tests that import `orca/testing`

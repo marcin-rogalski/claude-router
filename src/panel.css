@@ -171,7 +171,7 @@ body {
 	margin-top: 0;
 }
 
-.router-field-pair + .ds-field,
+.router-field-pair ~ .ds-field,
 .ds-dialog__form > .ds-title + :is(.ds-field, .router-image-dialog__picture) {
 	margin-top: var(--ds-space-3);
 }

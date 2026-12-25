@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +8,7 @@ import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, sav
 import { getRouterPaths } from "./router-plugin.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import * as version0110 from "./runtime/fixtures/providers-0.11.0.mjs";
+import * as version0131 from "./runtime/fixtures/providers-0.13.1.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
 
 const { translate } = createTranslator("pl");
@@ -261,4 +262,45 @@ test("a damaged file is named by its path, and its content does not reach the pa
 		assert.throws(() => listPinnedModels(paths), (error) => error.code === "damagedFile" && path.endsWith(error.params.path) && !error.message.includes("FAKE"));
 		writeFileSync(path, text);
 	}
+});
+
+/** Reads and writes the files that 0.13.1 knows with its own code. `change` is what the owner did there. */
+function saveWithVersion0131(paths, change = (routes) => routes) {
+	const routes = version0131.parseProviderRoutes(readFileSync(paths.providerRoutesPath, "utf8"), readJson(paths.imageSettingsPath));
+	const changed = change(routes);
+	writeFileSync(paths.providerRoutesPath, version0131.serialiseProviderRoutes(changed));
+	writeFileSync(paths.imageSettingsPath, version0131.serialiseImageSettings(changed.imageSettings));
+	return routes;
+}
+
+function createPathsWithEverySetting() {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	const withRemote = addProvider(getProviderRoutes(paths), { kind: "compatible", name: "Remote", baseUrl: "https://models.example", apiKey: "remote-test-key", canAgentsSendPhotos: true });
+	const speaker = { providerId: "compatible", model: "speaker" };
+	const saved = {
+		...setHaikuRoute({ ...withRemote, providerIdsByModel: { "gemma4:31b": "ollama" } }, { providerId: "omlx", model: "small" }),
+		studioSettings: { chosenModelTasks: [{ ...speaker, tasks: ["textToSpeech"] }], defaultModels: { speech: speaker } },
+	};
+	saveProviderRoutes(paths, saved);
+	return { paths, imageSettings, saved };
+}
+
+test("0.13.1 reads every setting it knows from the files of this version", () => {
+	const { paths, saved } = createPathsWithEverySetting();
+	const { studioSettings: _studioSettings, ...known } = saved;
+	assert.deepEqual(saveWithVersion0131(paths), known);
+	assert.equal(version0131.hasPhotoConsent(known.providers.find(({ id }) => id === "compatible")), true);
+});
+
+test("a change made in 0.13.1 is there after the return, and the settings of the Studio stay", () => {
+	const { paths, saved } = createPathsWithEverySetting();
+	saveWithVersion0131(paths, (routes) => ({ ...version0131.addModelRoute(routes, { providerId: "ollama", model: "qwen" }), imageSettings: { ...routes.imageSettings, defaultModel: sketcher } }));
+	assert.deepEqual(getProviderRoutes(paths), { ...saved, providerIdsByModel: { ...saved.providerIdsByModel, qwen: "ollama" }, imageSettings: { ...saved.imageSettings, defaultModel: sketcher } });
+});
+
+test("the files of 0.13.1 open in this version with the Studio not set up yet", () => {
+	const { paths, saved } = createPathsWithEverySetting();
+	saveWithVersion0131(paths);
+	rmSync(paths.studioSettingsPath);
+	assert.deepEqual(getProviderRoutes(paths), { ...saved, studioSettings: { chosenModelTasks: [], defaultModels: {} } });
 });

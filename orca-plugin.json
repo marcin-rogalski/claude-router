@@ -3,8 +3,8 @@
 	"execution": "trusted-worker",
 	"id": "claude-router",
 	"name": "Claude Router",
-	"version": "0.13.1",
-	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. It also makes and edits images with a local model. Agents get MCP tools that do the same. The status bar shows router health and the Claude 5-hour and weekly limits.",
+	"version": "0.14.0",
+	"description": "Runs claude-router through launchd and deploys it with the local-model approval hook to ~/.local/share/claude-router. A panel lists the models of every provider you add (oMLX, LM Studio, Ollama or any Anthropic-compatible server), pins them to the Claude Code model picker and picks the default provider. Its Studio makes and edits images, reads texts aloud, transcribes recordings and draws vector pictures with local models. Agents get MCP tools that do the same. The status bar shows router health and the Claude 5-hour and weekly limits.",
 	"author": {
 		"name": "Marcin Rogalski"
 	},
