@@ -6,8 +6,11 @@ import { MediaError } from "./media-error.mjs";
 
 const maxSlugLength = 48;
 
+/** Small letters without marks, so "Żółć" and "zolc" are the same text. */
+export const toPlainLetters = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ł", "l");
+
 function toSlug(text, fallbackName) {
-	const words = text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
+	const words = toPlainLetters(text).replace(/[^\p{L}\p{N}]+/gu, "-");
 	return [...words].slice(0, maxSlugLength).join("").replace(/^-+|-+$/g, "") || fallbackName;
 }
 

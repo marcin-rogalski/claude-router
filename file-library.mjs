@@ -1,14 +1,11 @@
 import { basename } from "node:path";
-import { listSavedFiles } from "./runtime/saved-files.mjs";
+import { listSavedFiles, toPlainLetters } from "./runtime/saved-files.mjs";
 
 // Orca refuses an answer to the panel over 1 MiB.
 const maxAnswerLength = 600 * 1024;
 const maxPageLength = 200;
 
 export const createFileKey = ({ path, changedAtMs }) => `${changedAtMs}:${path}`;
-
-/** Case and diacritics do not matter, and ł has no decomposed form. */
-const normaliseText = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ł", "l");
 
 const isAfter = (file, cursor) => file.savedAtMs < cursor.savedAtMs || (file.savedAtMs === cursor.savedAtMs && file.path < cursor.path);
 
@@ -45,9 +42,9 @@ export function createFileLibrary({ folder, extensions, listDetails, getSearchTe
 		listFiles,
 		/** One page of `files`, the newest first, after the file `after`. */
 		createPage(files, { query = "", after, limit = maxPageLength }) {
-			const words = normaliseText(String(query)).split(/\s+/).filter(Boolean);
+			const words = toPlainLetters(String(query)).split(/\s+/).filter(Boolean);
 			const matching = files.filter(({ path, details }) => {
-				const text = normaliseText(`${details ? getSearchText(details) : ""} ${basename(path)}`);
+				const text = toPlainLetters(`${details ? getSearchText(details) : ""} ${basename(path)}`);
 				return words.every((word) => text.includes(word));
 			});
 			const following = after ? matching.filter((file) => isAfter(file, after)) : matching;

@@ -101,6 +101,11 @@ test("a search finds every word in the description or the name, whatever the cas
 	assert.deepEqual(timings, [{ providerId: "omlx", model: "painter", drawnSize: "1920x1088", steps: 12, seconds: 89, isEdit: false }]);
 });
 
+test("a file named while ł was still kept in names is found next to a new one, with either letter", async () => {
+	const library = createImageLibrary({ imagesDir: createFolder(["2026-01-01-120000-płaski-styl.png", "2026-01-02-120000-plaski-styl.png"]) });
+	for (const query of ["płaski", "plaski"]) assert.equal((await library.listImages({ query })).images.length, 2, query);
+});
+
 test("one answer stays under Orca's limit when every description is very long", { skip: !isMac }, async () => {
 	const names = Array.from({ length: 60 }, (_, index) => `${String(index).padStart(2, "0")}.png`);
 	const imagesDir = createFolder(names);

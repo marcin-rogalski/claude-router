@@ -71,7 +71,7 @@ test("speech is saved as a WAV in the music folder, with its length", async () =
 test("a recording becomes a text file named after it, and its own name never reaches the provider", async () => {
 	const job = await make("transcript", { model: "listener", audioFile: recording });
 	assert.deepEqual([job.sourcePath, JSON.stringify(job).includes("Dzień")], [recording.path, false]);
-	assert.match(job.file.path, /Music\/claude-router\/.*-notatka-głosowa\.txt$/);
+	assert.match(job.file.path, /Music\/claude-router\/.*-notatka-glosowa\.txt$/);
 	assert.equal(readFileSync(job.file.path, "utf8"), "Dzień dobry.\n");
 	const [{ body }] = provider.listRequests("/v1/audio/transcriptions");
 	assert.deepEqual([body.model, body.response_format, body.file.name, body.file.type], ["listener", "json", "audio.wav", "audio/wav"]);

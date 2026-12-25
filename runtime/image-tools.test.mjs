@@ -148,7 +148,7 @@ test("an image is saved at the given path and comes back with its details and a 
 
 test("without a path the image goes to the pictures folder, with a seed the agent can reuse", async () => {
 	const image = JSON.parse((await callTool("generate_image", { prompt: "Żółty kot, 2 koty!" })).content[0].text);
-	assert.match(image.path, /Pictures\/claude-router\/\d{4}-\d{2}-\d{2}-\d{6}-zołty-kot-2-koty\.png$/);
+	assert.match(image.path, /Pictures\/claude-router\/\d{4}-\d{2}-\d{2}-\d{6}-zolty-kot-2-koty\.png$/);
 	assert.ok(image.path.startsWith(router.homeDir));
 	assert.equal(getLastImageRequest().body.seed, image.seed);
 	assert.equal(getLastImageRequest().body.size, "1920x1088", "Full HD, on the grid the model draws on");
