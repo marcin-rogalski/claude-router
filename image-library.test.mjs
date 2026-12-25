@@ -97,7 +97,7 @@ test("a search finds every word in the description or the name, whatever the cas
 	assert.deepEqual(await find("lodz rudy"), []);
 	const { images, timings } = await library.listImages({});
 	assert.deepEqual([images[0].details, images[1].details], [details, null]);
-	assert.deepEqual(timings, [{ providerId: "omlx", model: "painter", drawnSize: "1920x1088", steps: 12, seconds: 89 }]);
+	assert.deepEqual(timings, [{ providerId: "omlx", model: "painter", drawnSize: "1920x1088", steps: 12, seconds: 89, isEdit: false }]);
 });
 
 test("one answer stays under Orca's limit when every description is very long", { skip: !isMac }, async () => {

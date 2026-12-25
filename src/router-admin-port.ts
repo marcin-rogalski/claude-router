@@ -9,6 +9,7 @@ import type {
 	ImageThumbnail,
 	NamedImageSize,
 	NewProvider,
+	Photo,
 	ProviderCheck,
 	RouterConfig,
 	RouterState,
@@ -44,6 +45,10 @@ export type RouterAdminPort = {
 	/** Rejects while another image is being made. The image goes on when the panel closes. */
 	startImageJob(request: ImageRequest): Promise<ImageJob>;
 	cancelImageJob(): Promise<ImageJob>;
+	/** Lets the owner choose files on this computer. Answers with none when they cancel. */
+	choosePhotos(): Promise<Photo[]>;
+	/** Leaves out a file that is gone, is no image, or that the owner never chose. */
+	listPhotos(paths: string[]): Promise<Photo[]>;
 	listImages(request: ImagePageRequest): Promise<ImagePage>;
 	/** May answer for fewer paths than asked, so that the answer stays small. Ask again for the rest. */
 	listImageThumbnails(paths: string[]): Promise<ImageThumbnail[]>;

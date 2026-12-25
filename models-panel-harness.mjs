@@ -80,7 +80,7 @@ const omlxModels = [
 
 const getOmlxModels = (scenario) => omlxModels.filter(({ id }) => scenario.omlxModelIds === undefined || scenario.omlxModelIds.includes(id));
 
-const listImageModels = ({ imageModelIds, imageLimits }) => imageModelIds.map((id) => ({ id, model_type: "image", engine_type: "image", tasks: ["generation"], image_limits: imageLimits }));
+const listImageModels = ({ imageModelIds, imageModelTasks, imageLimits }) => imageModelIds.map((id) => ({ id, model_type: "image", engine_type: "image", tasks: imageModelTasks[id] ?? ["generation"], image_limits: imageLimits }));
 
 async function answerImageJob(imageJob, { method, body }) {
 	if (method === "DELETE") return Response.json(await imageJob.cancel());
@@ -110,7 +110,7 @@ function createFixtureFetch(scenario, fetched, imageJob) {
 			return Response.json({ data: [{ id: "gemma4:31b" }, { id: "qwen3-coder:30b" }] });
 		}
 		if (origin === "http://192.0.2.10:11434" && pathname === "/v1/models") {
-			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }] });
+			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, ...scenario.remoteImageModels] });
 		}
 		if (origin === "http://127.0.0.1:1234" && pathname === "/v1/models") throw connectionRefused();
 		throw new Error(`the test has no answer for ${url}`);
@@ -157,6 +157,12 @@ export const defaultScenario = {
 	modelNames: {},
 	omlxModelIds: undefined,
 	imageModelIds: [],
+	/** By model. A model that is not here only generates. */
+	imageModelTasks: {},
+	/** What the provider at 192.0.2.10 offers besides its chat models. */
+	remoteImageModels: [],
+	/** Paths the owner chooses in the window of macOS, or a promise of them while it is open. */
+	chosenPhotoPaths: [],
 	/** The `image_limits` oMLX reports, undefined for a version that reports none. */
 	imageLimits: undefined,
 	/** Merged into the settings of a fresh install. */
@@ -233,7 +239,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	const trashDir = join(homeDir, "trash");
 	const fetched = [];
 	const commands = [];
-	const imageJob = createImageJob({ generate: (request, { signal }) => scenario.generateImage(request, { signal, imagesDir: getImagesDir(homeDir) }) });
+	const imageJob = createImageJob({ generate: (request, { photos, signal }) => scenario.generateImage(request, { photos, signal, imagesDir: getImagesDir(homeDir) }) });
 	const fetch = createFixtureFetch(scenario, fetched, imageJob);
 	const runFile = (file, args, options) => {
 		const command = { file, args, options };
@@ -245,7 +251,9 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 				if (existsSync(path) && !scenario.lockedImageNames.includes(basename(path))) renameSync(path, join(trashDir, basename(path)));
 			}
 		}
-		return Object.assign(Promise.resolve(), { child: { stdin: { end: (text) => (command.input = text) } } });
+		const isFileWindow = args.some((arg) => arg.includes("chooseFile"));
+		const answer = isFileWindow ? Promise.resolve(scenario.chosenPhotoPaths).then((chosenPaths) => ({ stdout: JSON.stringify(chosenPaths) })) : Promise.resolve();
+		return Object.assign(answer, { child: { stdin: { end: (text) => (command.input = text) } } });
 	};
 	const worker = await mountWorker({
 		default: async (orca) => {

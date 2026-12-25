@@ -9,6 +9,27 @@ export async function copyText(text, { runFile }) {
 	await copying;
 }
 
+const chooseImageFilesScript = `
+function run([prompt]) {
+	const app = Application.currentApplication();
+	app.includeStandardAdditions = true;
+	app.activate();
+	try {
+		const ofType = ["public.png", "public.jpeg", "org.webmproject.webp"];
+		return JSON.stringify(app.chooseFile({ withPrompt: prompt, ofType, multipleSelectionsAllowed: true }).map(String));
+	} catch (error) {
+		const isCancelled = error.errorNumber === -128;
+		if (isCancelled) return "[]";
+		throw error;
+	}
+}`;
+
+/** Opens the macOS window for choosing files and waits until the owner is done. Answers with no paths when they cancel. */
+export async function chooseImageFiles(prompt, { runFile }) {
+	const { stdout } = await runFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", chooseImageFilesScript, prompt]);
+	return JSON.parse(stdout);
+}
+
 const moveToTrashScript = `
 ObjC.import("Foundation");
 function run(paths) {

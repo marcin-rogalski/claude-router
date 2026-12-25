@@ -7,7 +7,7 @@ import { closeBrowser, eventually, pressTwice, runWithPanel } from "./models-pan
 
 after(closeBrowser);
 
-const readingRequests = new Set(["language.set", "models.list", "providers.check", "images.getJob", "images.list", "images.listThumbnails", "images.findPreview", "images.showInFinder", "images.copyPath"]);
+const readingRequests = new Set(["language.set", "models.list", "providers.check", "images.getJob", "images.list", "images.listThumbnails", "images.listPhotos", "images.findPreview", "images.showInFinder", "images.copyPath"]);
 const panelsAtOnce = 6;
 const pixel = readFileSync(new URL("./assets/icon.png", import.meta.url));
 
@@ -124,6 +124,19 @@ const scenes = {
 		async open(page) {
 			await generate(page);
 			await page.getByRole("button", { name: "Nowa wersja" }).waitFor();
+			await page.waitForTimeout(600);
+		},
+	},
+	"photos to edit": {
+		overrides: { imageModelTasks: { "Alpha-1": ["generation", "edit"] } },
+		labels: ["Usuń zdjęcie: lis", "Usuń zdjęcie: kot", "Dodaj zdjęcia", "Generuj obraz", "Edytuj obraz: pies"],
+		async open(page) {
+			await openImages(page);
+			for (const name of ["lis", "kot"]) {
+				await press(page, `Edytuj obraz: ${name}`);
+				await page.getByRole("button", { name: `Usuń zdjęcie: ${name}` }).waitFor();
+			}
+			await page.getByLabel("Co zmienić").fill("Zima");
 			await page.waitForTimeout(600);
 		},
 	},

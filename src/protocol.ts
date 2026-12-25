@@ -58,7 +58,7 @@ export type CatalogModel = {
 };
 
 /** Without `drawingLimits` the provider did not report what sizes the model draws. */
-export type CatalogImageModel = { id: string; drawingLimits?: DrawingLimits };
+export type CatalogImageModel = { id: string; canGenerate: boolean; canEdit: boolean; drawingLimits?: DrawingLimits };
 
 export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
 
@@ -84,7 +84,11 @@ export type ProviderCheck = { providerId?: string; kind: string; baseUrl: string
 /** An empty `apiKey` keeps the stored key. */
 export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string };
 
-export type ImageRequest = { prompt: string; size?: string; seed?: number } & Partial<ImageModelRef>;
+/** With `photoPaths` the model edits those files, and without `size` the image gets the size of the first one. */
+export type ImageRequest = { prompt: string; size?: string; seed?: number; photoPaths?: string[] } & Partial<ImageModelRef>;
+
+/** An image given to a model to edit. `size` is the one it is shown with. */
+export type Photo = { path: string; name: string; previewUrl: string; size: { widthPx: number; heightPx: number } };
 
 /** `drawnSize` is there when the model drew another size than the file has. */
 export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; drawnSize?: string; steps?: number; seconds: number };
@@ -98,12 +102,12 @@ export type ImageJob =
 	| ({ phase: "cancelled" } & ImageRequest);
 
 /** How an image was made, kept on its file. */
-export type ImageDetails = ImageModelRef & { prompt: string; size: string; drawnSize?: string; seed?: number; steps?: number; seconds?: number };
+export type ImageDetails = ImageModelRef & { prompt: string; size: string; drawnSize?: string; seed?: number; steps?: number; seconds?: number; photoPaths?: string[] };
 
 /** `details` is null for an image made elsewhere, or before the router kept them. */
 export type LibraryImage = { path: string; name: string; savedAtMs: number; details: ImageDetails | null };
 
-export type ImageTiming = ImageModelRef & { drawnSize: string; steps?: number; seconds: number };
+export type ImageTiming = ImageModelRef & { drawnSize: string; steps?: number; seconds: number; isEdit: boolean };
 
 /** One page holds the images after `after`, the newest first. Without `after` it is the first page. */
 export type ImagePageRequest = { query: string; after?: { path: string; savedAtMs: number }; limit: number };

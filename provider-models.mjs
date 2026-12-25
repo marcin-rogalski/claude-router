@@ -1,4 +1,4 @@
-import { canGenerateImages, isImageModel } from "./runtime/image-models.mjs";
+import { canEditImages, canGenerateImages, isImageModel } from "./runtime/image-models.mjs";
 import { findDrawingLimits } from "./runtime/image-size.mjs";
 
 const requestTimeoutMs = 5000;
@@ -84,10 +84,12 @@ async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
 export async function fetchProviderCatalog(provider, { apiKey, fetch, translate }) {
 	const reportedModels = await fetchReportedModels(provider, { apiKey, fetch, translate });
 	const ids = reportedModels.filter((model) => !isImageModel(model)).map((model) => model.id);
-	const imageModels = reportedModels.filter(canGenerateImages).map((model) => {
-		const drawingLimits = findDrawingLimits(model.image_limits);
-		return { id: model.id, ...(drawingLimits && { drawingLimits }) };
-	});
+	const imageModels = reportedModels
+		.map((model) => {
+			const drawingLimits = findDrawingLimits(model.image_limits);
+			return { id: model.id, canGenerate: canGenerateImages(model), canEdit: canEditImages(model), ...(drawingLimits && { drawingLimits }) };
+		})
+		.filter(({ canGenerate, canEdit }) => canGenerate || canEdit);
 	const canGenerate = imageModels.length > 0;
 	let models;
 	try {

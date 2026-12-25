@@ -1,4 +1,4 @@
-import { createButton, createListGroupLabel, createStatus } from "orca-plugin-ui";
+import { createButton, createIconButton, createListGroupLabel, createStatus, type IconButtonOptions } from "orca-plugin-ui";
 import type { Translate } from "../runtime/i18n/translator.mjs";
 
 export function createElement(className: string, ...children: Node[]): HTMLDivElement {
@@ -6,6 +6,14 @@ export function createElement(className: string, ...children: Node[]): HTMLDivEl
 	element.className = className;
 	element.append(...children);
 	return element;
+}
+
+/** A button on a picture. Its tooltip is one word, because a longer one would leave a narrow panel. */
+export function createPictureButton({ tooltip, ...options }: IconButtonOptions & { tooltip: string }): HTMLButtonElement {
+	const button = createIconButton(options);
+	button.classList.add("router-picture-button");
+	button.querySelector(".ds-tooltip")!.textContent = tooltip;
+	return button;
 }
 
 export type NoteTone = "muted" | "danger";

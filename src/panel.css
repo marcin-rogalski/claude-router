@@ -112,6 +112,7 @@ body {
 /* Holds the hidden announcement, which would otherwise not scroll with the tab. */
 .router-images {
 	position: relative;
+	scroll-margin-top: var(--ds-space-3);
 }
 
 .router-images [hidden] {
@@ -380,6 +381,64 @@ body {
 .router-thumbnail:focus-visible {
 	outline: var(--ds-focus-ring-width) solid var(--ds-color-focus-ring);
 	outline-offset: 4px;
+}
+
+.router-thumbnail-card {
+	position: relative;
+	display: grid;
+	min-width: 0;
+}
+
+.router-picture-button {
+	position: absolute;
+	top: var(--ds-space-1);
+	right: var(--ds-space-1);
+	background: var(--ds-color-section);
+}
+
+@media (hover: hover) {
+	.router-thumbnail-card:not(:hover, :focus-within) > .router-picture-button {
+		opacity: 0;
+	}
+}
+
+.router-photos__list {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, 5rem);
+	gap: var(--ds-space-2);
+}
+
+.router-photos__list:not(:empty) {
+	margin-bottom: var(--ds-space-2);
+}
+
+.router-photo {
+	position: relative;
+}
+
+.router-photo > img {
+	display: block;
+	width: 5rem;
+	height: 5rem;
+	object-fit: cover;
+	border-radius: var(--ds-radius-md);
+	background: var(--ds-color-track);
+}
+
+.router-photos__add {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ds-space-2) var(--ds-space-3);
+}
+
+.router-photos__add > .ds-field__hint {
+	flex: 1 1 8rem;
+	margin: 0;
+}
+
+:is(.router-photos__status, .router-photos__problems):not(:empty) {
+	margin-top: var(--ds-space-2);
 }
 
 .router-thumbnail__name {

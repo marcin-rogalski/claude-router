@@ -1,16 +1,25 @@
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { createImageLibrary, createPreviewUrl } from "./image-library.mjs";
-import { copyText, moveToTrash, showInFinder } from "./mac-desktop.mjs";
+import { chooseImageFiles, copyText, moveToTrash, showInFinder } from "./mac-desktop.mjs";
+import { createPhotoChoice } from "./photo-choice.mjs";
+import { ImageError } from "./runtime/image-error.mjs";
 import { findImageFile, getImagesDir, getImageSize, isImagePath } from "./runtime/image-files.mjs";
+import { getPhotoSize, readPhotos } from "./runtime/photos.mjs";
 import { routerUrl } from "./runtime/router-port.mjs";
 
 const requestTimeoutMs = 5000;
-// Twice the size it is shown at, for a sharp picture on a Retina display.
+// Up to 100 MB of photos go to the router in one request.
+const photosTimeoutMs = 30 * 1000;
+// Orca ends a request from the panel after 60 s at the latest.
+const photoChoiceAnswerMs = 20 * 1000;
+// Twice the size they are shown at, for a sharp picture on a Retina display.
 const previewSidePx = 768;
+const photoPreviewSidePx = 160;
 
 export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate }) {
 	const imagesDir = getImagesDir(homeDir);
 	const library = createImageLibrary({ imagesDir });
+	const photoChoice = createPhotoChoice({ chooseFiles: () => chooseImageFiles(translate("images.photosWindowPrompt"), { runFile }), answerWithinMs: photoChoiceAnswerMs });
 
 	async function fetchImageJob(method, imageRequest) {
 		// A router from before this address would forward the request, and the prompt in it, to Anthropic.
@@ -20,7 +29,7 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 			response = await fetch(`${routerUrl}/images/job`, {
 				method,
 				...(imageRequest && { headers: { "content-type": "application/json" }, body: JSON.stringify(imageRequest) }),
-				signal: AbortSignal.timeout(requestTimeoutMs),
+				signal: AbortSignal.timeout(imageRequest?.photos ? photosTimeoutMs : requestTimeoutMs),
 			});
 		} catch (error) {
 			throw new Error(translate("images.routerUnreachable", { reason: error.cause?.code ?? error.message }));
@@ -42,11 +51,49 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 		return path;
 	}
 
+	// The panel is a web page, so it may not name a file of its own: it can only repeat what the owner chose.
+	async function canEditPhoto(path) {
+		if (typeof path !== "string") return false;
+		if (dirname(path) === imagesDir && isImagePath(path)) return (await findImageFile(path)) !== undefined;
+		return photoChoice.hasChosen(path) || library.hasImageMadeFrom(path);
+	}
+
+	/** Reads photos with every failure in the words of the panel. */
+	async function readAllowedPhotos(paths) {
+		for (const path of paths) if (!(await canEditPhoto(path))) throw new Error(translate("images.photoNotAdded", { path }));
+		return translateImageErrors(() => readPhotos(paths));
+	}
+
+	async function translateImageErrors(run) {
+		try {
+			return await run();
+		} catch (error) {
+			throw error instanceof ImageError ? new Error(translate(`imageError.${error.code}`, error.params)) : error;
+		}
+	}
+
+	async function createPanelPhoto(photo) {
+		const size = await translateImageErrors(() => getPhotoSize(photo));
+		return { path: photo.path, name: basename(photo.path), previewUrl: await createPreviewUrl(photo.path, photoPreviewSidePx), size };
+	}
+
+	orca.panels.handle("images.choosePhotos", async ({ isWaiting }) => {
+		const paths = await photoChoice.findChoice({ isWaiting: isWaiting === true });
+		if (paths === undefined) return { photos: null };
+		return { photos: await Promise.all((await readAllowedPhotos(paths)).map(createPanelPhoto)) };
+	});
+
+	orca.panels.handle("images.listPhotos", async ({ paths }) => {
+		const results = await Promise.allSettled(paths.map(async (path) => createPanelPhoto((await readAllowedPhotos([path]))[0])));
+		return results.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
+	});
+
 	orca.panels.handle("images.getJob", () => fetchImageJob("GET"));
 
-	orca.panels.handle("images.startJob", async ({ prompt, size, seed, providerId, model }) => {
+	orca.panels.handle("images.startJob", async ({ prompt, size, seed, providerId, model, photoPaths = [] }) => {
 		await fetchImageJob("GET");
-		return fetchImageJob("POST", { prompt, size, seed, providerId, model });
+		const photos = (await readAllowedPhotos(photoPaths)).map(({ path, bytes }) => ({ path, base64: bytes.toString("base64") }));
+		return fetchImageJob("POST", { prompt, size, seed, providerId, model, ...(photos.length > 0 && { photos }) });
 	});
 
 	orca.panels.handle("images.cancelJob", () => fetchImageJob("DELETE"));

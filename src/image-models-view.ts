@@ -8,6 +8,8 @@ import { getImageModelRowKey, type PanelState } from "./panel-store.ts";
 import type { ImageModelRef, RouterConfig } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
+export const imageModelsSectionId = "image-models";
+
 export type ImageModelsViewActions = {
 	pinImageModel(imageModel: ImageModelRef): void;
 	unpinImageModel(imageModel: ImageModelRef): void;
@@ -21,7 +23,7 @@ type PinnedImageModel = RouterConfig["imageSettings"]["pinnedModels"][number];
 export function createImageModelsSection(state: PanelState, config: RouterConfig, actions: ImageModelsViewActions, sections: SectionMemory, { translate }: Translator): HTMLElement {
 	const { catalogs } = state;
 	const { pinnedModels, defaultModel } = config.imageSettings;
-	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id }) => ({ providerId: catalog.providerId, model: id })) : []));
+	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id, canEdit }) => ({ providerId: catalog.providerId, model: id, canEdit })) : []));
 
 	function describeProblem(imageModel: ImageModelRef, providerName: string): string | undefined {
 		const catalog = catalogs?.find(({ providerId }) => providerId === imageModel.providerId);
@@ -63,10 +65,11 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 			),
 			setFocusKey(createIconButton({ label: editLabel, icon: "edit", isDisabled, onClick: () => actions.openImageModelDialog(rowKey, imageModel) }), rowKey, "rename"),
 		];
+		const abilities = offeredModels.some((offered) => offered.canEdit && isSameImageModel(offered, imageModel)) ? [translate("imageModels.canEdit")] : [];
 		const steps = pinned?.steps === undefined ? [] : [translate("imageModels.steps", { count: pinned.steps })];
 		const row = createListRow({
 			title: name,
-			subtitle: [providerName, ...steps].join(" · "),
+			subtitle: [providerName, ...abilities, ...steps].join(" · "),
 			leading: problem ? createStatusIcon({ state: "down", text: problem }) : pinned ? createStatusIcon({ state: "pinned", text: translate("models.pinned") }) : undefined,
 			info: isDefault ? [createBadge({ text: translate("imageModels.default") })] : [],
 			actions: rowActions,
@@ -83,7 +86,7 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 	const content: HTMLElement[] = rows.length > 0 ? [createList({ rows })] : [createHint({ text: translate(catalogs === null ? "images.loadingModels" : "imageModels.none") })];
 	if (rows.length > 0) content.push(createHint({ text: translate(pinnedModels.length === 0 ? "imageModels.nothingPinned" : "imageModels.hint") }));
 	return createRememberedSection(sections, {
-		sectionId: "image-models",
+		sectionId: imageModelsSectionId,
 		title: translate("imageModels.section"),
 		meta: rows.length === 0 ? undefined : formatModelCount(rows.length, translate),
 		content,

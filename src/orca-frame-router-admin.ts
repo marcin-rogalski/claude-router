@@ -1,3 +1,4 @@
+import type { Photo } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export type OrcaFramePlugin = {
@@ -6,10 +7,21 @@ export type OrcaFramePlugin = {
 
 // Each provider gets 5 s, and oMLX needs two more admin calls to tell chat models apart.
 const slowRequestTimeoutMs = 30 * 1000;
+// The worker reads up to 100 MB of photos and hands them to the router. Orca allows no more than this.
+const photosRequestTimeoutMs = 60 * 1000;
 
 export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdminPort {
 	const ask = <Answer>(name: string, input?: unknown, options?: { timeoutMs?: number }) =>
 		plugin.request(name, input, options) as Promise<Answer>;
+
+	/** The window can stay open longer than one request may take. */
+	async function choosePhotos(): Promise<Photo[]> {
+		for (let isWaiting = false; ; isWaiting = true) {
+			const { photos } = await ask<{ photos: Photo[] | null }>("images.choosePhotos", { isWaiting }, { timeoutMs: slowRequestTimeoutMs });
+			if (photos) return photos;
+		}
+	}
+
 	return {
 		getRouterState: () => ask("models.list", undefined, { timeoutMs: slowRequestTimeoutMs }),
 		pinModel: (providerId, model) => ask("models.pin", { providerId, model }),
@@ -31,8 +43,10 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		setDefaultImageSize: (size) => ask("imageSizes.setDefault", { size }),
 		restartRouter: () => ask("router.restart"),
 		getImageJob: () => ask("images.getJob"),
-		startImageJob: (request) => ask("images.startJob", request),
+		startImageJob: (request) => ask("images.startJob", request, { timeoutMs: photosRequestTimeoutMs }),
 		cancelImageJob: () => ask("images.cancelJob"),
+		choosePhotos,
+		listPhotos: (paths) => ask("images.listPhotos", { paths }, { timeoutMs: slowRequestTimeoutMs }),
 		listImages: (request) => ask("images.list", request, { timeoutMs: slowRequestTimeoutMs }),
 		listImageThumbnails: (paths) => ask("images.listThumbnails", { paths }, { timeoutMs: slowRequestTimeoutMs }),
 		findImagePreview: (path) => ask("images.findPreview", { path }),

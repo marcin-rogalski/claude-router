@@ -5,12 +5,14 @@ import { openRenameModelDialog } from "./rename-model-dialog.ts";
 import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmDialog } from "./confirm-dialog.ts";
 import { createModelsView } from "./models-view.ts";
+import { imageModelsSectionId } from "./image-models-view.ts";
 import { isSameImageModel } from "./image-model-choice.ts";
 import { createImagesStore } from "./images-store.ts";
 import { createImagesView } from "./images-view.ts";
 import { openImageSizesDialog } from "./image-sizes-dialog.ts";
 import { createLibraryStore } from "./library-store.ts";
 import { createLibraryView } from "./library-view.ts";
+import { createPhotosStore } from "./photos-store.ts";
 import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, replaceChildrenInPlace, restoreFocus } from "./panel-elements.ts";
 import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
 import type { ImageModelRef, Provider } from "./protocol.ts";
@@ -182,12 +184,22 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		},
 	};
 
-	const libraryView = createLibraryView(libraryStore, { reuseImage: (details) => imagesView.fillForm(details) }, sections, translator);
+	function openImageModels() {
+		sections.setExpanded(imageModelsSectionId, true);
+		tabs.setValue("models");
+		const toggle = content.querySelector<HTMLElement>(`[data-focus-row="section:${imageModelsSectionId}"]`);
+		toggle?.scrollIntoView({ block: "start" });
+		toggle?.focus({ preventScroll: true });
+	}
+
+	const libraryView = createLibraryView(libraryStore, { reuseImage: (details) => imagesView.fillForm(details), editImage: (path) => imagesView.editImage(path) }, sections, translator);
 	libraryStore.subscribe(libraryView.sync);
+	const photosStore = createPhotosStore(admin, translate, { onFirstPhotoAdded: () => imagesView.followPhotoSize() });
 	const imagesView = createImagesView(
 		imagesStore,
+		photosStore,
 		{
-			openModels: () => tabs.setValue("models"),
+			openModels: openImageModels,
 			openProviders: () => tabs.setValue("providers"),
 			openImageSizes: (limits, onClose) => openImageSizesDialog(translate, store, limits, onClose),
 			listTimings: () => libraryStore.getState().timings,
@@ -196,6 +208,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		translator,
 	);
 	imagesStore.subscribe(imagesView.sync);
+	photosStore.subscribe(imagesView.sync);
 	libraryStore.subscribe(imagesView.syncEstimate);
 
 	const restartNotice = createRestartNotice(translate, () => void store.restartRouter().then(refreshImagesByHand));
