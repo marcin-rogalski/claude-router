@@ -47,15 +47,29 @@ export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
 	return { imageModels, failures };
 }
 
+const findModel = (imageModels, { providerId, model }) => imageModels.find((candidate) => candidate.model === model && candidate.provider.id === providerId);
+
 /**
- * The model for a task when nobody names one: the owner's default. When that one cannot do the task it is the
- * first pinned model that can, and then the only one that can. A default that is not offered now has no substitute.
+ * The model that edits when nobody names one: the default, else the next pinned one that can. `missingModel` is a pinned
+ * one that comes first and is not offered now. It has no substitute, because photos would go to another provider.
  */
-export function findDefaultImageModel(imageModels, { defaultModel, pinnedModels }, canDoTask) {
-	const ableModels = imageModels.filter(canDoTask);
+export function findDefaultEditingModel(imageModels, { defaultModel, pinnedModels }) {
+	for (const pinned of defaultModel ? [defaultModel, ...pinnedModels] : pinnedModels) {
+		const imageModel = findModel(imageModels, pinned);
+		if (!imageModel) return { missingModel: pinned };
+		if (imageModel.canEdit) return { imageModel };
+	}
+	return {};
+}
+
+/**
+ * The model for a new image when nobody names one: the owner's default. When that one only edits it is the first
+ * pinned model that can, and then the only one that can. A default that is not offered now has no substitute.
+ */
+export function findDefaultGeneratingModel(imageModels, { defaultModel, pinnedModels }) {
+	const ableModels = imageModels.filter(({ canGenerate }) => canGenerate);
 	const onlyAbleModel = ableModels.length === 1 ? ableModels[0] : undefined;
 	if (defaultModel === undefined) return onlyAbleModel;
-	const findModel = (models, { providerId, model }) => models.find((candidate) => candidate.model === model && candidate.provider.id === providerId);
 	if (!findModel(imageModels, defaultModel)) return undefined;
 	const chosenModels = [defaultModel, ...pinnedModels].map((chosen) => findModel(ableModels, chosen));
 	return chosenModels.find((imageModel) => imageModel !== undefined) ?? onlyAbleModel;

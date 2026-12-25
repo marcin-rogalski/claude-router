@@ -206,3 +206,27 @@ test("photos deleted before the start are named, and nothing is made", { skip: !
 		assert.deepEqual(requests, []);
 	});
 });
+
+test("a chosen model whose provider stops answering stays chosen, and no photo goes to another provider", { skip: !isMac }, async () => {
+	const providers = [{ kind: "ollama", name: "Studio", baseUrl: "http://192.0.2.10:11434" }];
+	const remoteImageModels = [{ id: remoteRetoucher.model, model_type: "image", tasks: ["edit"] }];
+	const imageSettings = { pinnedModels: [retoucher, remoteRetoucher], defaultModel: retoucher };
+	const getChosenModel = (page) => page.getByLabel("Model", { exact: true }).locator("option:checked").textContent();
+	await runOnImages({ providers, pinned: [], remoteImageModels, imageSettings }, async ({ page, scenario: running }) => {
+		await buttonOf(page, "Edytuj obraz: lis").click();
+		await eventually(async () => assert.equal((await listOptions(page, "Model")).length, 2));
+		await promptOf(page).fill("Zima");
+		running.isOmlxUp = false;
+		await page.evaluate(() => {
+			window.__setVisibility("hidden");
+			window.__setVisibility("visible");
+		});
+		await page.getByText(/Photo Retoucher jest niedostępny/).waitFor();
+		assert.equal(await getChosenModel(page), "Photo Retoucher");
+		await page.waitForTimeout(600);
+		assert.equal(await buttonOf(page, "Generuj obraz").isDisabled(), true);
+		await page.getByLabel("Model", { exact: true }).selectOption({ label: "Far Retoucher" });
+		assert.equal(await buttonOf(page, "Generuj obraz").isEnabled(), true);
+		await page.getByRole("status").filter({ hasText: "Zdjęcia opuszczą ten komputer" }).waitFor();
+	});
+});

@@ -29,16 +29,21 @@ export function listChoosableImageModels(config: RouterConfig, catalogs: Provide
 	});
 }
 
-/** The model the next image is asked of: `chosen` while it can be chosen, else the default, else the first that can do it. */
-export function findImageModelChoice(config: RouterConfig | null, catalogs: ProviderCatalog[] | null, chosen: ImageModelRef | undefined, task: ImageTask): ImageModelChoice {
+/**
+ * The model the next image is asked of: `chosen`, else the default, else the next pinned one, without those that cannot
+ * do it. One that is not available has no substitute, so photos never move to another provider by themselves.
+ */
+export function findImageModelChoice(config: RouterConfig | null, catalogs: ProviderCatalog[] | null, chosen: ImageModelRef | undefined, { isEdit }: ImageTask): ImageModelChoice {
 	if (!config) return { status: "loading" };
 	const { pinnedModels, defaultModel } = config.imageSettings;
 	if (pinnedModels.length === 0) return { status: "nothingPinned" };
 	if (!catalogs) return { status: "loading" };
-	const findModel = (imageModels: ImageModelRef[], wanted: ImageModelRef | undefined) => imageModels.find((imageModel) => isSameImageModel(imageModel, wanted));
-	const choosable = listChoosableImageModels(config, catalogs, task);
-	const unreachable = pinnedModels.filter(({ providerId }) => catalogs.some((catalog) => catalog.providerId === providerId && !catalog.isReachable));
-	const imageModel = [choosable, unreachable].map((models) => findModel(models, chosen) ?? findModel(models, defaultModel) ?? models[0]).find((found) => found !== undefined);
+	const canDoTask = (imageModel: ImageModelRef) => {
+		const offered = findOfferedModel(catalogs, imageModel);
+		return offered === undefined || (isEdit ? offered.canEdit : offered.canGenerate);
+	};
+	const inOrder = [chosen, defaultModel, ...pinnedModels].flatMap((wanted) => pinnedModels.find((pinned) => isSameImageModel(pinned, wanted)) ?? []);
+	const imageModel = inOrder.find(canDoTask);
 	if (!imageModel) return { status: "noneAble" };
 	const { providerId, model } = imageModel;
 	if (findOfferedModel(catalogs, imageModel)) return { status: "ready", providerId, model };

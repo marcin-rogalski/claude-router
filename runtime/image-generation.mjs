@@ -6,7 +6,7 @@ import { readAnswer } from "./bounded-answer.mjs";
 import { ImageError } from "./image-error.mjs";
 import { saveImageDetails } from "./image-details.mjs";
 import { findImageFormat, fitImage, getImageFormatFromPath, getImagesDir, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
-import { fetchImageCatalog, findDefaultImageModel } from "./image-models.mjs";
+import { fetchImageCatalog, findDefaultEditingModel, findDefaultGeneratingModel } from "./image-models.mjs";
 import { assertImageStepsAreValid, findPinnedImageModel } from "./image-settings.mjs";
 import { assertImageSizeIsValid, calculateDrawnSize, calculateEditedSize, calculateEnlargement, isImageSize } from "./image-size.mjs";
 import { assertPhotoPathsAreValid, getPhotoSize, readPhotos } from "./photos.mjs";
@@ -56,19 +56,18 @@ function assertCatalogHasImageModels({ imageModels, failures }, routes) {
 	throw new ImageError("noImageModelAvailable", { failures: failureList }, `no image model is available: ${describeFailures(failures)}`);
 }
 
-const canGenerate = (imageModel) => imageModel.canGenerate;
-const canEdit = (imageModel) => imageModel.canEdit;
-
 function getImageModel(catalog, routes, { model: requestedModel, providerId, isEdit }) {
 	assertCatalogHasImageModels(catalog, routes);
 	const { failures } = catalog;
-	const imageModels = catalog.imageModels.filter(isEdit ? canEdit : canGenerate);
+	const imageModels = catalog.imageModels.filter(({ canEdit, canGenerate }) => (isEdit ? canEdit : canGenerate));
 	const downNote = failures.length > 0 ? `. ${describeFailures(failures)}` : "";
 	if (imageModels.length === 0) {
 		if (isEdit) throw new ImageError("noEditingModel", {}, `no image model can edit an image${downNote}`);
 		throw new ImageError("noGeneratingModel", {}, `the image models can only edit an image${downNote}`);
 	}
-	const defaultImageModel = findDefaultImageModel(catalog.imageModels, routes.imageSettings, isEdit ? canEdit : canGenerate);
+	const { imageModel: defaultImageModel, missingModel } = isEdit
+		? findDefaultEditingModel(catalog.imageModels, routes.imageSettings)
+		: { imageModel: findDefaultGeneratingModel(catalog.imageModels, routes.imageSettings) };
 	const modelNames = imageModels.map(({ model }) => model).join(", ");
 	if (requestedModel !== undefined) {
 		const isRequested = ({ model, provider }) => model === requestedModel && (providerId === undefined || provider.id === providerId);
@@ -84,6 +83,8 @@ function getImageModel(catalog, routes, { model: requestedModel, providerId, isE
 	if (defaultImageModel) return defaultImageModel;
 	const chosenModel = routes.imageSettings.defaultModel?.model;
 	const advice = `pass model, one of ${modelNames}${downNote}`;
+	if (missingModel) throw new ImageError("editingModelGone", { model: missingModel.model }, `the pinned image model ${missingModel.model} is not available, so no photo was sent: ${advice}`);
+	if (isEdit) throw new ImageError("noPinnedEditingModel", {}, `no pinned image model can edit an image: ${advice}`);
 	if (chosenModel) throw new ImageError("defaultImageModelGone", { model: chosenModel }, `the default image model ${chosenModel} is not available: ${advice}`);
 	throw new ImageError("noDefaultImageModel", {}, `there are several image models and no default: ${advice}`);
 }
@@ -190,8 +191,8 @@ export async function listImageModels({ routes, findApiKey, fetch }) {
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch });
 	assertCatalogHasImageModels(catalog, routes);
 	const { imageSettings } = routes;
-	const defaultImageModel = findDefaultImageModel(catalog.imageModels, imageSettings, canGenerate);
-	const defaultEditingModel = findDefaultImageModel(catalog.imageModels, imageSettings, canEdit);
+	const defaultImageModel = findDefaultGeneratingModel(catalog.imageModels, imageSettings);
+	const { imageModel: defaultEditingModel } = findDefaultEditingModel(catalog.imageModels, imageSettings);
 	const models = catalog.imageModels
 		.map((imageModel) => ({
 			model: imageModel.model,

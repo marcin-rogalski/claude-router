@@ -78,6 +78,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 	const promptLabel = promptField.querySelector(".ds-field__label")!;
 	const photosField = createPhotosField(photosStore, translate);
 	const photosNote = createNote("");
+	photosNote.setAttribute("role", "status");
 	const promptHintId = promptInput.getAttribute("aria-describedby")!;
 	const modelSelect = createSelect({
 		value: "",
@@ -252,7 +253,8 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		if (!isLeaving) return;
 		const texts = [translate("images.photosLeaveComputer", { provider: provider.name, address: formatAddress(provider.baseUrl) })];
 		if (isReadableOnNetwork(provider.baseUrl)) texts.push(translate("images.photosReadableOnNetwork"));
-		photosNote.textContent = texts.join(" ");
+		const text = texts.join(" ");
+		if (photosNote.textContent !== text) photosNote.textContent = text;
 	}
 
 	function syncChoices(config: RouterConfig) {

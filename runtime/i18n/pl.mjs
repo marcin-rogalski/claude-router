@@ -218,6 +218,8 @@ export const pl = {
 	"imageError.imageNotSaved": "nie można zapisać {path} ({reason})",
 	"imageError.imageModelGone": "model obrazów {model} jest niedostępny. Uruchom jego providera albo wybierz inny model",
 	"imageError.noEditingModel": "żaden dostępny model obrazów nie edytuje zdjęć",
+	"imageError.editingModelGone": "przypięty model obrazów {model} jest niedostępny, więc żadne zdjęcie nie zostało wysłane. Uruchom jego providera albo wybierz inny model",
+	"imageError.noPinnedEditingModel": "żaden przypięty model obrazów nie edytuje zdjęć. Przypnij taki w zakładce Modele",
 	"imageError.noGeneratingModel": "dostępne modele obrazów tylko edytują zdjęcia",
 	"imageError.modelCannotEdit": "{model} nie edytuje zdjęć. Wybierz inny model",
 	"imageError.modelCannotGenerate": "{model} tylko edytuje zdjęcia. Dodaj zdjęcie albo wybierz inny model",

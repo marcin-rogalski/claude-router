@@ -247,10 +247,14 @@ both. Without `tasks` it only generates. The provider must serve `POST /v1/image
 The official oMLX, Ollama and LM Studio do not serve it. The panel lists image models in a section of their own on the Models
 tab. Pinning one never adds it to the Claude Code model picker.
 
+**The model for an edit.** Without `model`, `edit_image` takes the default model when it edits, and otherwise the first pinned
+one that does. When a pinned model that comes earlier is not available, or no pinned model edits, the call is refused and the
+agent must name a model. So a photo never goes to another provider just because one of them is down. The Images tab follows the
+same rule: a model that is not available stays chosen, and Generate waits until you start its provider or choose another.
+
 **The default model.** Agents get the default image model when they name none. The first one you pin becomes the default, and
 you can choose another in the Image models section. When you unpin the default, the first pinned one left takes its place.
-With nothing pinned, the only image model there is becomes the default, and with several the agent must name one. When the
-default model does not edit, `edit_image` takes the first pinned one that does. A choice
+With nothing pinned, the only image model there is becomes the default, and with several the agent must name one. A choice
 works from the next call, without a restart. Each pinned model keeps its own number of steps.
 
 **Long waits.** An image can queue for minutes while the provider answers other requests. The router starts its response

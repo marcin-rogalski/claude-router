@@ -319,6 +319,11 @@ test("when the client leaves, the request to the provider is closed", async () =
 const getLastEditRequest = () => provider.requests.findLast((request) => request.path === "/v1/images/edits");
 const jpegBytes = Buffer.from("ffd8ffe000104a464946", "hex");
 
+const toOmlxRef = (model) => ({ providerId: "omlx", model });
+
+/** Settings of an owner who pinned these models, the first as the default. */
+const createPinnedSettings = (...pinnedModels) => ({ pinnedModels, defaultModel: pinnedModels[0], sizes: [{ size: "512x512" }], defaultSize: "512x512" });
+
 function savePhoto(name, bytes = imageBytes) {
 	const path = join(outputDir, name);
 	writeFileSync(path, bytes);
@@ -327,6 +332,7 @@ function savePhoto(name, bytes = imageBytes) {
 
 test("an edit sends the images and the text, saves a new file and leaves the first ones as they were", async () => {
 	provider.models = [createImageModel("painter", ["generation", "edit"])];
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }));
 	const photoPaths = [savePhoto("Jan Kowalski.png"), savePhoto("second.jpg", jpegBytes)];
 	const outputPath = join(outputDir, "winter.png");
 	const { content, isError } = await callTool("edit_image", { prompt: "Zima, „śnieg”", image_paths: photoPaths, output_path: outputPath, size: "512x512", seed: 7, steps: 4 });
@@ -345,6 +351,7 @@ test("an edit sends the images and the text, saves a new file and leaves the fir
 test("without a size an edit has the size of the first image, fitted to the limits of the model, and its details name the images", { skip: process.platform !== "darwin" }, async () => {
 	const photoPath = savePhoto("fox.png");
 	const createEditor = (max_side) => [{ ...createImageModel("painter", ["edit"]), image_limits: { min_side: 64, max_side, max_pixels: max_side ** 2, multiple_of: 16 } }];
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }));
 	for (const [maxSidePx, askedSize] of [[1024, "512x512"], [256, "256x256"]]) {
 		provider.models = createEditor(maxSidePx);
 		const image = JSON.parse((await callTool("edit_image", { prompt: "x", image_paths: [photoPath] })).content[0].text);
@@ -355,6 +362,7 @@ test("without a size an edit has the size of the first image, fitted to the limi
 
 test("a file that is not an image never leaves this Mac, whatever its name and whatever link leads to it", async () => {
 	provider.models = [createImageModel("painter", ["edit"])];
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }));
 	const secretPath = savePhoto("secret.txt", "api_key=1234");
 	const linkPath = join(outputDir, "link.png");
 	symlinkSync(secretPath, linkPath);
@@ -388,7 +396,7 @@ test("only a model that says it edits gets an image, and the default gives way t
 	provider.models = [createImageModel("painter"), { id: "silent", model_type: "image" }];
 	assert.match(await getToolError("edit_image", { prompt: "x", image_paths }), /no image model can edit/);
 	provider.models = [createImageModel("painter"), createImageModel("editor", ["edit"]), createImageModel("both", ["generation", "edit"])];
-	assert.match(await getToolError("edit_image", { prompt: "x", image_paths }), /several image models and no default: pass model, one of editor, both$/);
+	assert.match(await getToolError("edit_image", { prompt: "x", image_paths }), /no pinned image model can edit an image: pass model, one of editor, both$/);
 	assert.match(await getToolError("edit_image", { prompt: "x", image_paths, model: "painter" }), /painter cannot edit an image; these can: editor, both/);
 	assert.match(await getToolError("generate_image", { prompt: "x", model: "editor" }), /editor can only edit an image; these can make one: painter, both/);
 	const pinnedModels = [toRef("painter"), toRef("both"), toRef("editor")];
@@ -409,6 +417,7 @@ test("only a model that says it edits gets an image, and the default gives way t
 
 test("an edit waits in the same queue as a new image", async () => {
 	provider.models = [createImageModel("painter", ["generation", "edit"])];
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }));
 	provider.waiting = [];
 	const photoPath = savePhoto("fox.png");
 	const generating = callTool("generate_image", { prompt: "a", output_path: join(outputDir, "a.png"), size: "512x512" });
@@ -426,11 +435,13 @@ test("an edit waits in the same queue as a new image", async () => {
 // Not a loopback name, so it counts as another computer, yet the system connects it to this one.
 const createRemoteRoutes = (changes) => {
 	const baseUrl = `http://0.0.0.0:${provider.port}`;
-	return createRoutes({ providers: [{ id: "studio", name: "Studio", kind: "ollama", baseUrl, ...changes }], defaultProviderId: "studio" });
+	const imageSettings = createPinnedSettings({ providerId: "studio", model: "painter" });
+	return createRoutes({ providers: [{ id: "studio", name: "Studio", kind: "ollama", baseUrl, ...changes }], defaultProviderId: "studio", imageSettings });
 };
 
 test("an agent sends no photo to another computer until the owner allows it for that provider", async () => {
 	provider.models = [createImageModel("painter", ["generation", "edit"])];
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }));
 	const input = { prompt: "x", image_paths: [savePhoto("fox.png")], size: "512x512" };
 	const readCanSend = async () => JSON.parse((await callTool("list_image_models")).content[0].text).models[0].canAgentsSendPhotos;
 	const address = `http://0.0.0.0:${provider.port}`;
@@ -447,4 +458,27 @@ test("an agent sends no photo to another computer until the owner allows it for 
 	assert.equal(await readCanSend(), true);
 	assert.equal((await callTool("edit_image", input)).isError, undefined);
 	assert.equal(getLastEditRequest().body.images.length, 1);
+});
+
+test("a photo never goes to another provider in place of a pinned model that is not available", async () => {
+	const photoPath = savePhoto("fox.png");
+	const input = { prompt: "x", image_paths: [photoPath] };
+	const drawer = toOmlxRef("drawer");
+	const localEditor = { providerId: "down", model: "local-editor" };
+	const otherEditor = toOmlxRef("other-editor");
+	const down = { id: "down", name: "Down", kind: "ollama", baseUrl: `http://127.0.0.1:${await findFreePort()}` };
+	provider.models = [createImageModel("drawer"), createImageModel("other-editor", ["edit"])];
+	for (const pinnedModels of [[drawer, localEditor, otherEditor], [drawer, localEditor], [localEditor, otherEditor], [toOmlxRef("deleted"), otherEditor]]) {
+		const routes = createRoutes({ imageSettings: createPinnedSettings(...pinnedModels) });
+		router.saveRoutes({ ...routes, providers: [...routes.providers, down] });
+		assert.match(await getToolError("edit_image", input), /the pinned image model (local-editor|deleted) is not available.*pass model, one of other-editor/);
+		const { models } = JSON.parse((await callTool("list_image_models")).content[0].text);
+		assert.deepEqual(models.filter(({ isDefaultForEditing }) => isDefaultForEditing), []);
+	}
+	router.saveRoutes(createRoutes({ imageSettings: createPinnedSettings(drawer) }));
+	assert.match(await getToolError("edit_image", input), /no pinned image model can edit an image: pass model, one of other-editor/);
+	router.saveRoutes(createRoutes());
+	assert.match(await getToolError("edit_image", input), /no pinned image model can edit an image/);
+	assert.equal(getLastEditRequest(), undefined);
+	assert.equal((await callTool("edit_image", { ...input, model: "other-editor" })).isError, undefined);
 });

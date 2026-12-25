@@ -145,6 +145,8 @@ test("every failure carries a code and the values that a dictionary needs", asyn
 		[{ routes: { ...provider.routes, imageDefaults: { providerId: "omlx", model: "gone" } } }, "defaultImageModelGone", { model: "gone" }],
 		[{ request: { prompt: "x", providerId: "omlx", model: "gone" } }, "imageModelGone", { model: "gone" }],
 		[{ request: { prompt: "x", photos: [photo] } }, "noEditingModel", {}],
+		[{ models: [createImageModel("editor", ["edit"])], request: { prompt: "x", photos: [photo] } }, "noPinnedEditingModel", {}],
+		[{ models: [createImageModel("editor", ["edit"])], routes: { ...provider.routes, imageDefaults: { providerId: "omlx", model: "gone" } }, request: { prompt: "x", photos: [photo] } }, "editingModelGone", { model: "gone" }],
 		[{ models: [createImageModel("editor", ["edit"])] }, "noGeneratingModel", {}],
 		[{ models: [createImageModel("painter"), createImageModel("editor", ["edit"])], request: { prompt: "x", photos: [photo], model: "painter" } }, "modelCannotEdit", { model: "painter" }],
 		[{ models: [createImageModel("painter"), createImageModel("editor", ["edit"])], request: { prompt: "x", model: "editor" } }, "modelCannotGenerate", { model: "editor" }],
@@ -183,7 +185,7 @@ test("the model chosen in the panel makes the image, and the job tells which one
 
 test("an edit gets the photos themselves, and the job tells only their paths", async () => {
 	provider.models = [createImageModel("painter", ["edit"])];
-	const started = await askJob("POST", { prompt: "winter", size: "512x512", photos: [photo] });
+	const started = await askJob("POST", { prompt: "winter", size: "512x512", model: "painter", photos: [photo] });
 	assert.deepEqual([started.status, started.body.photoPaths, started.body.photos], [202, [photo.path], undefined]);
 	await answerImage(finishedAnswer);
 	const job = await waitForPhase("finished");
@@ -194,7 +196,7 @@ test("an edit gets the photos themselves, and the job tells only their paths", a
 test("the panel edits on another computer without the consent that agents need", async () => {
 	provider.models = [createImageModel("painter", ["edit"])];
 	router.saveRoutes({ ...provider.routes, providers: [{ id: "studio", name: "Studio", kind: "ollama", baseUrl: `http://0.0.0.0:${provider.server.address().port}` }], defaultProviderId: "studio" });
-	assert.equal((await askJob("POST", { prompt: "winter", size: "512x512", photos: [photo] })).status, 202);
+	assert.equal((await askJob("POST", { prompt: "winter", size: "512x512", model: "painter", photos: [photo] })).status, 202);
 	await answerImage(finishedAnswer);
 	assert.equal((await waitForPhase("finished")).image.provider, "Studio");
 });

@@ -191,7 +191,7 @@ function createImageCalls() {
 	const folder = mkdtempSync(join(tmpdir(), "router-hostile-"));
 	const photoPath = join(folder, "photo.png");
 	copyFileSync(new URL("../assets/icon.png", import.meta.url), photoPath);
-	const input = { prompt: "a fox", size: "512x512", output_path: join(folder, "fox.png") };
+	const input = { prompt: "a fox", model: "painter", size: "512x512", output_path: join(folder, "fox.png") };
 	return { folder, calls: { generate_image: input, edit_image: { ...input, image_paths: [photoPath] } } };
 }
 

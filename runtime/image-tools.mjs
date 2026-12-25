@@ -87,7 +87,7 @@ export function createImageTools({ homeDir, createOptions }) {
 						output_path: outputPathInput,
 						size: { ...sizeInput, description: `${sizeInput.description} Leave it out for the size of the first image, or the closest one the model draws when that image is larger.` },
 						...drawingInputs,
-						model: { type: "string", description: "A model from list_image_models with canEdit. Leave it out for the default one." },
+						model: { type: "string", description: "A model from list_image_models with canEdit. Leave it out for the one with isDefaultForEditing. Without such a model name one, and ask the user first when it is not on this computer." },
 					},
 					required: ["prompt", "image_paths"],
 					additionalProperties: false,

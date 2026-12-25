@@ -219,6 +219,8 @@ export const en = {
 	"imageError.imageNotSaved": "cannot save {path} ({reason})",
 	"imageError.imageModelGone": "the image model {model} is not available. Start its provider or choose another model",
 	"imageError.noEditingModel": "no available image model can edit photos",
+	"imageError.editingModelGone": "the pinned image model {model} is not available, so no photo was sent. Start its provider or choose another model",
+	"imageError.noPinnedEditingModel": "no pinned image model can edit photos. Pin one on the Models tab",
 	"imageError.noGeneratingModel": "the available image models can only edit photos",
 	"imageError.modelCannotEdit": "{model} cannot edit photos. Choose another model",
 	"imageError.modelCannotGenerate": "{model} can only edit photos. Add a photo or choose another model",
