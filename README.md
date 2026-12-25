@@ -245,7 +245,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | `sips`, `xattr` | Read the size of an image, fit it, make previews, and write and read its details. |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
-| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, and writes only when something changes. |
+| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, changes the target when the file is a link, and writes only when something changes. |
 | `~/.omlx/settings.json` | Reads the oMLX API key from it. |
 | `launchctl` | Runs `kickstart`, `bootstrap` and `bootout` for your own user's agent. |
 

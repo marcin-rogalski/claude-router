@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import fs, { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,18 @@ test("a file saved with a mode has that mode even when the umask would have allo
 	const path = join(mkdtempSync(join(tmpdir(), "file-store-")), "routes.json");
 	withUmask(0o000, () => saveFileAtomically(path, "{}", { mode: 0o600 }));
 	assert.equal(getMode(path), 0o600);
+});
+
+test("a save through a link changes the file it points at and keeps the link", () => {
+	const folder = mkdtempSync(join(tmpdir(), "file-store-"));
+	mkdirSync(join(folder, "dotfiles"));
+	const targetPath = join(folder, "dotfiles", "settings.json");
+	writeFileSync(targetPath, "old", { mode: 0o600 });
+	symlinkSync(join("dotfiles", "settings.json"), join(folder, "settings.json"));
+	saveFileAtomically(join(folder, "settings.json"), "new");
+	assert.equal(lstatSync(join(folder, "settings.json")).isSymbolicLink(), true);
+	assert.deepEqual([readFileSync(targetPath, "utf8"), getMode(targetPath)], ["new", 0o600]);
+	assert.deepEqual(readdirSync(folder).concat(readdirSync(join(folder, "dotfiles"))).sort(), ["dotfiles", "settings.json", "settings.json"]);
 });
 
 test("the temporary file never shows the text under looser rights, whichever step of the save is running", (t) => {
