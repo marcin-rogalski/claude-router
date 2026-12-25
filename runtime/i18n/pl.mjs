@@ -236,6 +236,7 @@ export const pl = {
 	"studio.choosingRecording": "Wybierz nagranie w oknie macOS.",
 	"studio.recordingFailed": "Nie udało się dodać nagrania: {error}",
 	"studio.recordingLeavesComputer": "Nagranie opuści ten komputer: {provider} pod adresem {address} dostanie cały plik.",
+	"studio.recordingGoesToCloud": "Nagranie opuści ten komputer: {provider} przekazuje je do swojej chmury, która dostanie cały plik.",
 	"studio.recordingReadableOnNetwork": "Połączenie nie jest szyfrowane, więc inni w sieci mogą je odsłuchać.",
 	"studio.running": "{work}, {seconds} s",
 	"studio.runningNote": "Pierwsze użycie modelu trwa dłużej, bo provider musi go wczytać.",

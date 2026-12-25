@@ -237,6 +237,7 @@ export const en = {
 	"studio.choosingRecording": "Choose the recording in the macOS window.",
 	"studio.recordingFailed": "Could not add the recording: {error}",
 	"studio.recordingLeavesComputer": "The recording leaves this computer: {provider} at {address} gets the whole file.",
+	"studio.recordingGoesToCloud": "The recording leaves this computer: {provider} passes it on to its cloud, which gets the whole file.",
 	"studio.recordingReadableOnNetwork": "The connection is not encrypted, so others on the network can listen to it.",
 	"studio.running": "{work}, {seconds} s",
 	"studio.runningNote": "The first use of a model takes longer, because the provider loads it.",

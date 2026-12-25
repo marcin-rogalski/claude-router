@@ -129,6 +129,23 @@ test("the form says which other computer gets the recording", async () => {
 	});
 });
 
+test("the form says when an Ollama on this Mac passes the recording on to its cloud", async () => {
+	const capabilities = ["completion", "audio"];
+	const overrides = {
+		ollamaModels: [{ name: "far", capabilities, remote_host: "https://ollama.com:443" }, { name: "near", capabilities }],
+		studioSettings: { defaultModels: { transcript: { providerId: "ollama", model: "far" } } },
+		chosenRecordingPaths: [saveRecording()],
+	};
+	await runInStudio("Dźwięk", overrides, async ({ page }) => {
+		await chooseTranscript(page);
+		await buttonOf(page, "Wybierz nagranie").click();
+		const warning = page.getByText("Nagranie opuści ten komputer: Ollama przekazuje je do swojej chmury, która dostanie cały plik.");
+		await warning.waitFor();
+		await page.getByLabel("Model").filter({ visible: true }).selectOption({ label: "near · Ollama" });
+		await warning.waitFor({ state: "hidden" });
+	});
+});
+
 test("a drawing is only ever an image, and the note says that something was removed", async () => {
 	const { inputs, makeMedia } = createMaker({ vector: { name: "2026-01-05-120000-sowa.svg", bytes: drawing, note: "removed" } });
 	await runInStudio("Wektory", { makeMedia, mediaFiles }, async ({ page }) => {

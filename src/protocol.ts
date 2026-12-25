@@ -73,6 +73,8 @@ export type CatalogModel = {
 	sizeBytes?: number;
 	isLoaded?: boolean;
 	drawingLimits?: DrawingLimits;
+	/** The provider passes what the model gets on to another computer. */
+	isRemote?: boolean;
 };
 
 export type ProviderCatalog =

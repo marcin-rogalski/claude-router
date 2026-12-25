@@ -178,7 +178,8 @@ for 30 seconds fails the job.
   4096 characters. The sound is saved as a WAV file and plays in the panel.
 - **Transcript.** Choose a recording in the macOS window: WAV, MP3, M4A, MP4, AAC, FLAC, OGG, WebM, AIFF or CAF, up to 100 MB. The text is
   saved as a `.txt` file and can be copied. **The recording leaves this computer when the provider is on another one**, and the form then
-  names the provider and its address. The provider does not get the file name.
+  names the provider and its address. It says so too when an Ollama on this Mac passes the recording on to its cloud. The provider does not
+  get the file name.
 - **Vector.** Describe the drawing, and a chat model writes it as SVG. How good it is depends on the model.
 - **A drawing from a model is not trusted.** The router removes scripts, event handlers, animations and every reference to something outside the file, and
   says when it removed something. It refuses a drawing over 512 KB, a damaged one, and one that would take too long to draw. The panel shows a

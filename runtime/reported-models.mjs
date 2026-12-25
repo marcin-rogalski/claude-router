@@ -143,9 +143,10 @@ async function fetchLmStudioModels(provider, options) {
 const readersByKind = { omlx: fetchOmlxModels, ollama: fetchOllamaModels, lmstudio: fetchLmStudioModels, compatible: fetchOmlxModels };
 
 /**
- * Asks a provider for its models, each as `{ id, tasks, drawingLimits?, canOwnerSetTasks? }`. `canOwnerSetTasks`
- * marks a model its provider says nothing about. With `findsHelpers` an oMLX is also asked which models only help
- * another one, and those have no tasks. Throws a `ModelListError`.
+ * Asks a provider for its models. `canOwnerSetTasks` marks one its provider says nothing about, and `isRemote` one that
+ * runs on another computer. With `findsHelpers` an oMLX is also asked which models only help another one, and those have
+ * no tasks. Throws a `ModelListError`.
+ * @returns {Promise<{ id: string, tasks: string[], drawingLimits?: object, canOwnerSetTasks?: true, isRemote?: true }[]>}
  */
 export async function fetchReportedModels(provider, { apiKey, fetch, signal, chosenModelTasks, findsHelpers = false }) {
 	const fetchModels = findsHelpers && provider.kind === "omlx" ? fetchOmlxModelsWithHelpers : readersByKind[provider.kind];

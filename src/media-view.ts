@@ -132,16 +132,24 @@ export function createMediaView(kind: MediaKind, store: MediaStore, admin: Route
 		syncRecordingNote();
 	}
 
-	/** Says who gets the recording when that is not this computer. */
-	function syncRecordingNote() {
-		const providerId = choice.status === "ready" ? choice.providerId : undefined;
+	/** Says who gets the recording when it leaves this computer, and is undefined when it stays. */
+	function findLeavingText() {
+		if (choice.status !== "ready" || recordingField.getRecording() === undefined) return undefined;
+		const { providerId, model } = choice;
 		const provider = panelState?.config?.providers.find(({ id }) => id === providerId);
-		const isLeaving = recordingField.getRecording() !== undefined && provider !== undefined && !isLoopbackBaseUrl(provider.baseUrl);
-		recordingNote.hidden = !isLeaving;
-		if (!isLeaving) return;
-		const leaving = translate("studio.recordingLeavesComputer", { provider: provider.name, address: formatAddress(provider.baseUrl) });
-		const text = isReadableOnNetwork(provider.baseUrl) ? `${leaving} ${translate("studio.recordingReadableOnNetwork")}` : leaving;
-		if (recordingNote.textContent !== text) recordingNote.textContent = text;
+		if (!provider) return undefined;
+		if (!isLoopbackBaseUrl(provider.baseUrl)) {
+			const leaving = translate("studio.recordingLeavesComputer", { provider: provider.name, address: formatAddress(provider.baseUrl) });
+			return isReadableOnNetwork(provider.baseUrl) ? `${leaving} ${translate("studio.recordingReadableOnNetwork")}` : leaving;
+		}
+		const isRemote = panelState?.catalogs?.find((catalog) => catalog.providerId === providerId)?.models.find(({ id }) => id === model)?.isRemote;
+		return isRemote ? translate("studio.recordingGoesToCloud", { provider: provider.name }) : undefined;
+	}
+
+	function syncRecordingNote() {
+		const text = findLeavingText();
+		recordingNote.hidden = text === undefined;
+		if (text !== undefined && recordingNote.textContent !== text) recordingNote.textContent = text;
 	}
 
 	function syncModels() {
