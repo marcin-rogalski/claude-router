@@ -14,7 +14,7 @@
 	"icon": "assets/icon.png",
 	"cover": {
 		"path": "assets/cover.png",
-		"alt": "The Claude Router panel with its Models and Images tabs"
+		"alt": "The Claude Router panel with its Models and Studio tabs"
 	},
 	"screenshots": [
 		{
@@ -25,19 +25,31 @@
 		},
 		{
 			"path": "assets/screenshots/images.png",
-			"alt": "The Images tab: a photo to edit with a text that says what to change, the model and the size, and the library below",
+			"alt": "The Images tab of the Studio: a picture of a mountain lake to edit with a text that says what to change, the model and the size, and the library below",
 			"caption": "Make and edit images with a local model",
 			"theme": "dark"
 		},
 		{
 			"path": "assets/screenshots/library.png",
-			"alt": "The library on the Images tab with its search, and one image opened with its description, model, size, seed, steps and time",
+			"alt": "The image library of the Studio with its search, and a lighthouse poster opened with its description, model, size, seed, steps and time",
 			"caption": "Find an image again and see how it was made",
 			"theme": "dark"
 		},
 		{
+			"path": "assets/screenshots/vectors.png",
+			"alt": "The Vectors tab of the Studio: a description, the model that draws, and the finished drawing of a lighthouse",
+			"caption": "Draw icons and logos as SVG",
+			"theme": "dark"
+		},
+		{
+			"path": "assets/screenshots/audio.png",
+			"alt": "The Audio tab of the Studio: a text read aloud with a player, and a recording written down as text",
+			"caption": "Read a text aloud or transcribe a recording",
+			"theme": "dark"
+		},
+		{
 			"path": "assets/screenshots/providers.png",
-			"alt": "The Providers tab: oMLX as the default provider for chat and images, Ollama working, LM Studio not answering",
+			"alt": "The Providers tab: oMLX as the default provider for chat, images, speech and transcription, Ollama working, LM Studio not answering",
 			"caption": "See which provider answers",
 			"theme": "dark"
 		}
