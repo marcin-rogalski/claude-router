@@ -65,7 +65,9 @@ export function createPhotosStore(admin: RouterAdminPort, translate: Translate, 
 			if (state.isChoosing) return;
 			change({ isChoosing: true, error: null });
 			try {
-				if (append(await admin.choosePhotos())) onFirstPhotoAdded();
+				const { photos, problems } = await admin.choosePhotos();
+				if (append(photos)) onFirstPhotoAdded();
+				if (problems.length > 0) change({ error: translate("images.photosFailed", { error: problems.join("; ") }) });
 			} catch (error) {
 				change({ error: translate("images.photosFailed", { error: getErrorMessage(error) }) });
 			}

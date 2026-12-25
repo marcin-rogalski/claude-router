@@ -9,7 +9,7 @@ const createPhotos = (count) => Array.from({ length: count }, (_, index) => crea
 
 function createStore(changes) {
 	let firstCount = 0;
-	const admin = { choosePhotos: async () => [createPhoto("/a.png"), createPhoto("/b.png")], listPhotos: async (paths) => paths.map(createPhoto), ...changes };
+	const admin = { choosePhotos: async () => ({ photos: [createPhoto("/a.png"), createPhoto("/b.png")], problems: [] }), listPhotos: async (paths) => paths.map(createPhoto), ...changes };
 	const store = createPhotosStore(admin, translate, { onFirstPhotoAdded: () => (firstCount += 1) });
 	return { store, listPaths: () => store.getState().photos.map(({ path }) => path), getFirstCount: () => firstCount };
 }
@@ -25,10 +25,17 @@ test("the same photo is added once, from the disk and from the library", async (
 });
 
 test("photos over the limit are left out and the panel says so", async () => {
-	const { store, listPaths } = createStore({ choosePhotos: async () => createPhotos(17) });
+	const { store, listPaths } = createStore({ choosePhotos: async () => ({ photos: createPhotos(17), problems: [] }) });
 	await store.choose();
 	assert.equal(listPaths().length, 16);
 	assert.match(store.getState().error, /16/);
+});
+
+test("the good photos of a choice are added, and the reasons for the others are shown", async () => {
+	const { store, listPaths } = createStore({ choosePhotos: async () => ({ photos: [createPhoto("/a.png")], problems: ["/x.png is damaged", "/y.png is gone"] }) });
+	await store.choose();
+	assert.deepEqual(listPaths(), ["/a.png"]);
+	assert.match(store.getState().error, /x\.png is damaged; \/y\.png is gone/);
 });
 
 test("a photo that is gone is named, and the others stay", async () => {

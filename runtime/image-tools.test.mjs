@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { getImageSize } from "./image-files.mjs";
 import { listImageDetails } from "./image-details.mjs";
 import { en } from "./i18n/en.mjs";
+import { createImageTools } from "./image-tools.mjs";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
@@ -481,4 +484,31 @@ test("a photo never goes to another provider in place of a pinned model that is 
 	assert.match(await getToolError("edit_image", input), /no pinned image model can edit an image/);
 	assert.equal(getLastEditRequest(), undefined);
 	assert.equal((await callTool("edit_image", { ...input, model: "other-editor" })).isError, undefined);
+});
+
+test("a photo that never opens holds up neither a cancelled edit nor the image after it", async (context) => {
+	provider.models = [createImageModel("painter", ["generation", "edit"])];
+	const routes = createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) });
+	const tools = createImageTools({ homeDir: outputDir, createOptions: () => ({ routes, homeDir: outputDir, findApiKey: () => undefined, fetch }) });
+	const call = (name, input, signal) => tools.find(({ definition }) => definition.name === name).call(input, { signal });
+	const { open } = fsPromises;
+	const photoPath = savePhoto("slow.png");
+	let openCount = 0;
+	// The first look at the file, before the queue, still works.
+	context.mock.method(fsPromises, "open", (...args) => (args[0] === photoPath && (openCount += 1) > 1 ? new Promise(() => {}) : open(...args)));
+	syncBuiltinESMExports();
+	try {
+		const controller = new AbortController();
+		const editing = call("edit_image", { prompt: "x", image_paths: [photoPath] }, controller.signal);
+		editing.catch(() => {});
+		await waitFor(() => openCount === 2);
+		const generating = call("generate_image", { prompt: "x", output_path: join(outputDir, "next.png") }, new AbortController().signal);
+		controller.abort(new Error("cancelled"));
+		await assert.rejects(editing, /cancelled/);
+		const answer = await Promise.race([generating, new Promise((resolve) => setTimeout(resolve, 5000, "still waiting"))]);
+		assert.notEqual(answer, "still waiting");
+	} finally {
+		context.mock.restoreAll();
+		syncBuiltinESMExports();
+	}
 });

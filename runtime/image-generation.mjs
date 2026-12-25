@@ -41,10 +41,10 @@ export function assertImageInputIsValid(input) {
 }
 
 /** Checks the input of an edit, and that every file in it is an image, before any wait. */
-export async function assertEditInputIsValid({ image_paths: imagePaths, ...input }) {
+export async function assertEditInputIsValid({ image_paths: imagePaths, ...input }, { signal }) {
 	assertPhotoPathsAreValid(imagePaths);
 	assertImageInputIsValid(input);
-	await readPhotos(imagePaths);
+	await readPhotos(imagePaths, { signal });
 }
 
 function assertCatalogHasImageModels({ imageModels, failures }, routes) {
@@ -274,5 +274,5 @@ export async function generateImage(input, { routes, homeDir, findApiKey, fetch,
 /** Makes a new image from the files in `image_paths`. */
 export async function editImage({ image_paths: imagePaths, ...input }, options) {
 	assertPhotoPathsAreValid(imagePaths);
-	return generateImage(input, { ...options, photos: await readPhotos(imagePaths) });
+	return generateImage(input, { ...options, photos: await readPhotos(imagePaths, { signal: options.signal }) });
 }

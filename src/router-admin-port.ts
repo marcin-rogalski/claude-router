@@ -1,4 +1,5 @@
 import type {
+	ChosenPhotos,
 	HaikuRoute,
 	ImageJob,
 	ImageModelRef,
@@ -46,7 +47,7 @@ export type RouterAdminPort = {
 	startImageJob(request: ImageRequest): Promise<ImageJob>;
 	cancelImageJob(): Promise<ImageJob>;
 	/** Lets the owner choose files on this computer. Answers with none when they cancel. */
-	choosePhotos(): Promise<Photo[]>;
+	choosePhotos(): Promise<ChosenPhotos>;
 	/** Leaves out a file that is gone, is no image, or that the owner never chose. */
 	listPhotos(paths: string[]): Promise<Photo[]>;
 	listImages(request: ImagePageRequest): Promise<ImagePage>;

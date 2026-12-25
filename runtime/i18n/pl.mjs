@@ -228,6 +228,9 @@ export const pl = {
 	"imageError.photosTooLarge": "zdjęcia mają razem ponad {maxMegabytes} MB",
 	"imageError.photoNotAnImage": "{path} nie jest obrazem PNG, JPEG ani WebP",
 	"imageError.photoGone": "nie ma pliku {path}",
+	"imageError.photoIsLink": "{path} jest teraz dowiązaniem do innego pliku",
+	"imageError.photoTooSlow": "nie udało się odczytać {path} w {seconds} s",
+	"imageError.photoDamaged": "{path} nie daje się otworzyć jako obraz, więc plik może być uszkodzony",
 	"imageError.photoNotReadable": "nie można odczytać {path} ({reason})",
 
 	"dialog.kind": "Rodzaj",

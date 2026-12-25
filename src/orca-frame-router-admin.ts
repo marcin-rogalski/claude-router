@@ -1,4 +1,4 @@
-import type { Photo } from "./protocol.ts";
+import type { ChosenPhotos } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export type OrcaFramePlugin = {
@@ -15,10 +15,10 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		plugin.request(name, input, options) as Promise<Answer>;
 
 	/** The window can stay open longer than one request may take. */
-	async function choosePhotos(): Promise<Photo[]> {
+	async function choosePhotos(): Promise<ChosenPhotos> {
 		for (let isWaiting = false; ; isWaiting = true) {
-			const { photos } = await ask<{ photos: Photo[] | null }>("images.choosePhotos", { isWaiting }, { timeoutMs: slowRequestTimeoutMs });
-			if (photos) return photos;
+			const { photos, problems } = await ask<ChosenPhotos | { photos: null; problems?: undefined }>("images.choosePhotos", { isWaiting }, { timeoutMs: photosRequestTimeoutMs });
+			if (photos) return { photos, problems };
 		}
 	}
 
@@ -46,7 +46,7 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		startImageJob: (request) => ask("images.startJob", request, { timeoutMs: photosRequestTimeoutMs }),
 		cancelImageJob: () => ask("images.cancelJob"),
 		choosePhotos,
-		listPhotos: (paths) => ask("images.listPhotos", { paths }, { timeoutMs: slowRequestTimeoutMs }),
+		listPhotos: (paths) => ask("images.listPhotos", { paths }, { timeoutMs: photosRequestTimeoutMs }),
 		listImages: (request) => ask("images.list", request, { timeoutMs: slowRequestTimeoutMs }),
 		listImageThumbnails: (paths) => ask("images.listThumbnails", { paths }, { timeoutMs: slowRequestTimeoutMs }),
 		findImagePreview: (path) => ask("images.findPreview", { path }),

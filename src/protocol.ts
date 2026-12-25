@@ -92,6 +92,9 @@ export type ImageRequest = { prompt: string; size?: string; seed?: number; photo
 /** An image given to a model to edit. `size` is the one it is shown with. */
 export type Photo = { path: string; name: string; previewUrl: string; size: { widthPx: number; heightPx: number } };
 
+/** `problems` say why other chosen files were left out. */
+export type ChosenPhotos = { photos: Photo[]; problems: string[] };
+
 /** `drawnSize` is there when the model drew another size than the file has. */
 export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; drawnSize?: string; steps?: number; seconds: number };
 

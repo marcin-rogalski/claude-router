@@ -320,7 +320,7 @@ The router listens on `127.0.0.1:8098` only.
   checked, so a container or a tunnel can still reach the router under another name.
 - **The panel can name only images directly inside `~/Pictures/claude-router`.** The worker refuses every other path,
   and it moves only image files to the Trash, never links or folders. As a photo to edit it also accepts a file you chose in the
-  macOS window, and one that an image of the library was made from.
+  macOS window, and one that an image of the library was made from. A file that was replaced by a link after that is refused.
 
 ## Glossary
 

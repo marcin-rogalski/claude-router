@@ -229,6 +229,9 @@ export const en = {
 	"imageError.photosTooLarge": "the photos together are over {maxMegabytes} MB",
 	"imageError.photoNotAnImage": "{path} is not a PNG, JPEG or WebP image",
 	"imageError.photoGone": "there is no file {path}",
+	"imageError.photoIsLink": "{path} is a link to another file now",
+	"imageError.photoTooSlow": "{path} could not be read in {seconds} s",
+	"imageError.photoDamaged": "{path} cannot be opened as an image, so it may be damaged",
 	"imageError.photoNotReadable": "cannot read {path} ({reason})",
 
 	"dialog.kind": "Kind",

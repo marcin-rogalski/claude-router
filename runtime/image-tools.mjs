@@ -95,7 +95,7 @@ export function createImageTools({ homeDir, createOptions }) {
 				annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
 			},
 			async call(input, { signal }) {
-				await assertEditInputIsValid(input);
+				await assertEditInputIsValid(input, { signal });
 				return createImageContent(await runInTurn(() => editImage(input, { ...createOptions(), signal }), signal));
 			},
 		},
