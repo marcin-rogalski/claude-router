@@ -204,6 +204,11 @@ function replaceRequestedModel(body, model) {
 	return Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8")), model }));
 }
 
+// All that Claude Code sends with a model: https://code.claude.com/docs/en/llm-gateway-protocol#api-formats
+const modelRequestPattern = /^\/v1\/messages(\/count_tokens)?(\?|$)/;
+
+const isModelRequest = ({ method, url }) => method === "POST" && modelRequestPattern.test(url);
+
 const maxErrorAnswerBytes = 1024 * 1024;
 
 // A provider may repeat the key it was sent, and what the client gets ends up in a transcript.
@@ -225,6 +230,10 @@ function forwardRequest(request, response, originalBody, model) {
 	delete headers[providerHeader];
 	const isLocal = localTarget !== undefined;
 	if (isLocal) {
+		if (!isModelRequest(request)) {
+			sendRouterError(response, 404, "a provider gets only POST /v1/messages and /v1/messages/count_tokens");
+			return "refused";
+		}
 		const { provider } = localTarget;
 		target = localTarget.model === model ? provider.id : `${provider.id} as ${localTarget.model}`;
 		if (localTarget.model !== model) body = replaceRequestedModel(originalBody, localTarget.model);

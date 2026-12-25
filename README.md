@@ -262,6 +262,8 @@ The router listens on `127.0.0.1:8098` only.
 - **The Anthropic credential never reaches a local provider.** The router removes `x-api-key` and `authorization`
   from requests it sends to a local provider. A provider that answers with a redirect gives an error, because your client
   would follow it with that credential.
+- **A provider gets only `POST /v1/messages` and `/v1/messages/count_tokens`.** The router adds the provider's key, so any
+  other path, such as an admin page of the provider, is refused.
 - **A damaged `provider-routes.json` stops the local models, not Claude.** They get an error that names the file, and no
   conversation goes to another provider instead. Every model named `claude…` goes to Anthropic, Haiku too, until you mend it.
 - **The approval hook is a convenience, not a security boundary.** In auto mode the hook sends each tool call from

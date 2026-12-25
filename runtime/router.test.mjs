@@ -163,6 +163,22 @@ test("a review for a provider that is gone goes to no other provider", async () 
 	assert.deepEqual([answer.status, omlx.requests.length], [500, requestCount]);
 });
 
+test("only the two requests Claude Code sends with a model reach a provider and its key", async () => {
+	saveRoutes({});
+	const body = { model: "m" };
+	for (const path of ["/v1/messages", "/v1/messages?beta=true", "/v1/messages/count_tokens?beta=true"]) {
+		assert.equal((await sendRequest(routerPort, { path, body })).status, 200, path);
+		assert.equal(omlx.requests.at(-1).path, path);
+	}
+	const requestCount = omlx.requests.length;
+	for (const [method, path] of [["DELETE", "/admin/api/anything"], ["POST", "/admin/api/login"], ["DELETE", "/v1/messages"], ["POST", "/v1/messages/../../admin"], ["POST", "/v1/messages/count_tokens/x"], ["POST", "//v1/messages"]]) {
+		const answer = await sendRequest(routerPort, { method, path, body, headers: { "content-length": JSON.stringify(body).length } });
+		assert.equal(answer.status, 404, `${method} ${path}`);
+		assert.match(answer.body, /only POST \/v1\/messages/);
+	}
+	assert.equal(omlx.requests.length, requestCount);
+});
+
 test("health names every routed provider and fails when one is down", async () => {
 	const healthy = JSON.parse((await sendRequest(routerPort, { method: "GET", path: "/health" })).body);
 	assert.deepEqual([healthy.isHealthy, healthy.providers.map((provider) => provider.id)], [true, ["omlx", "lmstudio"]]);
