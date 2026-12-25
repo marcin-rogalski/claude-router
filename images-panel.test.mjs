@@ -83,6 +83,16 @@ test("an image shows its seed and time, joins the library, and is asked for with
 	});
 });
 
+test("an image with an empty seed is asked for without one, in a message Orca accepts", async () => {
+	const { requests, generateImage } = createGenerator();
+	await runOnImagesTab({ generateImage }, {}, async (panel) => {
+		await generate(panel.page);
+		await panel.page.getByText("Ziarno 41, 33 s").waitFor();
+		assert.deepEqual(listPosts(panel).map((input) => Object.keys(input).sort()), [["model", "prompt", "providerId", "size"]]);
+		assert.equal(requests[0].seed, undefined);
+	});
+});
+
 test("an empty seed is left to the router, and New version repeats the prompt with a new seed", async () => {
 	const { requests, generateImage } = createGenerator();
 	await runOnImagesTab({ generateImage }, {}, async ({ page }) => {
