@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { getImageSize } from "./image-files.mjs";
 import { listImageDetails } from "./image-details.mjs";
+import { en } from "./i18n/en.mjs";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
@@ -222,8 +223,8 @@ test("the default model and size serve agents that name none, and each pinned mo
 	assert.deepEqual(getAsked(), ["sketcher", "1024x1024", 5]);
 	const list = JSON.parse((await callTool("list_image_models")).content[0].text);
 	assert.deepEqual(list.models, [
-		{ model: "sketcher", provider: "oMLX", isDefault: true, canGenerate: true, canEdit: false, isDefaultForEditing: false, isOnThisComputer: true, defaultSteps: 9 },
-		{ model: "painter", provider: "oMLX", isDefault: false, canGenerate: true, canEdit: false, isDefaultForEditing: false, isOnThisComputer: true, defaultSteps: 3 },
+		{ model: "sketcher", provider: "oMLX", isDefault: true, canGenerate: true, canEdit: false, isDefaultForEditing: false, isOnThisComputer: true, canAgentsSendPhotos: true, defaultSteps: 9 },
+		{ model: "painter", provider: "oMLX", isDefault: false, canGenerate: true, canEdit: false, isDefaultForEditing: false, isOnThisComputer: true, canAgentsSendPhotos: true, defaultSteps: 3 },
 	]);
 	assert.deepEqual([list.defaultSize, list.sizes], ["768x512", sizes]);
 });
@@ -420,4 +421,30 @@ test("an edit waits in the same queue as a new image", async () => {
 	await waitFor(() => provider.waiting.length === 2);
 	provider.waiting[1]();
 	assert.equal((await editing).isError, undefined);
+});
+
+// Not a loopback name, so it counts as another computer, yet the system connects it to this one.
+const createRemoteRoutes = (changes) => {
+	const baseUrl = `http://0.0.0.0:${provider.port}`;
+	return createRoutes({ providers: [{ id: "studio", name: "Studio", kind: "ollama", baseUrl, ...changes }], defaultProviderId: "studio" });
+};
+
+test("an agent sends no photo to another computer until the owner allows it for that provider", async () => {
+	provider.models = [createImageModel("painter", ["generation", "edit"])];
+	const input = { prompt: "x", image_paths: [savePhoto("fox.png")], size: "512x512" };
+	const readCanSend = async () => JSON.parse((await callTool("list_image_models")).content[0].text).models[0].canAgentsSendPhotos;
+	const address = `http://0.0.0.0:${provider.port}`;
+	for (const changes of [{}, { photoConsentBaseUrl: "http://192.0.2.10:11434" }, { photoConsentBaseUrl: true }]) {
+		router.saveRoutes(createRemoteRoutes(changes));
+		const message = await getToolError("edit_image", input);
+		assert.ok(message.includes(`Studio at ${address} is not on this computer`), message);
+		for (const label of ["panel.tab.providers", "dialog.agentPhotos", "dialog.agentPhotosAllowed"]) assert.ok(message.includes(`"${en[label]}"`), message);
+		assert.equal(await readCanSend(), false);
+	}
+	assert.equal(getLastEditRequest(), undefined);
+	assert.equal((await callTool("generate_image", { prompt: "x", size: "512x512" })).isError, undefined, "a description alone needs no consent");
+	router.saveRoutes(createRemoteRoutes({ photoConsentBaseUrl: address }));
+	assert.equal(await readCanSend(), true);
+	assert.equal((await callTool("edit_image", input)).isError, undefined);
+	assert.equal(getLastEditRequest().body.images.length, 1);
 });

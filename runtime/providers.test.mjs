@@ -13,6 +13,7 @@ import {
 	findProviderApiKey,
 	getProvider,
 	getProviderForModel,
+	hasPhotoConsent,
 	isClaudeModel,
 	listModelsRoutedTo,
 	listRoutedProviders,
@@ -252,4 +253,33 @@ test("the image settings survive saving, and a provider's image models go with i
 	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(changed), JSON.parse(serialiseImageSettings(changed.imageSettings))).imageSettings, changed.imageSettings);
 	const { pinnedModels, defaultModel, defaultSize } = removeProvider(changed, "ollama").imageSettings;
 	assert.deepEqual([pinnedModels, defaultModel, defaultSize], [[], undefined, "1024x1024"]);
+});
+
+test("agents may send photos to a provider only after the owner allows it, and only while its address stays the same", () => {
+	const studio = { kind: "ollama", name: "Studio", baseUrl: "http://192.0.2.10:11434/" };
+	const hasConsent = (routes) => hasPhotoConsent(getProvider(parseProviderRoutes(serialiseProviderRoutes(routes)), "ollama"));
+	const update = (routes, changes) => updateProvider(routes, { ...studio, providerId: "ollama", ...changes });
+	const refused = addProvider(createRoutesWithOmlx(), studio);
+	assert.equal(hasConsent(refused), false);
+	assert.equal(hasConsent(addProvider(createRoutesWithOmlx(), { ...studio, canAgentsSendPhotos: true })), true);
+	const allowed = update(refused, { canAgentsSendPhotos: true });
+	assert.equal(hasConsent(allowed), true);
+	assert.equal(hasConsent(update(allowed, { name: "Studio M3" })), true, "a change that says nothing about photos keeps the choice");
+	assert.equal(hasConsent(update(allowed, { canAgentsSendPhotos: false })), false);
+	const moved = update(allowed, { baseUrl: "http://192.0.2.11:11434" });
+	assert.equal(hasConsent(moved), false);
+	assert.equal(hasConsent(update(moved, {})), false, "moving back does not bring it back");
+});
+
+test("a new address written into the routes file by hand has no consent for photos", () => {
+	const routes = addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "Studio", baseUrl: "http://192.0.2.10:11434", canAgentsSendPhotos: true });
+	const movedText = serialiseProviderRoutes(routes).replace('"baseUrl": "http://192.0.2.10:11434"', '"baseUrl": "http://192.0.2.11:11434"');
+	const moved = parseProviderRoutes(movedText);
+	assert.equal(getProvider(moved, "ollama").baseUrl, "http://192.0.2.11:11434");
+	assert.equal(hasPhotoConsent(getProvider(moved, "ollama")), false);
+	assert.equal(serialiseProviderRoutes(moved).includes("192.0.2.10"), false);
+	for (const photoConsentBaseUrl of [true, "", null, ["http://192.0.2.10:11434"]]) {
+		const text = JSON.stringify({ providers: [{ id: "ollama", kind: "ollama", baseUrl: "http://192.0.2.10:11434", photoConsentBaseUrl }] });
+		assert.equal(hasPhotoConsent(parseProviderRoutes(text).providers[0]), false);
+	}
 });

@@ -191,6 +191,14 @@ test("an edit gets the photos themselves, and the job tells only their paths", a
 	assert.ok(provider.imageRequests[0].bytes.includes(imageBytes));
 });
 
+test("the panel edits on another computer without the consent that agents need", async () => {
+	provider.models = [createImageModel("painter", ["edit"])];
+	router.saveRoutes({ ...provider.routes, providers: [{ id: "studio", name: "Studio", kind: "ollama", baseUrl: `http://0.0.0.0:${provider.server.address().port}` }], defaultProviderId: "studio" });
+	assert.equal((await askJob("POST", { prompt: "winter", size: "512x512", photos: [photo] })).status, 202);
+	await answerImage(finishedAnswer);
+	assert.equal((await waitForPhase("finished")).image.provider, "Studio");
+});
+
 test("photos that are not images, or not photos at all, are refused before a job starts", async () => {
 	provider.models = [createImageModel("painter", ["edit"])];
 	const cases = [

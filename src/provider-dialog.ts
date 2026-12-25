@@ -1,6 +1,6 @@
 import { createButton, createDialog, createField, createHint, createInput, createStatus, createTabs } from "orca-plugin-ui";
 import type { Translate } from "../runtime/i18n/translator.mjs";
-import { isReadableOnNetwork } from "../runtime/provider-address.mjs";
+import { isReadableOnNetwork, isRemoteAddress } from "../runtime/provider-address.mjs";
 import { formatModelCount, getErrorMessage } from "./format.ts";
 import { createNote } from "./panel-elements.ts";
 import type { NewProvider, Provider, ProviderCheck, ProviderKind, RouterConfig, UpdatedProvider } from "./protocol.ts";
@@ -61,6 +61,7 @@ export function openProviderDialog(
 			providerKind = findKind(kind);
 			if (!isNameEdited) nameInput.value = getSuggestedName(config, providerKind, translate);
 			if (!isAddressEdited) addressInput.value = providerKind.baseUrl;
+			showPhotoChoice();
 			showApiKeyField();
 			showAddressWarning();
 			showStatus(undefined);
@@ -73,6 +74,8 @@ export function openProviderDialog(
 		placeholder: "http://127.0.0.1:11434",
 		onInput: () => {
 			isAddressEdited = true;
+			photoChoice.setValue("refused");
+			showPhotoChoice();
 			showApiKeyField();
 			showAddressWarning();
 		},
@@ -111,11 +114,28 @@ export function openProviderDialog(
 	}
 	showApiKeyField();
 
+	const photoChoice = createTabs({
+		label: translate("dialog.agentPhotos"),
+		semantics: "radiogroup",
+		value: editedProvider?.canAgentsSendPhotos ? "allowed" : "refused",
+		items: [
+			{ id: "refused", label: translate("dialog.agentPhotosRefused") },
+			{ id: "allowed", label: translate("dialog.agentPhotosAllowed") },
+		],
+	});
+	const photoChoiceField = createField({ label: translate("dialog.agentPhotos"), control: photoChoice.element, hint: translate("dialog.agentPhotosHint") });
+	const isPhotoChoiceShown = () => isRemoteAddress(addressInput.value.trim());
+	function showPhotoChoice() {
+		photoChoiceField.hidden = !isPhotoChoiceShown();
+	}
+	showPhotoChoice();
+
 	const readProvider = () => ({
 		kind: providerKind.kind,
 		name: nameInput.value.trim(),
 		baseUrl: addressInput.value.trim(),
 		apiKey: isApiKeyFieldShown() ? apiKeyInput.value.trim() : "",
+		canAgentsSendPhotos: isPhotoChoiceShown() && photoChoice.getValue() === "allowed",
 	});
 	const setBusy = (isBusy: boolean) => {
 		checkButton.disabled = isBusy;
@@ -129,7 +149,7 @@ export function openProviderDialog(
 	};
 
 	async function check() {
-		const { name: _name, ...provider } = readProvider();
+		const { name: _name, canAgentsSendPhotos: _canAgentsSendPhotos, ...provider } = readProvider();
 		if (!hasAddress(provider)) return;
 		setBusy(true);
 		showStatus(createStatus({ state: "ok", text: translate("dialog.checking") }));
@@ -148,7 +168,8 @@ export function openProviderDialog(
 		setBusy(true);
 		try {
 			if (editedProvider) {
-				await actions.updateProvider({ providerId: editedProvider.id, name: provider.name, baseUrl: provider.baseUrl, apiKey: provider.apiKey });
+				const { kind: _kind, ...changes } = provider;
+				await actions.updateProvider({ providerId: editedProvider.id, ...changes });
 			} else {
 				await actions.addProvider(provider);
 			}
@@ -170,6 +191,7 @@ export function openProviderDialog(
 			createField({ label: translate("dialog.address"), control: addressInput }),
 			addressWarning,
 			apiKeyField,
+			photoChoiceField,
 			status,
 		],
 		start: [checkButton],

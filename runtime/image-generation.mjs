@@ -11,6 +11,7 @@ import { assertImageStepsAreValid, findPinnedImageModel } from "./image-settings
 import { assertImageSizeIsValid, calculateDrawnSize, calculateEditedSize, calculateEnlargement, isImageSize } from "./image-size.mjs";
 import { assertPhotoPathsAreValid, getPhotoSize, readPhotos } from "./photos.mjs";
 import { isLoopbackBaseUrl } from "./provider-address.mjs";
+import { hasPhotoConsent } from "./providers.mjs";
 
 // A provider can queue for minutes and then load the model; this only ends a request that will never answer.
 const generationTimeoutMs = 15 * 60 * 1000;
@@ -85,6 +86,16 @@ function getImageModel(catalog, routes, { model: requestedModel, providerId, isE
 	const advice = `pass model, one of ${modelNames}${downNote}`;
 	if (chosenModel) throw new ImageError("defaultImageModelGone", { model: chosenModel }, `the default image model ${chosenModel} is not available: ${advice}`);
 	throw new ImageError("noDefaultImageModel", {}, `there are several image models and no default: ${advice}`);
+}
+
+const canAgentsSendPhotos = (provider) => isLoopbackBaseUrl(provider.baseUrl) || hasPhotoConsent(provider);
+
+function assertAgentsCanSendPhotos(provider) {
+	if (canAgentsSendPhotos(provider)) return;
+	const { name, baseUrl } = provider;
+	throw new Error(
+		`${name} at ${baseUrl} is not on this computer, and the owner has not allowed agents to send photos there, so no photo was sent. Ask the owner to open the "Providers" tab of the Claude Router panel, edit ${name}, and set "Photos from agents" to "Allow" (the panel may show these words in another language). A model that list_image_models marks with canEdit and canAgentsSendPhotos needs no change.`,
+	);
 }
 
 // Node's fetch gives up when response headers take longer than 300 s, and an image can queue that long.
@@ -190,6 +201,7 @@ export async function listImageModels({ routes, findApiKey, fetch }) {
 			canEdit: imageModel.canEdit,
 			isDefaultForEditing: imageModel === defaultEditingModel,
 			isOnThisComputer: isLoopbackBaseUrl(imageModel.provider.baseUrl),
+			canAgentsSendPhotos: canAgentsSendPhotos(imageModel.provider),
 			defaultSteps: findPinnedImageModel(imageSettings, toModelRef(imageModel))?.steps,
 		}))
 		.sort((left, right) => Number(right.isDefault) - Number(left.isDefault));
@@ -226,14 +238,15 @@ async function recordImageDetails(path, details) {
 /**
  * Makes one image in exactly the wanted size and saves it as a new file. The seed is always known, so the
  * same image can be made again. `providerId` tells apart two providers with a model of the same name. With
- * `photos` the model edits them, and the files they came from stay as they are.
+ * `photos` the model edits them. Photos the owner did not pick need consent: see `isOwnerRequest`.
  */
-export async function generateImage(input, { routes, homeDir, findApiKey, fetch, providerId, photos = [], signal, getNowMs = Date.now }) {
+export async function generateImage(input, { routes, homeDir, findApiKey, fetch, providerId, photos = [], isOwnerRequest = false, signal, getNowMs = Date.now }) {
 	assertImageInputIsValid(input);
 	const { prompt, seed = randomInt(maxSeed), output_path: outputPath } = input;
 	const isEdit = photos.length > 0;
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch, signal });
 	const imageModel = getImageModel(catalog, routes, { model: input.model, providerId, isEdit });
+	if (isEdit && !isOwnerRequest) assertAgentsCanSendPhotos(imageModel.provider);
 	const size = input.size ?? (isEdit ? calculateEditedSize(await getPhotoSize(photos[0]), imageModel.drawingLimits) : routes.imageSettings.defaultSize);
 	const chosenPath = await (outputPath === undefined ? prepareDefaultPath({ homeDir, prompt, at: new Date(getNowMs()) }) : prepareChosenPath(outputPath));
 	const format = getImageFormatFromPath(chosenPath);

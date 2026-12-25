@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDefaultImageSettings, findImageDefaults, findValidImageSettings, unpinProviderImageModels } from "./image-settings.mjs";
 import { parseJsonFile } from "./json-file.mjs";
-import { isLoopbackBaseUrl } from "./provider-address.mjs";
+import { isLoopbackBaseUrl, isRemoteAddress } from "./provider-address.mjs";
 import { ProviderError } from "./provider-error.mjs";
 
 export const providerRoutesFileName = "provider-routes.json";
@@ -45,7 +45,18 @@ function findValidProvider(provider) {
 	if (typeof provider?.id !== "string" || typeof provider.baseUrl !== "string") return undefined;
 	if (!providerKinds.some((candidate) => candidate.kind === provider.kind)) return undefined;
 	const parsed = { id: provider.id, name: String(provider.name ?? provider.id), kind: provider.kind, baseUrl: removeLogin(provider.baseUrl) };
-	return typeof provider.apiKey === "string" && provider.apiKey ? { ...parsed, apiKey: provider.apiKey } : parsed;
+	if (typeof provider.apiKey === "string" && provider.apiKey) parsed.apiKey = provider.apiKey;
+	return withPhotoConsent(parsed, provider.photoConsentBaseUrl === parsed.baseUrl);
+}
+
+/** Whether the owner lets agents send photos to this provider, at the address it has now. */
+export function hasPhotoConsent(provider) {
+	return provider.photoConsentBaseUrl === provider.baseUrl;
+}
+
+// The consent holds the address it was given for, so an address changed by hand or by an older version ends it.
+function withPhotoConsent({ photoConsentBaseUrl: _previousConsent, ...provider }, isAllowed) {
+	return isAllowed && isRemoteAddress(provider.baseUrl) ? { ...provider, photoConsentBaseUrl: provider.baseUrl } : provider;
 }
 
 function findValidHaikuRoute(haikuRoute, providers) {
@@ -166,7 +177,7 @@ export function assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey }) {
 	throw new ProviderError("remoteOmlxNeedsKey");
 }
 
-export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
+export function addProvider(routes, { kind, name, baseUrl, apiKey, canAgentsSendPhotos }) {
 	assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey });
 	const providerKind = getProviderKind(kind);
 	const trimmedName = name?.trim() || providerKind.name;
@@ -175,7 +186,7 @@ export function addProvider(routes, { kind, name, baseUrl, apiKey }) {
 	if (apiKey?.trim()) provider.apiKey = apiKey.trim();
 	return {
 		...routes,
-		providers: [...routes.providers, provider],
+		providers: [...routes.providers, withPhotoConsent(provider, canAgentsSendPhotos === true)],
 		defaultProviderId: routes.defaultProviderId ?? provider.id,
 	};
 }
@@ -190,7 +201,7 @@ export function assertStoredKeyStaysAtAddress(provider, { baseUrl, apiKey }) {
 	throw new ProviderError("addressMovedKey", { name: provider.name });
 }
 
-export function updateProvider(routes, { providerId, name, baseUrl, apiKey }) {
+export function updateProvider(routes, { providerId, name, baseUrl, apiKey, canAgentsSendPhotos }) {
 	const existing = getProvider(routes, providerId);
 	const providerKind = getProviderKind(existing.kind);
 	const trimmedName = name?.trim() || providerKind.name;
@@ -198,7 +209,8 @@ export function updateProvider(routes, { providerId, name, baseUrl, apiKey }) {
 		throw new ProviderError("nameTaken", { name: trimmedName });
 	}
 	assertStoredKeyStaysAtAddress(existing, { baseUrl, apiKey });
-	const updated = { ...existing, name: trimmedName, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
+	const moved = { ...existing, name: trimmedName, baseUrl: parseProviderBaseUrl(baseUrl ?? "") };
+	const updated = withPhotoConsent(moved, canAgentsSendPhotos === undefined ? hasPhotoConsent(moved) : canAgentsSendPhotos === true);
 	if (apiKey?.trim()) updated.apiKey = apiKey.trim();
 	return { ...routes, providers: routes.providers.map((provider) => (provider.id === providerId ? updated : provider)) };
 }

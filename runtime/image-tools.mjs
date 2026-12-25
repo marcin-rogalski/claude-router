@@ -78,7 +78,7 @@ export function createImageTools({ homeDir, createOptions }) {
 				name: "edit_image",
 				title: "Edit an image",
 				description:
-					"Makes a new image from one or more existing PNG, JPEG or WebP files and a text that says what to change. The files stay as they are. Returns the same as generate_image, takes about as long, and waits in the same queue. The files are sent to the provider of the model. When list_image_models says that a model is not on this computer, the images leave it, with everything stored in the files, such as the place a photo was taken: ask the user first.",
+					"Makes a new image from one or more existing PNG, JPEG or WebP files and a text that says what to change. The files stay as they are. Returns the same as generate_image, takes about as long, and waits in the same queue. The files are sent to the provider of the model. When list_image_models says that a model is not on this computer, the images leave it, with everything stored in the files, such as the place a photo was taken. Such a call is refused until the owner allows photos from agents for that provider in the Claude Router panel, and list_image_models says so in canAgentsSendPhotos. Ask the user before you send a photo to another computer, also when it is allowed.",
 				inputSchema: {
 					type: "object",
 					properties: {
@@ -103,7 +103,7 @@ export function createImageTools({ homeDir, createOptions }) {
 			definition: {
 				name: "list_image_models",
 				title: "List image models",
-				description: "Lists the image models: which can generate, which can edit, which one is the default for each, and whether it runs on this computer. Also lists the default size and the sizes the owner keeps, and the providers that do not answer.",
+				description: "Lists the image models: which can generate, which can edit, which one is the default for each, whether it runs on this computer, and whether the owner lets agents send photos to it. Also lists the default size and the sizes the owner keeps, and the providers that do not answer.",
 				inputSchema: { type: "object", properties: {}, additionalProperties: false },
 				annotations: { readOnlyHint: true, openWorldHint: false },
 			},

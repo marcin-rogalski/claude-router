@@ -14,6 +14,8 @@ export type Provider = {
 	baseUrl: string;
 	isDefault: boolean;
 	apiKeySource: "omlx" | "own" | "none";
+	/** The owner's choice for an address away from this computer. A provider on this computer needs none. */
+	canAgentsSendPhotos: boolean;
 };
 
 export type PinnedModel = {
@@ -76,13 +78,13 @@ export type ProviderCatalog =
 
 export type RouterState = RouterConfig & { catalogs: ProviderCatalog[]; refreshedAtMs: number };
 
-export type NewProvider = { kind: string; name: string; baseUrl: string; apiKey: string };
+export type NewProvider = { kind: string; name: string; baseUrl: string; apiKey: string; canAgentsSendPhotos: boolean };
 
 /** What the dialog sends to test an address. `providerId` lets an edited provider fall back to its stored key. */
 export type ProviderCheck = { providerId?: string; kind: string; baseUrl: string; apiKey: string };
 
 /** An empty `apiKey` keeps the stored key. */
-export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string };
+export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string; canAgentsSendPhotos: boolean };
 
 /** With `photoPaths` the model edits those files, and without `size` the image gets the size of the first one. */
 export type ImageRequest = { prompt: string; size?: string; seed?: number; photoPaths?: string[] } & Partial<ImageModelRef>;

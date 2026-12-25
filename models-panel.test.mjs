@@ -534,7 +534,7 @@ test("editing a provider opens the modal filled in, and saving keeps the stored 
 		await pressRowAction(page, "Studio", "Edytuj Studio");
 		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
 		await dialog.waitFor();
-		assert.equal(await dialog.getByRole("radio").count(), 0, "the kind cannot change");
+		assert.equal(await dialog.getByRole("radiogroup", { name: "Rodzaj" }).count(), 0, "the kind cannot change");
 		assert.equal(await dialog.getByLabel("Nazwa").inputValue(), "Studio");
 		assert.equal(await dialog.getByLabel("Adres").inputValue(), "http://192.0.2.10:11434");
 		assert.equal(await dialog.getByLabel("Klucz API").inputValue(), "");
@@ -554,6 +554,7 @@ test("editing a provider opens the modal filled in, and saving keeps the stored 
 			name: "Studio M3",
 			baseUrl: "http://192.0.2.10:11434",
 			apiKey: "",
+			canAgentsSendPhotos: false,
 		});
 		await rowOf(page, "Studio M3").waitFor();
 		assert.deepEqual(getStoredProvider(paths, "lmstudio"), { id: "lmstudio", name: "Studio M3", kind: "lmstudio", baseUrl: "http://192.0.2.10:11434", apiKey: "stored-secret" });
@@ -800,7 +801,7 @@ test("a provider is added through the modal: kind, name and address filled in, c
 		await dialog.getByRole("button", { name: "Dodaj" }).click();
 		await dialog.waitFor({ state: "detached" });
 		const added = requests.find((request) => request.name === "providers.add");
-		assert.deepEqual(added.input, { kind: "ollama", name: "Ollama 2", baseUrl: "http://192.0.2.10:11434", apiKey: "" });
+		assert.deepEqual(added.input, { kind: "ollama", name: "Ollama 2", baseUrl: "http://192.0.2.10:11434", apiKey: "", canAgentsSendPhotos: false });
 		await rowOf(page, "Ollama 2").waitFor();
 		assert.equal(await page.getByText("192.0.2.10:11434", { exact: true }).count(), 1);
 	});
@@ -1106,5 +1107,63 @@ test("a pin takes its picker label from the model's chosen name, and a rename an
 		await dialog.getByRole("button", { name: "Zapisz" }).click();
 		await dialog.waitFor({ state: "detached" });
 		await eventually(() => assert.deepEqual(getPickerLabels(paths)[0], [qwenId, "Qwen4 35B (oMLX)"]));
+	});
+});
+
+const getPhotoChoice = (dialog) => dialog.getByRole("radiogroup", { name: "Zdjęcia od agentów" });
+const getChosenPhotoChoice = (dialog) => getPhotoChoice(dialog).getByRole("radio", { checked: true }).textContent();
+
+test("the owner allows photos from agents for one provider with the keyboard, and a changed address takes that back", async () => {
+	await runWithPanel(keyScenario, { width: 240 }, async ({ page, responses, paths }) => {
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		const openForm = () => pressRowAction(page, "Studio", "Edytuj Studio");
+		const save = async () => {
+			await dialog.getByRole("button", { name: "Zapisz" }).click();
+			await dialog.waitFor({ state: "detached" });
+		};
+		const getConsent = () => getStoredProvider(paths, "lmstudio").photoConsentBaseUrl;
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await openForm();
+		assert.equal(await getChosenPhotoChoice(dialog), "Odmawiaj");
+		assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true, "the choice fits a narrow panel");
+		await dialog.getByLabel("Klucz API").focus();
+		await page.keyboard.press("Tab");
+		await page.keyboard.press("ArrowRight");
+		assert.equal(await getChosenPhotoChoice(dialog), "Pozwalaj");
+		await save();
+		assert.equal(getConsent(), "http://192.0.2.10:11434");
+		assert.equal(responses.at(-1).output.providers.find(({ id }) => id === "lmstudio").canAgentsSendPhotos, true);
+
+		await openForm();
+		assert.equal(await getChosenPhotoChoice(dialog), "Pozwalaj");
+		await dialog.getByLabel("Nazwa").fill("Studio");
+		await save();
+		assert.equal(getConsent(), "http://192.0.2.10:11434", "saving the same address keeps the choice");
+
+		await openForm();
+		await dialog.getByLabel("Adres").fill("http://192.0.2.10:11435");
+		assert.equal(await getChosenPhotoChoice(dialog), "Odmawiaj");
+		await dialog.getByLabel("Klucz API").fill("stored-secret");
+		await save();
+		assert.equal(getConsent(), undefined);
+	});
+});
+
+test("the choice about photos from agents shows only for an address away from this computer", async () => {
+	await runWithPanel({}, {}, async ({ page, requests }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await page.getByRole("button", { name: "Dodaj providera" }).click();
+		const dialog = page.getByRole("dialog", { name: "Dodaj providera" });
+		await dialog.getByRole("radio", { name: "Ollama" }).click();
+		for (const [address, isShown] of [["http://127.0.0.1:11434", false], ["http://localhost:1", false], ["studio", false], ["https://studio.example", true], ["http://192.0.2.10:11434", true]]) {
+			await dialog.getByLabel("Adres").fill(address);
+			assert.equal(await getPhotoChoice(dialog).isVisible(), isShown, address);
+		}
+		await getPhotoChoice(dialog).getByRole("radio", { name: "Pozwalaj" }).click();
+		await dialog.getByRole("radio", { name: "LM Studio" }).click();
+		assert.equal(await getChosenPhotoChoice(dialog), "Pozwalaj", "another kind keeps the typed address and the choice made for it");
+		await dialog.getByRole("button", { name: "Dodaj" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(requests.find((request) => request.name === "providers.add").input.canAgentsSendPhotos, true);
 	});
 });

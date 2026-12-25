@@ -230,12 +230,15 @@ model draws when that image is larger. It answers like `generate_image` and wait
 
 - The router follows a link first, then checks the bytes it is about to send. It sends only files that start like a PNG, JPEG or
   WebP image, so a path cannot send a text file or a key.
-- An agent can edit any image your account can read, and the provider of the model gets it. The tool tells the agent to ask you
-  before an image goes to another computer, but nothing enforces that.
+- An agent can edit any image your account can read, and the provider of the model gets it.
+- **A provider on another computer gets no photo from an agent until you allow it.** Edit the provider on the Providers tab and
+  set "Photos from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
+  refusal tells the agent what to ask you for. Changing the address of the provider brings "Refuse" back.
+- The setting covers `edit_image` only. On the Images tab you choose the photos yourself, so the form just tells you where they go.
 
 **`list_image_models`** lists the image models, your sizes, and the providers that do not answer. For each model it says whether it
-generates (`canGenerate`), edits (`canEdit`), is the default for either (`isDefault`, `isDefaultForEditing`), and runs on this
-computer (`isOnThisComputer`).
+generates (`canGenerate`), edits (`canEdit`), is the default for either (`isDefault`, `isDefaultForEditing`), runs on this
+computer (`isOnThisComputer`), and can get photos from agents (`canAgentsSendPhotos`).
 
 **Which provider can do it.** The router asks every provider for `/v1/models`. A model counts as an image model when the
 provider reports `model_type` or `engine_type` as `image`, and its `tasks` say what it does: `generation`, `edit` or
@@ -303,7 +306,8 @@ The router listens on `127.0.0.1:8098` only.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
   rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one,
-  and send image files it names to a provider you added.
+  and send image files it names to a provider you added. A provider on another computer gets them only after you allow it.
+  This limits the tool, not an agent that can run commands: such an agent can send files and change settings without it.
   Provider keys are never returned, and the headers an agent sends never reach a provider.
 - **The image job address, `/images/job`, follows the same rules.** Any program on this Mac can read the last prompt, start an
   image or cancel it. A web page cannot. It takes the bytes of photos and opens no file by its path.
