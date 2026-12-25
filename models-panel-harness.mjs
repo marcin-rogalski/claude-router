@@ -106,14 +106,15 @@ function createFixtureFetch(scenario, fetched, imageJob) {
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
 			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: getOmlxModels(scenario) });
 		}
-		if (origin === "http://127.0.0.1:11434" && pathname === "/v1/models") {
+		if (origin === "http://127.0.0.1:11434" && pathname === "/api/tags") {
 			if (!scenario.isOllamaUp) throw connectionRefused();
-			return Response.json({ data: [{ id: "gemma4:31b" }, { id: "qwen3-coder:30b" }] });
+			return Response.json({ models: scenario.ollamaModels });
 		}
+		if (origin === "http://192.0.2.10:11434" && pathname.startsWith("/api/")) return new Response("", { status: 404 });
 		if (origin === "http://192.0.2.10:11434" && pathname === "/v1/models") {
 			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, ...scenario.remoteImageModels] });
 		}
-		if (origin === "http://127.0.0.1:1234" && pathname === "/v1/models") throw connectionRefused();
+		if (origin === "http://127.0.0.1:1234") throw connectionRefused();
 		throw new Error(`the test has no answer for ${url}`);
 	};
 }
@@ -157,10 +158,14 @@ export const defaultScenario = {
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
 	modelNames: {},
 	omlxModelIds: undefined,
+	ollamaModels: [
+		{ name: "gemma4:31b", capabilities: ["completion", "tools"] },
+		{ name: "qwen3-coder:30b", capabilities: ["completion", "tools"] },
+	],
 	imageModelIds: [],
 	/** By model. A model that is not here only generates. */
 	imageModelTasks: {},
-	/** What the provider at 192.0.2.10 offers besides its chat models. */
+	/** What the provider at 192.0.2.10 offers besides its chat models. It has no list but /v1/models. */
 	remoteImageModels: [],
 	/** Paths the owner chooses in the window of macOS, or a promise of them while it is open. */
 	chosenPhotoPaths: [],

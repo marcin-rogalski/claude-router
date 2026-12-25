@@ -1,22 +1,33 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
+import { canChat, canMakeOrEditImages, hasTask } from "../runtime/model-tasks.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createMeta, createStatusIcon } from "orca-plugin-ui";
 import { formatAddress, formatModelCount } from "./format.ts";
 import { createElement, createNote, createNoProviderNote, setFocusKey } from "./panel-elements.ts";
 import { getProviderRowKey, type PanelState } from "./panel-store.ts";
-import type { Provider, ProviderCapabilities, ProviderCatalog } from "./protocol.ts";
+import type { CatalogModel, Provider, ProviderCatalog } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
 export type ProvidersViewActions = {
 	openAddProviderDialog(): void;
 	openEditProviderDialog(provider: Provider): void;
+	openModelTasksDialog(provider: Provider): void;
 	setDefaultProvider(provider: Provider): void;
 	requestProviderRemoval(provider: Provider): void;
 };
 
-function createCapabilityBadges({ canChat, canGenerateImages }: ProviderCapabilities, translate: Translate): HTMLElement | undefined {
-	const badges = [...(canChat ? [translate("providers.canChat")] : []), ...(canGenerateImages ? [translate("providers.canGenerateImages")] : [])];
-	return badges.length === 0 ? undefined : createElement("router-provider-badges", ...badges.map((text) => createBadge({ text })));
+const capabilities = [
+	{ text: "providers.canChat", isMetBy: canChat },
+	{ text: "providers.canGenerateImages", isMetBy: canMakeOrEditImages },
+	{ text: "providers.canSpeak", isMetBy: (model: CatalogModel) => hasTask(model, "textToSpeech") },
+	{ text: "providers.canTranscribe", isMetBy: (model: CatalogModel) => hasTask(model, "speechToText") },
+] as const;
+
+function createCapabilityBadges(models: CatalogModel[], translate: Translate): HTMLElement | undefined {
+	const badges = capabilities.filter(({ isMetBy }) => models.some(isMetBy)).map(({ text }) => createBadge({ text: translate(text) }));
+	return badges.length === 0 ? undefined : createElement("router-provider-badges", ...badges);
 }
+
+const countChatModels = (catalog: ProviderCatalog) => catalog.models.filter(canChat).length;
 
 export const addProviderFocusKey = { row: "providers-head", action: "add" };
 
@@ -28,7 +39,7 @@ function createProviderStatusIcon(provider: Provider, catalog: ProviderCatalog |
 	if (!catalog) return createStatusIcon({ state: "pending", text: translate("providers.checking", { provider: provider.name }) });
 	if (!catalog.isReachable) return createStatusIcon({ state: "down", text: describeProviderFailure(provider, catalog.error, translate) });
 	if (catalog.chatModelsError !== undefined) return createStatusIcon({ state: "down", text: translate("providers.chatListFailed", { error: catalog.chatModelsError }) });
-	return createStatusIcon({ state: "ok", text: translate("providers.working", { provider: provider.name, models: formatModelCount(catalog.models.length, translate) }) });
+	return createStatusIcon({ state: "ok", text: translate("providers.working", { provider: provider.name, models: formatModelCount(countChatModels(catalog), translate) }) });
 }
 
 function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefined, state: PanelState, actions: ProvidersViewActions, translate: Translate): HTMLElement {
@@ -36,7 +47,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	const isBusy = state.busyRowKeys.includes(rowKey);
 	const info: Node[] = [];
 	if (provider.isDefault) info.push(createBadge({ text: translate("providers.default") }));
-	if (catalog?.isReachable && catalog.chatModelsError === undefined) info.push(createMeta({ text: formatModelCount(catalog.models.length, translate) }));
+	if (catalog?.isReachable && catalog.chatModelsError === undefined) info.push(createMeta({ text: formatModelCount(countChatModels(catalog), translate) }));
 
 	const rowActions = [
 		setFocusKey(
@@ -44,6 +55,15 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 			rowKey,
 			"edit",
 		),
+		...(catalog?.models.some(({ canOwnerSetTasks }) => canOwnerSetTasks)
+			? [
+					setFocusKey(
+						createIconButton({ label: translate("modelTasks.open", { provider: provider.name }), icon: "circle-ellipsis", isDisabled: isBusy, onClick: () => actions.openModelTasksDialog(provider) }),
+						rowKey,
+						"tasks",
+					),
+				]
+			: []),
 		setFocusKey(
 			createIconButton({
 				label: translate("providers.makeDefault", { provider: provider.name }),
@@ -75,7 +95,7 @@ function createProviderRow(provider: Provider, catalog: ProviderCatalog | undefi
 	wrapper.append(row);
 	const rowError = state.rowErrors[rowKey];
 	if (rowError !== undefined) wrapper.append(createNote(rowError, "danger"));
-	const badges = catalog?.isReachable ? createCapabilityBadges(catalog.capabilities, translate) : undefined;
+	const badges = catalog?.isReachable ? createCapabilityBadges(catalog.models, translate) : undefined;
 	if (badges) wrapper.append(badges);
 	return wrapper;
 }

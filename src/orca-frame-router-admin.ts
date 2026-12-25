@@ -28,6 +28,7 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		pinModel: (providerId, model) => ask("models.pin", { providerId, model }),
 		unpinModel: (model) => ask("models.unpin", { model }),
 		renameModel: (providerId, model, name) => ask("models.rename", { providerId, model, name }),
+		setModelTasks: (providerId, model, tasks) => ask("models.setTasks", { providerId, model, tasks }),
 		checkProvider: (provider) => ask("providers.check", provider, { timeoutMs: slowRequestTimeoutMs }),
 		addProvider: (provider) => ask("providers.add", provider),
 		updateProvider: (provider) => ask("providers.update", provider),

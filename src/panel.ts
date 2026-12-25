@@ -2,6 +2,7 @@ import { createIconButton, createTabs } from "orca-plugin-ui";
 import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { calculateDefaultModelName, getModelName } from "../model-names.mjs";
 import { openRenameModelDialog } from "./rename-model-dialog.ts";
+import { openModelTasksDialog } from "./model-tasks-dialog.ts";
 import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmDialog } from "./confirm-dialog.ts";
 import { createModelsView } from "./models-view.ts";
@@ -155,6 +156,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const providersActions = {
 		openAddProviderDialog: openAddDialog,
 		openEditProviderDialog: openEditDialog,
+		openModelTasksDialog: (provider: Provider) => openModelTasksDialog(translate, store, provider, () => restoreFocus(content, { row: getProviderRowKey(provider.id), action: "tasks" })),
 		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
 		requestProviderRemoval(provider: { id: string; name: string }) {
 			const { config } = store.getState();

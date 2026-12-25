@@ -1,4 +1,5 @@
 import type { DrawingLimits } from "../runtime/image-size.mjs";
+import type { ChosenModelTasks, ModelTask } from "../runtime/model-tasks.mjs";
 
 export type ProviderKind = {
 	kind: string;
@@ -53,28 +54,28 @@ export type RouterConfig = {
 	modelNames: ModelNames;
 	haikuRoute: HaikuRoute | null;
 	imageSettings: ImageSettings;
+	/** What the owner set for models their providers do not describe. */
+	chosenModelTasks: ChosenModelTasks[];
 	isRestartPending: boolean;
 };
 
+/** Without `drawingLimits` the provider did not report what sizes an image model draws. */
 export type CatalogModel = {
 	id: string;
+	tasks: ModelTask[];
+	/** The provider says nothing about this model, so the owner may set what it does. */
+	canOwnerSetTasks?: boolean;
 	sizeBytes?: number;
 	isLoaded?: boolean;
+	drawingLimits?: DrawingLimits;
 };
-
-/** Without `drawingLimits` the provider did not report what sizes the model draws. */
-export type CatalogImageModel = { id: string; canGenerate: boolean; canEdit: boolean; drawingLimits?: DrawingLimits };
-
-export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
 
 export type ProviderCatalog =
 	| {
 			providerId: string;
 			isReachable: true;
-			capabilities: ProviderCapabilities;
 			models: CatalogModel[];
-			imageModels: CatalogImageModel[];
-			/** Why the chat models are missing while the image models are there. */
+			/** Why the chat models are missing while the models for images and audio are there. */
 			chatModelsError?: string;
 	  }
 	| { providerId: string; isReachable: false; error: string; models: [] };

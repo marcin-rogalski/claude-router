@@ -1,4 +1,5 @@
 import { getModelName } from "../model-names.mjs";
+import { canChat } from "../runtime/model-tasks.mjs";
 import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
 import { formatModelCount, formatModelSize } from "./format.ts";
@@ -106,7 +107,7 @@ function describePinnedProblem(
 	const providerName = providers.find((provider) => provider.id === pinned.providerId)?.name ?? translate("models.providerFallbackName");
 	if (!catalog.isReachable) return describeUnreachableProvider(providerName, catalog.error, translate);
 	if (catalog.chatModelsError !== undefined) return translate("providers.chatListFailed", { error: catalog.chatModelsError });
-	return catalog.models.some((model) => model.id === pinned.model) ? undefined : translate("models.providerLostModel", { provider: providerName });
+	return catalog.models.some((model) => model.id === pinned.model && canChat(model)) ? undefined : translate("models.providerLostModel", { provider: providerName });
 }
 
 function describeUnreachableProvider(providerName: string, error: string, translate: Translate): string {
@@ -180,7 +181,7 @@ export function createModelsView(state: PanelState, actions: ModelsViewActions, 
 			continue;
 		}
 		const chatRows = catalog.models
-			.filter((model) => !pinnedModelIds.has(model.id))
+			.filter((model) => canChat(model) && !pinnedModelIds.has(model.id))
 			.map((model) => createRow({ model: model.id, name: getModelName(config.modelNames, provider.id, model.id), providerId: provider.id, providerName: provider.name, isPinned: false, catalogModel: model, problem: undefined, canRouteHaiku: true }));
 		if (chatRows.length > 0) {
 			availableElements.push(createRememberedSection(sections, { sectionId, title: provider.name, meta: formatModelCount(chatRows.length, translate), content: [createList({ rows: chatRows })] }));

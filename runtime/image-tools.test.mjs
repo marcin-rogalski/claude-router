@@ -11,6 +11,7 @@ import { getImageSize } from "./image-files.mjs";
 import { listImageDetails } from "./image-details.mjs";
 import { en } from "./i18n/en.mjs";
 import { createImageTools } from "./image-tools.mjs";
+import { createDefaultStudioSettings } from "./studio-settings.mjs";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
@@ -489,7 +490,7 @@ test("a photo never goes to another provider in place of a pinned model that is 
 
 test("a photo that never opens holds up neither a cancelled edit nor the image after it", async (context) => {
 	provider.models = [createImageModel("painter", ["generation", "edit"])];
-	const routes = createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) });
+	const routes = { ...createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }), studioSettings: createDefaultStudioSettings() };
 	const tools = createImageTools({ homeDir: outputDir, createOptions: () => ({ routes, homeDir: outputDir, findApiKey: () => undefined, fetch }) });
 	const call = (name, input, signal) => tools.find(({ definition }) => definition.name === name).call(input, { signal });
 	const { open } = fsPromises;

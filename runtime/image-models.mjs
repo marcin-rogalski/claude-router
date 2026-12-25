@@ -1,49 +1,27 @@
-import { findDrawingLimits } from "./image-size.mjs";
+import { hasTask, canMakeOrEditImages } from "./model-tasks.mjs";
+import { fetchReportedModels } from "./reported-models.mjs";
 
-const requestTimeoutMs = 5000;
-
-/** Reads one entry of a provider's /v1/models. An image model cannot chat, whatever it can do with images. */
-export function isImageModel(reportedModel) {
-	return reportedModel?.model_type === "image" || reportedModel?.engine_type === "image";
-}
-
-export function canGenerateImages(reportedModel) {
-	if (!isImageModel(reportedModel)) return false;
-	const { tasks } = reportedModel;
-	return !Array.isArray(tasks) || tasks.length === 0 || tasks.includes("generation");
-}
-
-/** Only a model that says so can edit: without the word a provider would get photos it has no use for. */
-export function canEditImages(reportedModel) {
-	return isImageModel(reportedModel) && Array.isArray(reportedModel.tasks) && reportedModel.tasks.includes("edit");
-}
-
-async function fetchProviderImageModels(provider, { findApiKey, fetch, signal }) {
-	const apiKey = findApiKey(provider);
-	const response = await fetch(`${provider.baseUrl.replace(/\/$/, "")}/v1/models`, {
-		headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-		signal: AbortSignal.any([AbortSignal.timeout(requestTimeoutMs), ...(signal ? [signal] : [])]),
-	});
-	if (!response.ok) throw new Error(`HTTP ${response.status}`);
-	const reportedModels = (await response.json())?.data;
-	if (!Array.isArray(reportedModels)) throw new Error("no model list");
-	return reportedModels
-		.filter((model) => typeof model?.id === "string")
-		.map((model) => ({ model: model.id, provider, drawingLimits: findDrawingLimits(model.image_limits), canGenerate: canGenerateImages(model), canEdit: canEditImages(model) }))
-		.filter(({ canGenerate, canEdit }) => canGenerate || canEdit);
-}
-
-/** Asks every provider. One that fails is listed in `failures`, so its models are not reported as missing. */
-export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
+/** Asks every provider, the default one first. One that fails is listed in `failures`, so its models are not reported as missing. */
+export async function fetchModelCatalog(routes, { findApiKey, fetch, signal }) {
 	const isDefault = (provider) => provider.id === routes.defaultProviderId;
 	const providers = [...routes.providers].sort((left, right) => Number(isDefault(right)) - Number(isDefault(left)));
-	const imageModels = [];
+	const { chosenModelTasks } = routes.studioSettings;
+	const answers = await Promise.allSettled(providers.map(async (provider) => fetchReportedModels(provider, { apiKey: findApiKey(provider), fetch, signal, chosenModelTasks })));
+	const models = [];
 	const failures = [];
-	const answers = await Promise.allSettled(providers.map((provider) => fetchProviderImageModels(provider, { findApiKey, fetch, signal })));
 	answers.forEach((answer, index) => {
-		if (answer.status === "fulfilled") imageModels.push(...answer.value);
-		else failures.push({ provider: providers[index], reason: answer.reason?.cause?.code ?? answer.reason?.message ?? String(answer.reason) });
+		const provider = providers[index];
+		if (answer.status === "fulfilled") models.push(...answer.value.map(({ id, tasks, drawingLimits }) => ({ model: id, provider, tasks, drawingLimits })));
+		else failures.push({ provider, reason: answer.reason?.message ?? String(answer.reason) });
 	});
+	return { models, failures };
+}
+
+export async function fetchImageCatalog(routes, options) {
+	const { models, failures } = await fetchModelCatalog(routes, options);
+	const imageModels = models
+		.filter(canMakeOrEditImages)
+		.map(({ tasks, ...model }) => ({ ...model, canGenerate: hasTask({ tasks }, "textToImage"), canEdit: hasTask({ tasks }, "imageToImage") }));
 	return { imageModels, failures };
 }
 

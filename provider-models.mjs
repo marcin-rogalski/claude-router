@@ -1,30 +1,21 @@
-import { canEditImages, canGenerateImages, isImageModel } from "./runtime/image-models.mjs";
-import { findDrawingLimits } from "./runtime/image-size.mjs";
+import { canChat, canMakeOrEditImages, hasTask } from "./runtime/model-tasks.mjs";
+import { ModelListError, fetchReportedModels } from "./runtime/reported-models.mjs";
 
 const requestTimeoutMs = 5000;
-const nonChatEngineTypes = new Set(["audio_stt", "audio_tts", "embedding", "reranker", "image"]);
+const nonChatEngineTypes = new Set(["audio_stt", "audio_tts", "embedding", "audio_sts", "reranker", "decision", "image"]);
 
 function trimBaseUrl(provider) {
 	return provider.baseUrl.replace(/\/$/, "");
 }
 
-async function fetchReportedModels(provider, { apiKey, fetch, translate }) {
-	const url = `${trimBaseUrl(provider)}/v1/models`;
-	let response;
+async function fetchModels(provider, { apiKey, fetch, translate, chosenModelTasks }) {
 	try {
-		response = await fetch(url, {
-			headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-			signal: AbortSignal.timeout(requestTimeoutMs),
-		});
+		const models = await fetchReportedModels(provider, { apiKey, fetch, chosenModelTasks });
+		return models.sort((left, right) => left.id.localeCompare(right.id));
 	} catch (error) {
-		throw new Error(translate("catalog.noAnswer", { provider: provider.name, address: provider.baseUrl, reason: error.cause?.code ?? error.message }));
+		if (!(error instanceof ModelListError)) throw error;
+		throw new Error(translate(`catalog.${error.code}`, { provider: provider.name, address: provider.baseUrl, ...error.params }));
 	}
-	if (!response.ok) throw new Error(translate("catalog.badStatus", { provider: provider.name, status: response.status, url }));
-	const body = await response.json();
-	if (!Array.isArray(body?.data)) throw new Error(translate("catalog.noList", { provider: provider.name }));
-	return body.data
-		.filter((model) => typeof model?.id === "string" && model.id.length > 0)
-		.sort((left, right) => left.id.localeCompare(right.id));
 }
 
 function isOmlxHelper(model) {
@@ -42,7 +33,7 @@ function describeOmlxModel(model) {
 	return details;
 }
 
-// Only the oMLX admin API tells helper, draft, speech and embedding models from chat models, and gives size and load state.
+// Only the oMLX admin API tells helper and draft models from chat models, and gives size and load state.
 async function fetchOmlxModelDetails(provider, { apiKey, fetch, translate }) {
 	const login = await fetch(`${trimBaseUrl(provider)}/admin/api/login`, {
 		method: "POST",
@@ -64,7 +55,7 @@ async function fetchOmlxModelDetails(provider, { apiKey, fetch, translate }) {
 	};
 }
 
-async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
+async function filterOmlxChatModels(provider, { chatModels, apiKey, fetch, translate }) {
 	if (!apiKey) throw new Error(translate("catalog.omlxNoKey", { provider: provider.name }));
 	let details;
 	try {
@@ -72,31 +63,24 @@ async function fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) {
 	} catch (error) {
 		throw new Error(translate("catalog.omlxFilterFailed", { provider: provider.name, reason: error.cause?.code ?? error.message }));
 	}
-	return ids
-		.filter((id) => details.detailsById.has(id) && !details.helperIds.has(id))
-		.map((id) => ({ id, ...details.detailsById.get(id) }));
+	return chatModels.filter(({ id }) => details.detailsById.has(id) && !details.helperIds.has(id)).map(({ id }) => ({ id, tasks: ["chat"], ...details.detailsById.get(id) }));
 }
 
+const canMakeMedia = (model) => canMakeOrEditImages(model) || hasTask(model, "textToSpeech") || hasTask(model, "speechToText");
+
 /**
- * What one provider can do: the models that chat, and the models that make images and cannot chat.
- * `chatModelsError` says why the chat models are missing while the image models are there.
+ * The models of one provider with what each can do, by name. `chatModelsError` says why the chat models are missing
+ * while the models for images and audio are there.
  */
-export async function fetchProviderCatalog(provider, { apiKey, fetch, translate }) {
-	const reportedModels = await fetchReportedModels(provider, { apiKey, fetch, translate });
-	const ids = reportedModels.filter((model) => !isImageModel(model)).map((model) => model.id);
-	const imageModels = reportedModels
-		.map((model) => {
-			const drawingLimits = findDrawingLimits(model.image_limits);
-			return { id: model.id, canGenerate: canGenerateImages(model), canEdit: canEditImages(model), ...(drawingLimits && { drawingLimits }) };
-		})
-		.filter(({ canGenerate, canEdit }) => canGenerate || canEdit);
-	const canGenerate = imageModels.length > 0;
-	let models;
+export async function fetchProviderCatalog(provider, { apiKey, fetch, translate, chosenModelTasks = [] }) {
+	const models = await fetchModels(provider, { apiKey, fetch, translate, chosenModelTasks });
+	if (provider.kind !== "omlx") return { models };
+	const otherModels = models.filter((model) => !canChat(model));
 	try {
-		models = provider.kind === "omlx" ? await fetchOmlxModels(provider, { ids, apiKey, fetch, translate }) : ids.map((id) => ({ id }));
+		const chatModels = await filterOmlxChatModels(provider, { chatModels: models.filter(canChat), apiKey, fetch, translate });
+		return { models: [...chatModels, ...otherModels] };
 	} catch (error) {
-		if (!canGenerate) throw error;
-		return { capabilities: { canChat: false, canGenerateImages: true }, models: [], imageModels, chatModelsError: error.message };
+		if (!otherModels.some(canMakeMedia)) throw error;
+		return { models: otherModels, chatModelsError: error.message };
 	}
-	return { capabilities: { canChat: models.length > 0, canGenerateImages: canGenerate }, models, imageModels };
 }

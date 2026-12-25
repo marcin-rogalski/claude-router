@@ -1,5 +1,6 @@
 import type { DrawingLimits } from "../runtime/image-size.mjs";
-import type { CatalogImageModel, ImageModelRef, ProviderCatalog, RouterConfig } from "./protocol.ts";
+import { canMakeOrEditImages, hasTask } from "../runtime/model-tasks.mjs";
+import type { CatalogModel, ImageModelRef, ProviderCatalog, RouterConfig } from "./protocol.ts";
 
 export type ImageModelChoice =
 	| { status: "loading" }
@@ -14,9 +15,9 @@ type ImageTask = { isEdit: boolean };
 export const isSameImageModel = (left: Partial<ImageModelRef> | undefined, right: Partial<ImageModelRef> | undefined) =>
 	left?.providerId === right?.providerId && left?.model === right?.model;
 
-function findOfferedModel(catalogs: ProviderCatalog[] | null, { providerId, model }: Partial<ImageModelRef>): CatalogImageModel | undefined {
+function findOfferedModel(catalogs: ProviderCatalog[] | null, { providerId, model }: Partial<ImageModelRef>): CatalogModel | undefined {
 	const catalog = catalogs?.find((candidate) => candidate.providerId === providerId);
-	return catalog?.isReachable ? catalog.imageModels.find(({ id }) => id === model) : undefined;
+	return catalog?.models.find((candidate) => candidate.id === model && canMakeOrEditImages(candidate));
 }
 
 export const findDrawingLimitsOfModel = (catalogs: ProviderCatalog[] | null, imageModel: Partial<ImageModelRef>): DrawingLimits | undefined => findOfferedModel(catalogs, imageModel)?.drawingLimits;
@@ -25,7 +26,7 @@ export const findDrawingLimitsOfModel = (catalogs: ProviderCatalog[] | null, ima
 export function listChoosableImageModels(config: RouterConfig, catalogs: ProviderCatalog[] | null, { isEdit }: ImageTask): ImageModelRef[] {
 	return config.imageSettings.pinnedModels.filter((pinned) => {
 		const offered = findOfferedModel(catalogs, pinned);
-		return isEdit ? offered?.canEdit === true : offered?.canGenerate !== false;
+		return offered === undefined ? !isEdit : hasTask(offered, isEdit ? "imageToImage" : "textToImage");
 	});
 }
 
@@ -40,7 +41,7 @@ export function findImageModelChoice(config: RouterConfig | null, catalogs: Prov
 	if (!catalogs) return { status: "loading" };
 	const canDoTask = (imageModel: ImageModelRef) => {
 		const offered = findOfferedModel(catalogs, imageModel);
-		return offered === undefined || (isEdit ? offered.canEdit : offered.canGenerate);
+		return offered === undefined || hasTask(offered, isEdit ? "imageToImage" : "textToImage");
 	};
 	const inOrder = [chosen, defaultModel, ...pinnedModels].flatMap((wanted) => pinnedModels.find((pinned) => isSameImageModel(pinned, wanted)) ?? []);
 	const imageModel = inOrder.find(canDoTask);

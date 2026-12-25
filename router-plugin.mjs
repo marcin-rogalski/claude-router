@@ -32,6 +32,7 @@ export function getRouterPaths(homeDir) {
 		logPath: join(homeDir, "Library", "Logs", "claude-router.log"),
 		providerRoutesPath: join(runtimeDir, "provider-routes.json"),
 		imageSettingsPath: join(runtimeDir, "image-settings.json"),
+		studioSettingsPath: join(runtimeDir, "studio-settings.json"),
 		localePath: join(runtimeDir, "locale.txt"),
 		claudeSettingsPath: join(homeDir, ".claude", "settings.json"),
 	};

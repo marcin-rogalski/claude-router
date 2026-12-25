@@ -1,0 +1,43 @@
+import { modelTasks } from "./model-tasks.mjs";
+import { ProviderError } from "./provider-error.mjs";
+
+/**
+ * What the owner chose for the Studio, apart from the image settings. It has a file of its own, because a version
+ * that does not know a field drops it from the other files.
+ * @typedef {{ chosenModelTasks: import("./model-tasks.mjs").ChosenModelTasks[] }} StudioSettings
+ */
+
+/** @returns {StudioSettings} */
+export function createDefaultStudioSettings() {
+	return { chosenModelTasks: [] };
+}
+
+const isSameModel = (left, right) => left.providerId === right.providerId && left.model === right.model;
+
+const areModelTasks = (tasks) => Array.isArray(tasks) && tasks.length > 0 && tasks.every((task) => modelTasks.includes(task));
+
+function listValidModelTasks(saved, providers) {
+	const valid = [];
+	for (const { providerId, model, tasks } of Array.isArray(saved) ? saved.filter(Boolean) : []) {
+		const isKnown = typeof model === "string" && model !== "" && providers.some((provider) => provider.id === providerId);
+		if (!isKnown || !areModelTasks(tasks) || valid.some((chosen) => isSameModel(chosen, { providerId, model }))) continue;
+		valid.push({ providerId, model, tasks: [...new Set(tasks)] });
+	}
+	return valid;
+}
+
+/** @returns {StudioSettings} */
+export function findValidStudioSettings(saved, providers) {
+	return { chosenModelTasks: listValidModelTasks(saved?.chosenModelTasks, providers) };
+}
+
+/** Without `tasks` the model goes back to being unknown. */
+export function setModelTasks(settings, { providerId, model, tasks }) {
+	if (tasks !== undefined && !areModelTasks(tasks)) throw new ProviderError("invalidModelTasks", { model });
+	const others = settings.chosenModelTasks.filter((chosen) => !isSameModel(chosen, { providerId, model }));
+	return { ...settings, chosenModelTasks: tasks === undefined ? others : [...others, { providerId, model, tasks }] };
+}
+
+export function removeProviderStudioSettings(settings, providerId) {
+	return { ...settings, chosenModelTasks: settings.chosenModelTasks.filter((chosen) => chosen.providerId !== providerId) };
+}

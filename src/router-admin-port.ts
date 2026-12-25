@@ -1,3 +1,4 @@
+import type { ModelTask } from "../runtime/model-tasks.mjs";
 import type {
 	ChosenPhotos,
 	HaikuRoute,
@@ -25,6 +26,8 @@ export type RouterAdminPort = {
 	unpinModel(model: string): Promise<RouterConfig>;
 	/** An empty name gives the model its default name back. */
 	renameModel(providerId: string, model: string, name: string): Promise<RouterConfig>;
+	/** Without `tasks` the model counts as a chat model again. */
+	setModelTasks(providerId: string, model: string, tasks: ModelTask[] | undefined): Promise<RouterConfig>;
 	checkProvider(provider: ProviderCheck): Promise<{ modelCount: number }>;
 	addProvider(provider: NewProvider): Promise<RouterConfig>;
 	updateProvider(provider: UpdatedProvider): Promise<RouterConfig>;

@@ -211,7 +211,7 @@ test("the model list names each provider's models, the pinned ones and the haiku
 		const list = await worker.request("models.list");
 		assert.deepEqual(list.providers.map((provider) => [provider.id, provider.isDefault, provider.apiKeySource]), [["omlx", true, "omlx"]]);
 		assert.deepEqual(list.catalogs[0].models, [
-			{ id: "Qwen4-35B-A3B-oQ6e-mtp" },
+			{ id: "Qwen4-35B-A3B-oQ6e-mtp", tasks: ["chat"] },
 		]);
 		assert.deepEqual(list.pinnedModels.map((pinned) => [pinned.model, pinned.providerName]), [["Muse-Glimmer", "oMLX"]]);
 		assert.equal(list.haikuRoute, null);
@@ -437,7 +437,7 @@ test("the check of a saved provider uses its own kind, so another kind does not 
 	await runWithRouterPlugin(homeDir, { fetch }, async ({ worker }) => {
 		await worker.request("providers.add", { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" });
 		await worker.request("providers.check", { providerId: "ollama", kind: "omlx", baseUrl: "http://192.0.2.10:1", apiKey: "" });
-		assert.deepEqual(authorizations, [undefined]);
+		assert.deepEqual([...new Set(authorizations)], [undefined]);
 	});
 });
 

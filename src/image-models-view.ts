@@ -1,5 +1,6 @@
 import type { Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
+import { canMakeOrEditImages, hasTask } from "../runtime/model-tasks.mjs";
 import { getModelName } from "../model-names.mjs";
 import { formatModelCount } from "./format.ts";
 import { isSameImageModel } from "./image-model-choice.ts";
@@ -23,7 +24,7 @@ type PinnedImageModel = RouterConfig["imageSettings"]["pinnedModels"][number];
 export function createImageModelsSection(state: PanelState, config: RouterConfig, actions: ImageModelsViewActions, sections: SectionMemory, { translate }: Translator): HTMLElement {
 	const { catalogs } = state;
 	const { pinnedModels, defaultModel } = config.imageSettings;
-	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id, canEdit, canGenerate }) => ({ providerId: catalog.providerId, model: id, canEdit, canGenerate })) : []));
+	const offeredModels = (catalogs ?? []).flatMap((catalog) => catalog.models.filter(canMakeOrEditImages).map((model) => ({ providerId: catalog.providerId, model: model.id, canEdit: hasTask(model, "imageToImage"), canGenerate: hasTask(model, "textToImage") })));
 
 	function describeProblem(imageModel: ImageModelRef, providerName: string): string | undefined {
 		const catalog = catalogs?.find(({ providerId }) => providerId === imageModel.providerId);

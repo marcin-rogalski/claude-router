@@ -311,7 +311,7 @@ test("when only the list of chat models fails, images still work and each tab sa
 		await generate(page);
 		await page.getByText("Ziarno 41, 33 s").waitFor();
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów działają/ }).waitFor();
+		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów i dźwięku działają/ }).waitFor();
 		assert.equal(await page.getByText("0 modeli").count(), 0);
 		await page.getByRole("tab", { name: "Modele" }).click();
 		await page.getByRole("button", { name: /^oMLX\s*brak listy modeli czatu$/ }).waitFor();

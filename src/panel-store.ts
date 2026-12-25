@@ -1,4 +1,5 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
+import type { ModelTask } from "../runtime/model-tasks.mjs";
 import { getErrorMessage } from "./format.ts";
 import type { HaikuRoute, ImageModelRef, NamedImageSize, NewPinnedImageModel, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
@@ -109,6 +110,10 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 			changeConfig(getModelRowKey(model), translate("store.unpinFailed", { model }), claudeSettingsHint, () => admin.unpinModel(model)),
 		async renameModel(providerId: string, model: string, name: string) {
 			change({ config: await admin.renameModel(providerId, model, name) });
+		},
+		async setModelTasks(providerId: string, model: string, tasks: ModelTask[] | undefined) {
+			change({ config: await admin.setModelTasks(providerId, model, tasks) });
+			void refresh();
 		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),

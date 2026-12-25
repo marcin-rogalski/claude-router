@@ -30,6 +30,7 @@ const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
 const providerRoutesPath = join(runtimeDir, providerRoutesFileName);
 const imageSettingsPath = join(runtimeDir, "image-settings.json");
+const studioSettingsPath = join(runtimeDir, "studio-settings.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
 	"connection",
@@ -40,12 +41,12 @@ const hopByHopHeaders = new Set([
 	"host",
 ]);
 
-// Damaged image settings cost the images their defaults, never the chat its routes.
-function findSavedImageSettings() {
+// Damaged settings cost the images and the Studio their defaults, never the chat its routes.
+function findSavedSettings(path) {
 	try {
-		return parseJsonFile(readFileSync(imageSettingsPath, "utf8"), imageSettingsPath);
+		return parseJsonFile(readFileSync(path, "utf8"), path);
 	} catch (error) {
-		if (error.code !== "ENOENT") console.error(`cannot read ${imageSettingsPath}: ${error.message}`);
+		if (error.code !== "ENOENT") console.error(`cannot read ${path}: ${error.message}`);
 		return undefined;
 	}
 }
@@ -59,7 +60,7 @@ function getProviderRoutes() {
 		if (error.code === "ENOENT") return createDefaultProviderRoutes(homedir());
 		throw error;
 	}
-	return parseProviderRoutes(text, findSavedImageSettings());
+	return parseProviderRoutes(text, findSavedSettings(imageSettingsPath), findSavedSettings(studioSettingsPath));
 }
 
 function findTarget(model, providerId) {

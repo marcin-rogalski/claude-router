@@ -4,6 +4,7 @@ import { createDefaultImageSettings, findImageDefaults, findValidImageSettings, 
 import { parseJsonFile } from "./json-file.mjs";
 import { isLoopbackBaseUrl, isRemoteAddress } from "./provider-address.mjs";
 import { ProviderError } from "./provider-error.mjs";
+import { createDefaultStudioSettings, findValidStudioSettings, removeProviderStudioSettings } from "./studio-settings.mjs";
 
 export const providerRoutesFileName = "provider-routes.json";
 
@@ -28,7 +29,7 @@ export function getOmlxSettingsPath(homeDir) {
 export function createDefaultProviderRoutes(homeDir) {
 	const omlx = getProviderKind("omlx");
 	const providers = existsSync(getOmlxSettingsPath(homeDir)) ? [{ id: "omlx", name: omlx.name, kind: "omlx", baseUrl: omlx.baseUrl }] : [];
-	return { providers, defaultProviderId: providers[0]?.id, providerIdsByModel: {}, imageSettings: createDefaultImageSettings() };
+	return { providers, defaultProviderId: providers[0]?.id, providerIdsByModel: {}, imageSettings: createDefaultImageSettings(), studioSettings: createDefaultStudioSettings() };
 }
 
 // No request ever used a login in the address, and the address is shown in the panel and in /health.
@@ -64,8 +65,8 @@ function findValidHaikuRoute(haikuRoute, providers) {
 	return { providerId: haikuRoute.providerId, model: haikuRoute.model };
 }
 
-/** `savedImageSettings` is the parsed content of the image settings file, undefined before the first save. */
-export function parseProviderRoutes(text, savedImageSettings) {
+/** The saved settings are the parsed content of their own files, undefined before the first save. */
+export function parseProviderRoutes(text, savedImageSettings, savedStudioSettings) {
 	const parsed = parseJsonFile(text, providerRoutesFileName);
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new ProviderError("damagedFile", { path: providerRoutesFileName });
 	const providers = Array.isArray(parsed.providers) ? parsed.providers.map(findValidProvider).filter(Boolean) : [];
@@ -76,6 +77,7 @@ export function parseProviderRoutes(text, savedImageSettings) {
 		defaultProviderId: providers.some((provider) => provider.id === defaultProviderId) ? defaultProviderId : undefined,
 		providerIdsByModel: { ...parsed.providerIdsByModel },
 		imageSettings: findValidImageSettings({ saved: savedImageSettings, imageDefaults: parsed.imageDefaults }, providers),
+		studioSettings: findValidStudioSettings(savedStudioSettings, providers),
 	};
 	const haikuRoute = findValidHaikuRoute(parsed.haikuRoute, providers);
 	return { ...routes, ...(haikuRoute && { haikuRoute }) };
@@ -83,12 +85,16 @@ export function parseProviderRoutes(text, savedImageSettings) {
 
 const serialise = (value) => `${JSON.stringify(value, null, "\t")}\n`;
 
-export function serialiseProviderRoutes({ imageSettings, ...routes }) {
+export function serialiseProviderRoutes({ imageSettings, studioSettings: _studioSettings, ...routes }) {
 	return serialise({ ...routes, imageDefaults: findImageDefaults(imageSettings) });
 }
 
 export function serialiseImageSettings(imageSettings) {
 	return serialise(imageSettings);
+}
+
+export function serialiseStudioSettings(studioSettings) {
+	return serialise(studioSettings);
 }
 
 export function isClaudeModel(model) {
@@ -232,6 +238,7 @@ export function removeProvider(routes, providerId) {
 		providers: routes.providers.filter((provider) => provider.id !== providerId),
 		providerIdsByModel,
 		imageSettings: unpinProviderImageModels(routes.imageSettings, providerId),
+		studioSettings: removeProviderStudioSettings(routes.studioSettings, providerId),
 	};
 	return routes.haikuRoute?.providerId === providerId ? setHaikuRoute(remaining, undefined) : remaining;
 }
