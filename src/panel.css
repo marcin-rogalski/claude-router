@@ -115,7 +115,7 @@ body {
 	scroll-margin-top: var(--ds-space-3);
 }
 
-.router-images [hidden] {
+.router-panel [hidden] {
 	display: none;
 }
 
@@ -171,7 +171,7 @@ body {
 	margin-top: 0;
 }
 
-.router-field-pair + .ds-field,
+.router-field-pair ~ .ds-field,
 .ds-dialog__form > .ds-title + :is(.ds-field, .router-image-dialog__picture) {
 	margin-top: var(--ds-space-3);
 }
@@ -331,7 +331,7 @@ body {
 
 .router-image-dialog__facts {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-columns: fit-content(38%) minmax(0, 1fr);
 	gap: var(--ds-space-1) var(--ds-space-3);
 	margin: var(--ds-space-3) 0 0;
 }
@@ -463,4 +463,133 @@ body {
 	overflow: hidden;
 	clip-path: inset(50%);
 	white-space: nowrap;
+}
+
+/* The tabs of the Studio stand below those of the panel, so an underline tells the two levels apart. */
+.router-studio-tabs {
+	gap: var(--ds-space-4);
+	padding: 0;
+	margin-bottom: var(--ds-space-3);
+	border-bottom: var(--ds-border-width) solid var(--ds-color-divider);
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+
+.router-studio-tabs > .ds-tab {
+	flex: none;
+	padding: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+
+.router-studio-tabs > .ds-tab:hover:not(:disabled) {
+	background: none;
+}
+
+.router-studio-tabs > .ds-tab[aria-selected='true'] {
+	border-bottom-color: currentColor;
+	background: none;
+	box-shadow: none;
+	color: var(--ds-color-foreground);
+}
+
+.router-media > * + *:not([hidden]) {
+	margin-top: var(--ds-space-3);
+}
+
+.router-recording__chosen {
+	display: flex;
+	align-items: center;
+	gap: var(--ds-space-2);
+}
+
+.router-recording__name {
+	flex: 1;
+	min-width: 0;
+}
+
+.router-recording__status:empty {
+	display: none;
+}
+
+/* Drawings leave their background out, and most are drawn for a light page. */
+.router-drawing,
+.router-image-dialog__picture > .router-drawing {
+	display: block;
+	width: 100%;
+	max-height: min(45vh, 280px);
+	padding: var(--ds-space-2);
+	border-radius: var(--ds-radius-md);
+	background: #fff;
+	object-fit: contain;
+	box-sizing: border-box;
+}
+
+.router-player {
+	display: block;
+	width: 100%;
+}
+
+.router-transcript {
+	width: 100%;
+	max-height: 14lh;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	user-select: text;
+}
+
+.router-transcript:focus-visible {
+	outline: var(--ds-focus-ring-width) solid var(--ds-color-focus-ring);
+	outline-offset: var(--ds-focus-ring-offset);
+}
+
+.router-file-rows {
+	display: grid;
+	padding: var(--ds-space-2);
+}
+
+.router-file-row {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	padding: var(--ds-space-2);
+	border: 0;
+	border-radius: var(--ds-radius-md);
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.router-file-row:hover {
+	background: var(--ds-color-hover);
+}
+
+.router-file-row[aria-pressed='true'] {
+	box-shadow: 0 0 0 2px var(--ds-color-info);
+}
+
+.router-file-row:focus-visible {
+	outline: var(--ds-focus-ring-width) solid var(--ds-color-focus-ring);
+	outline-offset: var(--ds-focus-ring-offset);
+}
+
+.router-media .router-thumbnail {
+	background: #fff;
+}
+
+.router-media .router-thumbnail > img {
+	padding: var(--ds-space-1);
+	object-fit: contain;
+	box-sizing: border-box;
+}
+
+.router-media .router-image-progress {
+	aspect-ratio: auto;
+	padding: var(--ds-space-4) var(--ds-space-3);
 }

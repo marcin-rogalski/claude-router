@@ -1,18 +1,27 @@
+import type { MediaKindId } from "../runtime/media-kinds.mjs";
+import type { ModelTask } from "../runtime/model-tasks.mjs";
 import type {
 	ChosenPhotos,
+	FilePageRequest,
 	HaikuRoute,
 	ImageJob,
 	ImageModelRef,
 	ImagePage,
-	ImagePageRequest,
 	ImagePreview,
 	ImageRequest,
 	ImageThumbnail,
+	MediaJob,
+	MediaPage,
+	MediaPageRequest,
+	MediaPreview,
+	MediaRequest,
+	ModelRef,
 	NamedImageSize,
 	NewPinnedImageModel,
 	NewProvider,
 	Photo,
 	ProviderCheck,
+	Recording,
 	RouterConfig,
 	RouterState,
 	UpdatedProvider,
@@ -25,6 +34,8 @@ export type RouterAdminPort = {
 	unpinModel(model: string): Promise<RouterConfig>;
 	/** An empty name gives the model its default name back. */
 	renameModel(providerId: string, model: string, name: string): Promise<RouterConfig>;
+	/** Without `tasks` the model counts as a chat model again. */
+	setModelTasks(providerId: string, model: string, tasks: ModelTask[] | undefined): Promise<RouterConfig>;
 	checkProvider(provider: ProviderCheck): Promise<{ modelCount: number }>;
 	addProvider(provider: NewProvider): Promise<RouterConfig>;
 	updateProvider(provider: UpdatedProvider): Promise<RouterConfig>;
@@ -51,7 +62,7 @@ export type RouterAdminPort = {
 	choosePhotos(): Promise<ChosenPhotos>;
 	/** Leaves out a file that is gone, is no image, or that the owner never chose. */
 	listPhotos(paths: string[]): Promise<Photo[]>;
-	listImages(request: ImagePageRequest): Promise<ImagePage>;
+	listImages(request: FilePageRequest): Promise<ImagePage>;
 	/** May answer for fewer paths than asked, so that the answer stays small. Ask again for the rest. */
 	listImageThumbnails(paths: string[]): Promise<ImageThumbnail[]>;
 	/** Answers null when the file is gone. */
@@ -60,4 +71,22 @@ export type RouterAdminPort = {
 	copyImagePath(path: string): Promise<void>;
 	/** Answers with the paths of the files that could not be moved. */
 	moveImagesToTrash(paths: string[]): Promise<{ remainingPaths: string[] }>;
+	/** The model agents get for this kind when they name none. */
+	setDefaultMediaModel(kindId: MediaKindId, model: ModelRef): Promise<RouterConfig>;
+	getMediaJob(kindId: MediaKindId): Promise<MediaJob>;
+	/** Rejects while another job of this kind runs. The job goes on when the panel closes. */
+	startMediaJob(kindId: MediaKindId, request: MediaRequest): Promise<MediaJob>;
+	cancelMediaJob(kindId: MediaKindId): Promise<MediaJob>;
+	/** Lets the owner choose a recording on this computer. Answers null when they cancel. */
+	chooseRecording(): Promise<Recording | null>;
+	/** Empty when the provider names no voices. */
+	listVoices(model: ModelRef): Promise<string[]>;
+	listMedia(request: MediaPageRequest): Promise<MediaPage>;
+	/** Answers null when the file is gone. */
+	findMediaPreview(path: string): Promise<MediaPreview | null>;
+	showMediaInFinder(path: string): Promise<void>;
+	copyMediaPath(path: string): Promise<void>;
+	copyTranscript(path: string): Promise<void>;
+	/** Answers with the paths of the files that could not be moved. */
+	moveMediaToTrash(paths: string[]): Promise<{ remainingPaths: string[] }>;
 };

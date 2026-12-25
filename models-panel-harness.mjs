@@ -15,8 +15,14 @@ import { getRouterPaths } from "./router-plugin.mjs";
 import { getImagesDir } from "./runtime/image-files.mjs";
 import { saveImageDetails } from "./runtime/image-details.mjs";
 import { createImageJob } from "./runtime/image-job.mjs";
+import { recordMediaDetails } from "./runtime/media-details.mjs";
+import { getLibraryDir } from "./runtime/media-generation.mjs";
+import { createMediaJob } from "./runtime/media-job.mjs";
+import { mediaKinds, mediaLibraries } from "./runtime/media-kinds.mjs";
+import { createMediaQueue } from "./runtime/media-queue.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
+import { registerStudioPanelHandlers } from "./studio-panel-handlers.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
 
 // Orca's test loader allows only "orca" and relative imports, so the browser driver, which is a dev tool and never ships, loads through require.
@@ -90,8 +96,16 @@ async function answerImageJob(imageJob, { method, body }) {
 	return Response.json(imageJob.start(JSON.parse(body)), { status: 202 });
 }
 
+async function answerMediaJob(job, { method, body }) {
+	if (method === "DELETE") return Response.json(await job.cancel());
+	if (method === "GET") return Response.json(job.getState());
+	if (job.isRunning()) return Response.json({ error: "busy" }, { status: 409 });
+	const { audioFile, ...input } = JSON.parse(body);
+	return Response.json(job.start({ ...input, ...(audioFile && { sourcePath: audioFile.path }) }, { ...input, audioFile }), { status: 202 });
+}
+
 /** A fetch that answers from fixtures and refuses every address the test did not name, so no test reaches the network. */
-function createFixtureFetch(scenario, fetched, imageJob) {
+function createFixtureFetch(scenario, fetched, imageJob, mediaJobs) {
 	return async (url, options = {}) => {
 		const { origin, pathname } = new URL(url);
 		fetched.push({ url: String(url), authorization: options.headers?.authorization });
@@ -99,21 +113,27 @@ function createFixtureFetch(scenario, fetched, imageJob) {
 			if (!scenario.isRouterUp) throw connectionRefused();
 			return answerImageJob(imageJob, options);
 		}
+		if (origin === "http://127.0.0.1:8098" && pathname.startsWith("/studio/jobs/")) {
+			if (!scenario.isRouterUp) throw connectionRefused();
+			return answerMediaJob(mediaJobs[basename(pathname)], options);
+		}
 		if (origin === "http://127.0.0.1:8099") {
 			if (!scenario.isOmlxUp) throw connectionRefused();
-			if (pathname === "/v1/models") return Response.json({ data: [...getOmlxModels(scenario).map(({ id }) => ({ id })), ...listImageModels(scenario)] });
+			if (pathname === "/v1/audio/voices") return Response.json({ voices: scenario.voices });
+			if (pathname === "/v1/models") return Response.json({ data: [...getOmlxModels(scenario).map(({ id, engine_type: engineType }) => ({ id, model_type: engineType === "batched" ? "llm" : engineType })), ...listImageModels(scenario)] });
 			if (pathname.startsWith("/admin/") && !scenario.isOmlxAdminUp) return new Response("", { status: 500 });
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
 			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: getOmlxModels(scenario) });
 		}
-		if (origin === "http://127.0.0.1:11434" && pathname === "/v1/models") {
+		if (origin === "http://127.0.0.1:11434" && pathname === "/api/tags") {
 			if (!scenario.isOllamaUp) throw connectionRefused();
-			return Response.json({ data: [{ id: "gemma4:31b" }, { id: "qwen3-coder:30b" }] });
+			return Response.json({ models: scenario.ollamaModels });
 		}
+		if (origin === "http://192.0.2.10:11434" && pathname.startsWith("/api/")) return new Response("", { status: 404 });
 		if (origin === "http://192.0.2.10:11434" && pathname === "/v1/models") {
 			return Response.json({ data: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, ...scenario.remoteImageModels] });
 		}
-		if (origin === "http://127.0.0.1:1234" && pathname === "/v1/models") throw connectionRefused();
+		if (origin === "http://127.0.0.1:1234") throw connectionRefused();
 		throw new Error(`the test has no answer for ${url}`);
 	};
 }
@@ -132,12 +152,22 @@ async function createHome(scenario) {
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
 	if (scenario.imageSettings) routes = { ...routes, imageSettings: { ...routes.imageSettings, ...scenario.imageSettings } };
+	if (scenario.studioSettings) routes = { ...routes, studioSettings: { ...routes.studioSettings, ...scenario.studioSettings } };
 	saveProviderRoutes(paths, routes);
 	for (const [name, { bytes, savedAt, details }] of Object.entries(scenario.imageFiles)) {
 		mkdirSync(getImagesDir(homeDir), { recursive: true });
 		writeFileSync(join(getImagesDir(homeDir), name), bytes);
 		if (details) await saveImageDetails(join(getImagesDir(homeDir), name), details);
 		utimesSync(join(getImagesDir(homeDir), name), savedAt, savedAt);
+	}
+	for (const { id } of mediaLibraries) {
+		const folder = getLibraryDir(homeDir, id);
+		for (const [name, { bytes, savedAt, details }] of Object.entries(scenario.mediaFiles[id] ?? {})) {
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, name), bytes);
+			if (details) await recordMediaDetails(join(folder, name), details);
+			utimesSync(join(folder, name), savedAt, savedAt);
+		}
 	}
 	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, modelName: calculateDefaultModelName(model), translate: createTranslator("pl").translate });
 	return { homeDir, paths };
@@ -157,10 +187,14 @@ export const defaultScenario = {
 	haikuModel: "Qwen4-35B-A3B-oQ6e-mtp",
 	modelNames: {},
 	omlxModelIds: undefined,
+	ollamaModels: [
+		{ name: "gemma4:31b", capabilities: ["completion", "tools"] },
+		{ name: "qwen3-coder:30b", capabilities: ["completion", "tools"] },
+	],
 	imageModelIds: [],
 	/** By model. A model that is not here only generates. */
 	imageModelTasks: {},
-	/** What the provider at 192.0.2.10 offers besides its chat models. */
+	/** What the provider at 192.0.2.10 offers besides its chat models. It has no list but /v1/models. */
 	remoteImageModels: [],
 	/** Paths the owner chooses in the window of macOS, or a promise of them while it is open. */
 	chosenPhotoPaths: [],
@@ -171,6 +205,18 @@ export const defaultScenario = {
 	imageFiles: {},
 	generateImage: async () => {
 		throw new Error("the test has no image");
+	},
+	/** What the window of macOS for a recording answers, like `chosenPhotoPaths`. */
+	chosenRecordingPaths: [],
+	/** The files of each media library by name, like `imageFiles`. */
+	mediaFiles: {},
+	/** Merged into the settings of a fresh install. */
+	studioSettings: undefined,
+	/** The voices every speech model of oMLX has. */
+	voices: [],
+	/** Makes the file of a job of the Studio and resolves to what the router answers about it. */
+	makeMedia: async () => {
+		throw new Error("the test makes no media");
 	},
 	/** Names of files the stubbed Trash refuses. */
 	lockedImageNames: [],
@@ -240,20 +286,30 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	const trashDir = join(homeDir, "trash");
 	const fetched = [];
 	const commands = [];
-	const imageJob = createImageJob({ generate: (request, { photos, signal }) => scenario.generateImage(request, { photos, signal, imagesDir: getImagesDir(homeDir) }) });
-	const fetch = createFixtureFetch(scenario, fetched, imageJob);
+	const queue = createMediaQueue();
+	const imageJob = createImageJob({
+		generate: (request, { photos, signal, onStart }) => queue.runInTurn(() => scenario.generateImage(request, { photos, signal, imagesDir: getImagesDir(homeDir) }), { signal, onStart }),
+	});
+	const createStudioJob = ({ id, libraryId }) =>
+		createMediaJob({
+			make: async (_request, { input, signal, onStart }) => ({ file: await queue.runInTurn(() => scenario.makeMedia(id, input, { signal, folder: getLibraryDir(homeDir, libraryId) }), { signal, onStart }) }),
+		});
+	const mediaJobs = Object.fromEntries(mediaKinds.map((kind) => [kind.id, createStudioJob(kind)]));
+	const libraryDirs = [getImagesDir(homeDir), ...mediaLibraries.map(({ id }) => getLibraryDir(homeDir, id))];
+	const isLibraryPath = (arg) => libraryDirs.some((folder) => arg.startsWith(folder));
+	const fetch = createFixtureFetch(scenario, fetched, imageJob, mediaJobs);
 	const runFile = (file, args, options) => {
 		const command = { file, args, options };
 		commands.push(command);
 		// Stands in for the macOS Trash: the files move to a folder of this test's own home.
-		if (file.endsWith("osascript") && command.args.some((arg) => arg.startsWith(getImagesDir(homeDir)))) {
+		if (file.endsWith("osascript") && command.args.some(isLibraryPath)) {
 			mkdirSync(trashDir, { recursive: true });
-			for (const path of command.args.filter((arg) => arg.startsWith(getImagesDir(homeDir)))) {
+			for (const path of command.args.filter(isLibraryPath)) {
 				if (existsSync(path) && !scenario.lockedImageNames.includes(basename(path))) renameSync(path, join(trashDir, basename(path)));
 			}
 		}
 		const isFileWindow = args.some((arg) => arg.includes("chooseFile"));
-		const answer = isFileWindow ? Promise.resolve(scenario.chosenPhotoPaths).then((chosenPaths) => ({ stdout: JSON.stringify(chosenPaths) })) : Promise.resolve();
+		const answer = isFileWindow ? Promise.resolve(args.includes("public.audio") ? scenario.chosenRecordingPaths : scenario.chosenPhotoPaths).then((chosenPaths) => ({ stdout: JSON.stringify(chosenPaths) })) : Promise.resolve();
 		return Object.assign(answer, { child: { stdin: { end: (text) => (command.input = text) } } });
 	};
 	const worker = await mountWorker({
@@ -262,6 +318,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 			const language = await startWorkerLanguage(orca, { systemLocale: scenario.workerLocale, onChange: () => {} });
 			registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs: () => 0, router, language });
 			registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate: language.translate });
+			registerStudioPanelHandlers(orca, { paths, homeDir, fetch, runFile, router, translate: language.translate });
 		},
 	});
 	const requests = [];
@@ -330,6 +387,9 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 		paths,
 		commands,
 		imageJob,
+		queue,
+		mediaJobs,
+		homeDir,
 		imagesDir: getImagesDir(homeDir),
 		trashDir,
 		namesOf: () => requests.map((request) => request.name),

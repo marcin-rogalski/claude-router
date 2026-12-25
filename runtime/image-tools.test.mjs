@@ -11,6 +11,8 @@ import { getImageSize } from "./image-files.mjs";
 import { listImageDetails } from "./image-details.mjs";
 import { en } from "./i18n/en.mjs";
 import { createImageTools } from "./image-tools.mjs";
+import { createMediaQueue } from "./media-queue.mjs";
+import { createDefaultStudioSettings } from "./studio-settings.mjs";
 import { findFreePort, startTestRouter } from "./router-harness.mjs";
 
 const anthropicCredential = "sk-ant-oat01-must-not-leave";
@@ -121,7 +123,7 @@ test("the handshake names the server and lists its tools", async () => {
 	assert.deepEqual([result.protocolVersion, result.serverInfo.name, result.capabilities], ["2025-06-18", "claude-router", { tools: {} }]);
 	assert.equal((await postMessage({ method: "notifications/initialized" })).status, 202);
 	const { tools } = (await (await postMessage({ id: 1, method: "tools/list" })).json()).result;
-	assert.deepEqual(tools.map((tool) => tool.name), ["generate_image", "edit_image", "list_image_models"]);
+	assert.deepEqual(tools.map((tool) => tool.name), ["generate_image", "edit_image", "list_image_models", "generate_speech", "transcribe_audio", "generate_vector", "list_media_models"]);
 	for (const { description } of tools.slice(0, 2).map((tool) => tool.inputSchema.properties.prompt)) {
 		assert.match(description, /in English/);
 		assert.match(description, /text .*visible in the image .*original language/i);
@@ -146,7 +148,7 @@ test("an image is saved at the given path and comes back with its details and a 
 
 test("without a path the image goes to the pictures folder, with a seed the agent can reuse", async () => {
 	const image = JSON.parse((await callTool("generate_image", { prompt: "Żółty kot, 2 koty!" })).content[0].text);
-	assert.match(image.path, /Pictures\/claude-router\/\d{4}-\d{2}-\d{2}-\d{6}-zołty-kot-2-koty\.png$/);
+	assert.match(image.path, /Pictures\/claude-router\/\d{4}-\d{2}-\d{2}-\d{6}-zolty-kot-2-koty\.png$/);
 	assert.ok(image.path.startsWith(router.homeDir));
 	assert.equal(getLastImageRequest().body.seed, image.seed);
 	assert.equal(getLastImageRequest().body.size, "1920x1088", "Full HD, on the grid the model draws on");
@@ -239,7 +241,7 @@ test("each refusal of the provider says what happened and hides its key", async 
 		return getToolError("generate_image", { prompt: "x" });
 	};
 	assert.match(await refuse(400, "sides must be 256 to 2048"), /oMLX refused the request: sides must be 256 to 2048/);
-	assert.match(await refuse(507, "Waited 300 s to load 'painter'"), /oMLX got no memory for the image model after \d+ s: Waited 300 s/);
+	assert.match(await refuse(507, "Waited 300 s to load 'painter'"), /oMLX got no memory for the model after \d+ s: Waited 300 s/);
 	assert.match(await refuse(500, `bad key ${omlxApiKey}`), /answered HTTP 500: bad key \*\*\*$/);
 	assert.match(await refuse(401, `bad key ${omlxApiKey}`), /refused the API key of this provider \(HTTP 401\)$/);
 });
@@ -489,8 +491,8 @@ test("a photo never goes to another provider in place of a pinned model that is 
 
 test("a photo that never opens holds up neither a cancelled edit nor the image after it", async (context) => {
 	provider.models = [createImageModel("painter", ["generation", "edit"])];
-	const routes = createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) });
-	const tools = createImageTools({ homeDir: outputDir, createOptions: () => ({ routes, homeDir: outputDir, findApiKey: () => undefined, fetch }) });
+	const routes = { ...createRoutes({ imageSettings: createPinnedSettings(toOmlxRef("painter")) }), studioSettings: createDefaultStudioSettings() };
+	const tools = createImageTools({ homeDir: outputDir, queue: createMediaQueue(), createOptions: () => ({ routes, homeDir: outputDir, findApiKey: () => undefined, fetch }) });
 	const call = (name, input, signal) => tools.find(({ definition }) => definition.name === name).call(input, { signal });
 	const { open } = fsPromises;
 	const photoPath = savePhoto("slow.png");

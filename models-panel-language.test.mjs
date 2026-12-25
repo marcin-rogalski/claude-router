@@ -52,7 +52,7 @@ test("the models tab reads in English, with English plurals and decimal marks", 
 		await rowOf(page, muse).waitFor();
 		assert.equal(await page.locator("html").getAttribute("lang"), "en");
 		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Pinned3 models", "Image models", "oMLX2 models", "Ollama1 model", "LM Studionot responding"]);
-		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Models", "Images", "Providers"]);
+		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Models", "Studio", "Providers"]);
 		assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
 		const subtitleOf = (title) => rowOf(page, title).locator(".ds-list-row__text .ds-meta").innerText();
 		assert.equal(await subtitleOf(qwen), "oMLX · 51 GB");
@@ -88,7 +88,7 @@ test("the images tab, its image settings and its failure read in English", async
 	};
 	const scenario = { locale: "en-US", imageModelIds: [imageModel], imageSettings: { pinnedModels: [{ providerId: "omlx", model: imageModel, steps: 12 }], defaultModel: { providerId: "omlx", model: imageModel } }, generateImage };
 	await runWithPanel(scenario, {}, async ({ page }) => {
-		await page.getByRole("tab", { name: "Images" }).click();
+		await page.getByRole("tab", { name: "Studio" }).click();
 		await page.getByText("No images yet.").waitFor();
 		await page.getByLabel("Seed").fill("x");
 		await assertPageHasNoPolish(page, "the images tab");
@@ -214,11 +214,11 @@ test("a panel without a provider says so in English", async () => {
 });
 
 for (const [locale, language, tabNames] of [
-	["pl", "pl", ["Modele", "Obrazy", "Providerzy"]],
-	["pl-PL", "pl", ["Modele", "Obrazy", "Providerzy"]],
-	["en-GB", "en", ["Models", "Images", "Providers"]],
-	["de-DE", "en", ["Models", "Images", "Providers"]],
-	["ja", "en", ["Models", "Images", "Providers"]],
+	["pl", "pl", ["Modele", "Studio", "Providerzy"]],
+	["pl-PL", "pl", ["Modele", "Studio", "Providerzy"]],
+	["en-GB", "en", ["Models", "Studio", "Providers"]],
+	["de-DE", "en", ["Models", "Studio", "Providers"]],
+	["ja", "en", ["Models", "Studio", "Providers"]],
 ]) {
 	test(`Orca's language ${locale} gives the ${language === "pl" ? "Polish" : "English"} panel`, async () => {
 		await runWithPanel({ locale }, {}, async ({ page }) => {

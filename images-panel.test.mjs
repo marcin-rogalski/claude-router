@@ -52,7 +52,7 @@ async function pressEnterTwice(page, name) {
 }
 
 async function openImagesTab(page) {
-	await page.getByRole("tab", { name: "Obrazy" }).click();
+	await page.getByRole("tab", { name: "Studio" }).click();
 	await page.locator(".router-images").waitFor();
 }
 
@@ -70,7 +70,7 @@ const runOnImagesTab = (overrides, options, body) =>
 test("an image shows its seed and time, joins the library, and is asked for with the form's values", async () => {
 	const { requests, generateImage } = createGenerator();
 	await runOnImagesTab({ generateImage, imageFiles: { [foxFile]: { bytes: pixel, savedAt: new Date(2026, 0, 2) } } }, {}, async ({ page }) => {
-		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Modele", "Obrazy", "Providerzy"]);
+		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Modele", "Studio", "Providerzy", "Obrazy", "Wektory", "Dźwięk"]);
 		await thumbnailOf(page, "rudy lis").waitFor();
 		assert.equal(await modelOf(page).locator("option:checked").textContent(), "Tiny Painter 1.0", "the friendly name, without the quantisation");
 		await seedOf(page).fill("7");
@@ -141,6 +141,18 @@ test("a running image counts seconds and says it survives closing the panel, and
 	}
 });
 
+test("an image behind another job of the router says that it waits, and starts when that one ends", async () => {
+	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, queue }) => {
+		let endOtherJob;
+		queue.runInTurn(() => new Promise((resolve) => (endOtherJob = resolve)), { signal: new AbortController().signal });
+		await generate(page);
+		await page.getByText(/^Czeka na swoją kolej, \d+ s$/).waitFor();
+		await page.getByText("a teraz trwa inne zadanie").waitFor();
+		endOtherJob();
+		await page.getByText(/^Generuję obraz, \d+ s$/).waitFor();
+	});
+});
+
 test("Cancel stops the job in the router and says that oMLX may still keep the GPU busy", async () => {
 	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, imageJob, imagesDir }) => {
 		await generate(page);
@@ -193,7 +205,7 @@ test("a failed image shows the provider's own message and keeps the prompt", asy
 
 test("a failure the router names is told in the panel's language, with the provider's own detail", async () => {
 	const failures = [
-		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model obrazów przez 300 s: Waited 300 s"],
+		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model przez 300 s: Waited 300 s"],
 		[{ code: "invalidImageSize", params: { text: "big", max: 8192 } }, "Nie udało się wygenerować obrazu: „big” nie jest rozmiarem obrazu"],
 		[{ code: "somethingNew", params: {} }, "Nie udało się wygenerować obrazu: written for agents"],
 	];
@@ -311,7 +323,7 @@ test("when only the list of chat models fails, images still work and each tab sa
 		await generate(page);
 		await page.getByText("Ziarno 41, 33 s").waitFor();
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów działają/ }).waitFor();
+		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów i dźwięku działają/ }).waitFor();
 		assert.equal(await page.getByText("0 modeli").count(), 0);
 		await page.getByRole("tab", { name: "Modele" }).click();
 		await page.getByRole("button", { name: /^oMLX\s*brak listy modeli czatu$/ }).waitFor();
@@ -525,7 +537,7 @@ test("each provider shows what it can do and has no image settings", async () =>
 	await runWithPanel(twoModels, {}, async ({ page }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
 		await page.locator(".router-provider-badges").first().waitFor();
-		assert.deepEqual(await page.locator(".router-provider-badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy"], ["Czat"]]);
+		assert.deepEqual(await page.locator(".router-provider-badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy", "Mowa", "Transkrypcja"], ["Czat"]]);
 		assert.equal(await page.locator("main").getByRole("combobox").count(), 0);
 	});
 });
@@ -547,7 +559,7 @@ for (const width of [240, 340]) {
 		await runOnImagesTab({ generateImage }, { width }, async ({ page }) => {
 			await generate(page);
 			await page.getByText("Ziarno 41, 33 s").waitFor();
-			for (const tab of ["Obrazy", "Modele", "Providerzy"]) {
+			for (const tab of ["Studio", "Modele", "Providerzy"]) {
 				await page.getByRole("tab", { name: tab }).click();
 				const overflowPx = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth + document.querySelector("main").scrollWidth - document.querySelector("main").clientWidth);
 				assert.equal(overflowPx, 0, tab);

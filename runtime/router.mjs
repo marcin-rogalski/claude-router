@@ -13,6 +13,10 @@ import { createImageTools } from "./image-tools.mjs";
 import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
 import { parseJsonFile } from "./json-file.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
+import { makeMedia } from "./media-generation.mjs";
+import { createMediaJob } from "./media-job.mjs";
+import { mediaKinds } from "./media-kinds.mjs";
+import { createMediaQueue } from "./media-queue.mjs";
 import { providerHeader, routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
@@ -24,12 +28,15 @@ import {
 	parseProviderRoutes,
 	providerRoutesFileName,
 } from "./providers.mjs";
+import { createStudioJobsEndpoint, studioJobsPath } from "./studio-jobs-endpoint.mjs";
+import { createStudioTools } from "./studio-tools.mjs";
 
 // The tests start a router on a free port; the plugin and the hook always use routerPort.
 const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
 const providerRoutesPath = join(runtimeDir, providerRoutesFileName);
 const imageSettingsPath = join(runtimeDir, "image-settings.json");
+const studioSettingsPath = join(runtimeDir, "studio-settings.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
 	"connection",
@@ -40,12 +47,12 @@ const hopByHopHeaders = new Set([
 	"host",
 ]);
 
-// Damaged image settings cost the images their defaults, never the chat its routes.
-function findSavedImageSettings() {
+// Damaged settings cost the images and the Studio their defaults, never the chat its routes.
+function findSavedSettings(path) {
 	try {
-		return parseJsonFile(readFileSync(imageSettingsPath, "utf8"), imageSettingsPath);
+		return parseJsonFile(readFileSync(path, "utf8"), path);
 	} catch (error) {
-		if (error.code !== "ENOENT") console.error(`cannot read ${imageSettingsPath}: ${error.message}`);
+		if (error.code !== "ENOENT") console.error(`cannot read ${path}: ${error.message}`);
 		return undefined;
 	}
 }
@@ -59,7 +66,7 @@ function getProviderRoutes() {
 		if (error.code === "ENOENT") return createDefaultProviderRoutes(homedir());
 		throw error;
 	}
-	return parseProviderRoutes(text, findSavedImageSettings());
+	return parseProviderRoutes(text, findSavedSettings(imageSettingsPath), findSavedSettings(studioSettingsPath));
 }
 
 function findTarget(model, providerId) {
@@ -326,17 +333,32 @@ async function sendHealth(response) {
 const { hasNoForeignOrigin, isFromThisMac } = createLocalRequestCheck(listenPort);
 const ownAddressPattern = /^\/(health|usage|tool-uses\/.*)$/;
 const homeDir = homedir();
-const createImageOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
+const createMakingOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
 
-const handleImageJobRequest = createImageJobEndpoint({
-	imageJob: createImageJob({ generate: ({ providerId, photoPaths, ...input }, { photos, signal }) => generateImage(input, { ...createImageOptions(), providerId, photos, isOwnerRequest: true, signal }) }),
-	isFromThisMac,
-});
+const queue = createMediaQueue();
+
+function generateOwnerImage({ providerId, photoPaths, ...input }, { photos, signal, onStart }) {
+	return queue.runInTurn(() => generateImage(input, { ...createMakingOptions(), providerId, photos, isOwnerRequest: true, signal }), { signal, onStart });
+}
+
+const handleImageJobRequest = createImageJobEndpoint({ imageJob: createImageJob({ generate: generateOwnerImage }), isFromThisMac });
+
+const createStudioJob = ({ id }) =>
+	createMediaJob({
+		async make(_request, { input, signal, onStart }) {
+			const makeOwnerFile = () => makeMedia(id, input, { ...createMakingOptions(), isOwnerRequest: true, signal });
+			// The panel reads a long text from the file, not with every look at the job.
+			const { text: _text, ...file } = await queue.runInTurn(makeOwnerFile, { signal, onStart });
+			return { file };
+		},
+	});
+
+const handleStudioJobRequest = createStudioJobsEndpoint({ jobsByKind: Object.fromEntries(mediaKinds.map((kind) => [kind.id, createStudioJob(kind)])), isFromThisMac });
 
 const handleMcpRequest = createMcpEndpoint({
 	serverInfo: { name: "claude-router", title: "Claude Router", version: "1.0.0" },
-	instructions: "Generates and edits images with a model on the user's own machine.",
-	tools: createImageTools({ homeDir, createOptions: createImageOptions }),
+	instructions: "Generates and edits images, reads texts aloud, transcribes recordings and draws SVG with models on the user's own machine.",
+	tools: [createImageTools, createStudioTools].flatMap((createTools) => createTools({ homeDir, createOptions: createMakingOptions, queue })),
 	isFromThisMac,
 });
 
@@ -349,6 +371,7 @@ async function readRequestBody(request) {
 async function handleRequest(request, response) {
 	if (request.url === "/mcp") return handleMcpRequest(request, response);
 	if (request.url === "/images/job") return handleImageJobRequest(request, response);
+	if (request.url.startsWith(studioJobsPath)) return handleStudioJobRequest(request, response);
 	// A container reaches the router under another host name, so a forwarded request is judged by its Origin alone.
 	const isAllowed = ownAddressPattern.test(request.url) ? isFromThisMac(request) : hasNoForeignOrigin(request);
 	if (!isAllowed) {

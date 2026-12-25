@@ -24,25 +24,8 @@ async function createImageContent(image) {
 	}
 }
 
-// Several images at once would only wait for each other inside the provider, with its memory filled.
-function createQueue() {
-	let lastTurn = Promise.resolve();
-	return function runInTurn(run, signal) {
-		const turn = lastTurn.then(() => {
-			signal.throwIfAborted();
-			return run();
-		});
-		lastTurn = turn.catch(() => {});
-		return new Promise((resolve, reject) => {
-			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-			turn.then(resolve, reject);
-		});
-	};
-}
-
 /** The MCP tools for images. `createOptions` runs on every call, so a provider changed in the panel counts at once. */
-export function createImageTools({ homeDir, createOptions }) {
-	const runInTurn = createQueue();
+export function createImageTools({ homeDir, createOptions, queue }) {
 	const outputPathInput = {
 		type: "string",
 		description: `Absolute path of the new file, ending in .png, .jpg or .webp. Missing folders are created. An existing file is never overwritten. Without a path the image is saved in ${getImagesDir(homeDir)}.`,
@@ -53,7 +36,7 @@ export function createImageTools({ homeDir, createOptions }) {
 				name: "generate_image",
 				title: "Generate an image",
 				description:
-					"Generates one image from a text prompt with a model on the user's own machine and saves it as a new file. Returns the file path, seed, model, size and time, and a small preview. One image takes from half a minute to several minutes, more for a larger size and while the machine answers other requests. Images are made one after another, so a second call waits for the first. To change an existing image use edit_image.",
+					"Generates one image from a text prompt with a model on the user's own machine and saves it as a new file. Returns the file path, seed, model, size and time, and a small preview. One image takes from half a minute to several minutes, more for a larger size and while the machine answers other requests. Images, speech, transcriptions and vectors are made one after another, so a second call waits for the first. To change an existing image use edit_image.",
 				inputSchema: {
 					type: "object",
 					properties: {
@@ -70,7 +53,7 @@ export function createImageTools({ homeDir, createOptions }) {
 			},
 			async call(input, { signal }) {
 				assertImageInputIsValid(input);
-				return createImageContent(await runInTurn(() => generateImage(input, { ...createOptions(), signal }), signal));
+				return createImageContent(await queue.runInTurn(() => generateImage(input, { ...createOptions(), signal }), { signal }));
 			},
 		},
 		{
@@ -96,7 +79,7 @@ export function createImageTools({ homeDir, createOptions }) {
 			},
 			async call(input, { signal }) {
 				await assertEditInputIsValid(input, { signal });
-				return createImageContent(await runInTurn(() => editImage(input, { ...createOptions(), signal }), signal));
+				return createImageContent(await queue.runInTurn(() => editImage(input, { ...createOptions(), signal }), { signal }));
 			},
 		},
 		{

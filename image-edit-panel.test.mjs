@@ -55,7 +55,7 @@ const listPhotoNames = (page) => page.locator(".router-photo img").evaluateAll((
 
 const runOnImages = (overrides, body, options = {}) =>
 	runWithPanel({ ...scenario, ...overrides }, { height: 1400, ...options }, async (panel) => {
-		await panel.page.getByRole("tab", { name: "Obrazy" }).click();
+		await panel.page.getByRole("tab", { name: "Studio" }).click();
 		await panel.page.locator(".router-images").waitFor();
 		await eventually(async () => assert.notDeepEqual(await panel.page.getByLabel("Model", { exact: true }).locator("option").count(), 0));
 		await body(panel);

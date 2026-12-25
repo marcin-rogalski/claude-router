@@ -4,6 +4,7 @@ import { createTranslator } from "../runtime/i18n/translator.mjs";
 import { createOrcaFrameRouterAdmin, type OrcaFramePlugin } from "./orca-frame-router-admin.ts";
 import { mountPanel } from "./panel.ts";
 import { panelTabs, type PanelTab } from "./panel-store.ts";
+import { studioTabs, type StudioTab } from "./studio-tabs.ts";
 
 type OrcaFrame = {
 	/** Orca's UI language as a BCP-47 tag, or the browser's when Orca gave none. */
@@ -13,6 +14,9 @@ type OrcaFrame = {
 };
 
 const selectedTabKey = "selectedTab";
+const selectedStudioTabKey = "selectedStudioTab";
+// Version 0.13.1 knows the Studio by this name, so the saved tab opens in both.
+const savedStudioTab = "images";
 const collapsedSectionsKey = "collapsedSections";
 const localeCheckEveryMs = 1000;
 const localeReportTimeoutMs = 3000;
@@ -27,13 +31,18 @@ async function findCollapsedSectionIds(frame: OrcaFrame): Promise<string[]> {
 	}
 }
 
+async function findSavedText(frame: OrcaFrame, key: string): Promise<unknown> {
+	return frame.storage.get(key).catch(() => undefined);
+}
+
 async function findSavedTab(frame: OrcaFrame): Promise<PanelTab | undefined> {
-	try {
-		const saved = await frame.storage.get(selectedTabKey);
-		return panelTabs.find((tab) => tab === saved);
-	} catch {
-		return undefined;
-	}
+	const saved = await findSavedText(frame, selectedTabKey);
+	return saved === savedStudioTab ? "studio" : panelTabs.find((tab) => tab === saved);
+}
+
+async function findSavedStudioTab(frame: OrcaFrame): Promise<StudioTab | undefined> {
+	const saved = await findSavedText(frame, selectedStudioTabKey);
+	return studioTabs.find((tab) => tab === saved);
 }
 
 // Only a panel can read Orca's language, so the worker learns it here for the status bar, its messages and the approval hook.
@@ -49,6 +58,7 @@ async function start() {
 	const frame = (globalThis as unknown as { orca: OrcaFrame }).orca;
 	const admin = createOrcaFrameRouterAdmin(frame.plugin);
 	let tab = await findSavedTab(frame);
+	let studioTab = await findSavedStudioTab(frame);
 	let collapsedSectionIds = await findCollapsedSectionIds(frame);
 	let drawnLocale: string | undefined;
 	let isDrawing = false;
@@ -66,7 +76,12 @@ async function start() {
 			initialTab: tab,
 			onTabChange: (selectedTab) => {
 				tab = selectedTab;
-				void frame.storage.set(selectedTabKey, selectedTab).catch(() => undefined);
+				void frame.storage.set(selectedTabKey, selectedTab === "studio" ? savedStudioTab : selectedTab).catch(() => undefined);
+			},
+			initialStudioTab: studioTab,
+			onStudioTabChange: (selectedTab) => {
+				studioTab = selectedTab;
+				void frame.storage.set(selectedStudioTabKey, selectedTab).catch(() => undefined);
 			},
 			initialCollapsedSectionIds: collapsedSectionIds,
 			onCollapsedSectionsChange: (ids) => {

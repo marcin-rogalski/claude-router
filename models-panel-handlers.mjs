@@ -12,6 +12,8 @@ import {
 	unpinImageModel,
 	updateImageSize,
 } from "./runtime/image-settings.mjs";
+import { getMediaKind } from "./runtime/media-kinds.mjs";
+import { canChat } from "./runtime/model-tasks.mjs";
 import { ProviderError } from "./runtime/provider-error.mjs";
 import {
 	addProvider,
@@ -29,6 +31,7 @@ import {
 	setHaikuRoute,
 	updateProvider,
 } from "./runtime/providers.mjs";
+import { setDefaultMediaModel, setModelTasks } from "./runtime/studio-settings.mjs";
 import { getMessageFromError } from "./worker-language.mjs";
 
 function getApiKeySource(provider) {
@@ -53,13 +56,15 @@ async function getModelsConfig(orca, paths, router) {
 		modelNames: await getModelNames(orca),
 		haikuRoute: routes.haikuRoute ?? null,
 		imageSettings: routes.imageSettings,
+		chosenModelTasks: routes.studioSettings.chosenModelTasks,
+		defaultMediaModels: routes.studioSettings.defaultModels,
 		isRestartPending: router.isRestartPending(),
 	};
 }
 
-async function fetchCatalog(provider, { homeDir, fetch, translate }) {
+async function fetchCatalog(provider, { homeDir, fetch, translate, chosenModelTasks }) {
 	try {
-		const catalog = await fetchProviderCatalog(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch, translate });
+		const catalog = await fetchProviderCatalog(provider, { apiKey: findProviderApiKey(provider, homeDir), fetch, translate, chosenModelTasks });
 		return { providerId: provider.id, isReachable: true, ...catalog };
 	} catch (error) {
 		return { providerId: provider.id, isReachable: false, error: getMessageFromError(error, translate), models: [] };
@@ -83,7 +88,9 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 	});
 
 	handle("models.list", async () => {
-		const catalogs = await Promise.all(getProviderRoutes(paths).providers.map((provider) => fetchCatalog(provider, { homeDir, fetch, translate })));
+		const { providers, studioSettings } = getProviderRoutes(paths);
+		const { chosenModelTasks } = studioSettings;
+		const catalogs = await Promise.all(providers.map((provider) => fetchCatalog(provider, { homeDir, fetch, translate, chosenModelTasks })));
 		return { ...(await getConfig()), catalogs, refreshedAtMs: getNowMs() };
 	});
 
@@ -94,6 +101,21 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 
 	handle("models.unpin", async ({ model }) => {
 		unpinModels(paths, [model]);
+		return getConfig();
+	});
+
+	handle("models.setTasks", async ({ providerId, model, tasks }) => {
+		const routes = getProviderRoutes(paths);
+		getProvider(routes, providerId);
+		saveProviderRoutes(paths, { ...routes, studioSettings: setModelTasks(routes.studioSettings, { providerId, model, tasks }) });
+		return getConfig();
+	});
+
+	handle("studio.setDefaultModel", async ({ kindId, providerId, model }) => {
+		const routes = getProviderRoutes(paths);
+		getMediaKind(kindId);
+		getProvider(routes, providerId);
+		saveProviderRoutes(paths, { ...routes, studioSettings: setDefaultMediaModel(routes.studioSettings, { kindId, providerId, model }) });
 		return getConfig();
 	});
 
@@ -122,7 +144,7 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		const catalog = await fetchCatalog(provider, { homeDir, fetch, translate });
 		const error = catalog.isReachable ? catalog.chatModelsError : catalog.error;
 		if (error !== undefined) throw new Error(error);
-		return { modelCount: catalog.models.length };
+		return { modelCount: catalog.models.filter(canChat).length };
 	});
 
 	handle("providers.add", async (input) => {

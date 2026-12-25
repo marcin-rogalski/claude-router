@@ -1,4 +1,6 @@
 import type { DrawingLimits } from "../runtime/image-size.mjs";
+import type { MediaKindId, MediaLibraryId } from "../runtime/media-kinds.mjs";
+import type { ChosenModelTasks, ModelTask } from "../runtime/model-tasks.mjs";
 
 export type ProviderKind = {
 	kind: string;
@@ -30,7 +32,9 @@ export type ModelNames = Record<string, Record<string, string>>;
 
 export type HaikuRoute = { providerId: string; model: string };
 
-export type ImageModelRef = { providerId: string; model: string };
+export type ModelRef = { providerId: string; model: string };
+
+export type ImageModelRef = ModelRef;
 
 /** `size` is written `1920x1080`. A starting size has no name until the owner gives it one. */
 export type NamedImageSize = { size: string; name?: string };
@@ -53,28 +57,32 @@ export type RouterConfig = {
 	modelNames: ModelNames;
 	haikuRoute: HaikuRoute | null;
 	imageSettings: ImageSettings;
+	/** What the owner set for models their providers do not describe. */
+	chosenModelTasks: ChosenModelTasks[];
+	/** The model of each media kind that the form offers first and agents use when they name none. */
+	defaultMediaModels: Partial<Record<MediaKindId, ModelRef>>;
 	isRestartPending: boolean;
 };
 
+/** Without `drawingLimits` the provider did not report what sizes an image model draws. */
 export type CatalogModel = {
 	id: string;
+	tasks: ModelTask[];
+	/** The provider says nothing about this model, so the owner may set what it does. */
+	canOwnerSetTasks?: boolean;
 	sizeBytes?: number;
 	isLoaded?: boolean;
+	drawingLimits?: DrawingLimits;
+	/** The provider passes what the model gets on to another computer. */
+	isRemote?: boolean;
 };
-
-/** Without `drawingLimits` the provider did not report what sizes the model draws. */
-export type CatalogImageModel = { id: string; canGenerate: boolean; canEdit: boolean; drawingLimits?: DrawingLimits };
-
-export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
 
 export type ProviderCatalog =
 	| {
 			providerId: string;
 			isReachable: true;
-			capabilities: ProviderCapabilities;
 			models: CatalogModel[];
-			imageModels: CatalogImageModel[];
-			/** Why the chat models are missing while the image models are there. */
+			/** Why the chat models are missing while the models for images and audio are there. */
 			chatModelsError?: string;
 	  }
 	| { providerId: string; isReachable: false; error: string; models: [] };
@@ -101,13 +109,18 @@ export type ChosenPhotos = { photos: Photo[]; problems: string[] };
 /** `drawnSize` is there when the model drew another size than the file has. */
 export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; drawnSize?: string; steps?: number; seconds: number };
 
-/** The router runs one image at a time and remembers the last one until it restarts. */
-export type ImageJob =
+/** `errorCode` names a dictionary text for `error`, which is written for agents. */
+export type JobFailure = { error: string; errorCode?: string; errorParams?: Record<string, string | number> };
+
+/** The router runs one job of a kind at a time and remembers the last one until it restarts. */
+export type Job<Request, Result> =
 	| { phase: "idle" }
-	| ({ phase: "running"; elapsedMs: number } & ImageRequest)
-	| ({ phase: "finished"; image: GeneratedImage } & ImageRequest)
-	| ({ phase: "failed"; error: string; /** Names a dictionary text for `error`, which is written for agents. */ errorCode?: string; errorParams?: Record<string, string | number> } & ImageRequest)
-	| ({ phase: "cancelled" } & ImageRequest);
+	| ({ phase: "running"; elapsedMs: number; /** Another job of the router runs first. */ isWaiting?: true } & Request)
+	| ({ phase: "finished" } & Result & Request)
+	| ({ phase: "failed" } & JobFailure & Request)
+	| ({ phase: "cancelled" } & Request);
+
+export type ImageJob = Job<ImageRequest, { image: GeneratedImage }>;
 
 /** How an image was made, kept on its file. */
 export type ImageDetails = ImageModelRef & { prompt: string; size: string; drawnSize?: string; seed?: number; steps?: number; seconds?: number; photoPaths?: string[] };
@@ -117,8 +130,8 @@ export type LibraryImage = { path: string; name: string; savedAtMs: number; deta
 
 export type ImageTiming = ImageModelRef & { drawnSize: string; steps?: number; seconds: number; isEdit: boolean };
 
-/** One page holds the images after `after`, the newest first. Without `after` it is the first page. */
-export type ImagePageRequest = { query: string; after?: { path: string; savedAtMs: number }; limit: number };
+/** One page holds the files after `after`, the newest first. Without `after` it is the first page. */
+export type FilePageRequest = { query: string; after?: { path: string; savedAtMs: number }; limit: number };
 
 export type ImagePage = {
 	images: LibraryImage[];
@@ -133,3 +146,25 @@ export type ImagePage = {
 export type ImageThumbnail = { path: string; thumbnailUrl: string | null };
 
 export type ImagePreview = { previewUrl: string; /** The pixels of the file, null when it cannot be read. */ size: string | null };
+
+/** `audioPath` names a recording the owner chose, and the router answers with it as `sourcePath`. */
+export type MediaRequest = { text?: string; voice?: string; audioPath?: string; sourcePath?: string } & Partial<ModelRef>;
+
+/** `note` says, for agents, what was left out of a drawing because it was not safe. */
+export type GeneratedMedia = { path: string; model: string; provider: string; voice?: string; soundSeconds?: number; seconds: number; note?: string };
+
+export type MediaJob = Job<MediaRequest, { file: GeneratedMedia }>;
+
+/** How a file was made, kept on it. `text` is what was asked for, or how a transcript begins. */
+export type MediaDetails = ModelRef & { kindId: MediaKindId; text: string; seconds?: number; voice?: string; soundSeconds?: number; sourcePath?: string };
+
+export type MediaFile = { path: string; name: string; savedAtMs: number; kindId: MediaKindId; details: MediaDetails | null };
+
+export type MediaPageRequest = FilePageRequest & { libraryId: MediaLibraryId };
+
+export type MediaPage = { files: MediaFile[]; matchCount: number; totalCount: number; hasMore: boolean };
+
+/** Depends on the kind: a drawing has a `previewUrl`, a transcript a `text` and a sound a `soundUrl`. */
+export type MediaPreview = { previewUrl?: string; text?: string; soundUrl?: string };
+
+export type Recording = { path: string; name: string };

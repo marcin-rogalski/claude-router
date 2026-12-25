@@ -1,8 +1,9 @@
 import type { Translator } from "../runtime/i18n/translator.mjs";
 import { createBadge, createHint, createIconButton, createList, createListRow, createStatusIcon } from "orca-plugin-ui";
+import { canMakeOrEditImages, hasTask } from "../runtime/model-tasks.mjs";
 import { getModelName } from "../model-names.mjs";
 import { formatModelCount } from "./format.ts";
-import { isSameImageModel } from "./image-model-choice.ts";
+import { isSameModel } from "./model-value.ts";
 import { createElement, createNote, setFocusKey } from "./panel-elements.ts";
 import { getImageModelRowKey, type PanelState } from "./panel-store.ts";
 import type { ImageModelRef, NewPinnedImageModel, RouterConfig } from "./protocol.ts";
@@ -19,15 +20,15 @@ export type ImageModelsViewActions = {
 
 type PinnedImageModel = RouterConfig["imageSettings"]["pinnedModels"][number];
 
-/** The image models of every provider: the pinned ones first, which the Images tab offers, then the others. */
+/** The image models of every provider: the pinned ones first, which the Studio offers, then the others. */
 export function createImageModelsSection(state: PanelState, config: RouterConfig, actions: ImageModelsViewActions, sections: SectionMemory, { translate }: Translator): HTMLElement {
 	const { catalogs } = state;
 	const { pinnedModels, defaultModel } = config.imageSettings;
-	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id, canEdit, canGenerate }) => ({ providerId: catalog.providerId, model: id, canEdit, canGenerate })) : []));
+	const offeredModels = (catalogs ?? []).flatMap((catalog) => catalog.models.filter(canMakeOrEditImages).map((model) => ({ providerId: catalog.providerId, model: model.id, canEdit: hasTask(model, "imageToImage"), canGenerate: hasTask(model, "textToImage") })));
 
 	function describeProblem(imageModel: ImageModelRef, providerName: string): string | undefined {
 		const catalog = catalogs?.find(({ providerId }) => providerId === imageModel.providerId);
-		if (!catalog || offeredModels.some((offered) => isSameImageModel(offered, imageModel))) return undefined;
+		if (!catalog || offeredModels.some((offered) => isSameModel(offered, imageModel))) return undefined;
 		return catalog.isReachable ? translate("models.providerLostModel", { provider: providerName }) : translate("models.providerUnreachable", { error: catalog.error, provider: providerName });
 	}
 
@@ -35,10 +36,10 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 		const { providerId, model } = imageModel;
 		const rowKey = getImageModelRowKey(imageModel);
 		const isDisabled = state.busyRowKeys.includes(rowKey);
-		const isDefault = isSameImageModel(imageModel, defaultModel);
+		const isDefault = isSameModel(imageModel, defaultModel);
 		const name = getModelName(config.modelNames, providerId, model);
 		const providerName = config.providers.find((provider) => provider.id === providerId)?.name ?? providerId;
-		const offered = offeredModels.find((candidate) => isSameImageModel(candidate, imageModel));
+		const offered = offeredModels.find((candidate) => isSameModel(candidate, imageModel));
 		const isEditOnly = offered ? !offered.canGenerate : pinned?.isEditOnly === true;
 		const starReason = isDefault ? "imageModels.alreadyDefault" : isEditOnly ? "imageModels.onlyEdits" : undefined;
 		const problem = pinned && describeProblem(imageModel, providerName);
@@ -84,7 +85,7 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 		return wrapper;
 	}
 
-	const otherModels = offeredModels.filter((offered) => !pinnedModels.some((pinned) => isSameImageModel(pinned, offered)));
+	const otherModels = offeredModels.filter((offered) => !pinnedModels.some((pinned) => isSameModel(pinned, offered)));
 	const rows = [...pinnedModels.map((pinned) => createRow(pinned, pinned)), ...otherModels.map((imageModel) => createRow(imageModel, undefined))];
 	const content: HTMLElement[] = rows.length > 0 ? [createList({ rows })] : [createHint({ text: translate(catalogs === null ? "images.loadingModels" : "imageModels.none") })];
 	if (rows.length > 0) content.push(createHint({ text: translate(pinnedModels.length === 0 ? "imageModels.nothingPinned" : "imageModels.hint") }));

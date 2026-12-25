@@ -32,3 +32,14 @@ export function createTextArea({ placeholder, rows, onInput }: { placeholder: st
 	textArea.addEventListener("input", onInput);
 	return textArea;
 }
+
+/** Leaves the options alone while they are the same: replacing them would close an open list. */
+export function createSelectSync(select: HTMLSelectElement) {
+	let drawnKey = "";
+	return (options: SelectOption[], value: string) => {
+		const nextKey = JSON.stringify(options);
+		if (nextKey !== drawnKey) setSelectOptions(select, options, value);
+		drawnKey = nextKey;
+		if (select.value !== value) select.value = value;
+	};
+}

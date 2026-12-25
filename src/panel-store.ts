@@ -1,9 +1,11 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
+import type { MediaKindId } from "../runtime/media-kinds.mjs";
+import type { ModelTask } from "../runtime/model-tasks.mjs";
 import { getErrorMessage } from "./format.ts";
-import type { HaikuRoute, ImageModelRef, NamedImageSize, NewPinnedImageModel, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
+import type { HaikuRoute, ImageModelRef, ModelRef, NamedImageSize, NewPinnedImageModel, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
-export const panelTabs = ["models", "images", "providers"] as const;
+export const panelTabs = ["models", "studio", "providers"] as const;
 export type PanelTab = (typeof panelTabs)[number];
 
 export type RestartProgress = { phase: "idle" } | { phase: "running" } | { phase: "failed"; message: string };
@@ -24,6 +26,7 @@ export const haikuNoteKey = "haiku-note";
 export const getModelRowKey = (model: string) => `model:${model}`;
 export const getProviderRowKey = (providerId: string) => `provider:${providerId}`;
 export const getImageModelRowKey = ({ providerId, model }: ImageModelRef) => `image-model:${providerId}:${model}`;
+export const getMediaModelRowKey = (kindId: MediaKindId) => `media-model:${kindId}`;
 export const getImageSizeRowKey = (size: string) => `image-size:${size}`;
 
 export type PanelStore = ReturnType<typeof createPanelStore>;
@@ -110,6 +113,10 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 		async renameModel(providerId: string, model: string, name: string) {
 			change({ config: await admin.renameModel(providerId, model, name) });
 		},
+		async setModelTasks(providerId: string, model: string, tasks: ModelTask[] | undefined) {
+			change({ config: await admin.setModelTasks(providerId, model, tasks) });
+			void refresh();
+		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
 		pinImageModel: (imageModel: NewPinnedImageModel) =>
@@ -121,6 +128,8 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 		async setImageModelSteps(imageModel: ImageModelRef, steps: number | undefined) {
 			change({ config: await admin.setImageModelSteps(imageModel, steps) });
 		},
+		setDefaultMediaModel: (kindId: MediaKindId, model: ModelRef) =>
+			changeConfig(getMediaModelRowKey(kindId), translate("store.defaultFailed", { name: model.model }), routesFileHint, () => admin.setDefaultMediaModel(kindId, model)),
 		async addImageSize(imageSize: NamedImageSize) {
 			change({ config: await admin.addImageSize(imageSize) });
 		},

@@ -18,6 +18,7 @@ const englishMessages = {
 	imageSizeTaken: ({ size }) => `the size ${size} is already on the list`,
 	noSuchImageSize: ({ size }) => `the size ${size} is not on the list`,
 	cannotRemoveLastImageSize: () => "the last size cannot be removed: add another one first",
+	invalidModelTasks: ({ model }) => `this is nothing model ${model} can be set to do`,
 	damagedFile: ({ path }) => `${path} is not valid JSON, so mend it first`,
 	noOmlxApiKey: ({ path }) => `no auth.api_key in ${path}`,
 };

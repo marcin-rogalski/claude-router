@@ -2,7 +2,7 @@
  * Lets the owner choose files in a window of macOS, and remembers which ones they chose. The window can stay open
  * longer than a request from the panel may take, so the panel asks again until there is an answer.
  */
-export function createPhotoChoice({ chooseFiles, answerWithinMs }) {
+export function createFileChoice({ chooseFiles, answerWithinMs }) {
 	const chosenPaths = new Set();
 	let choice;
 

@@ -132,7 +132,7 @@ test("a file that never opens ends in an error after the time limit, and at once
 	// The time limit alone does not keep the process running.
 	const keepAlive = setTimeout(() => {}, 5000);
 	try {
-		await assert.rejects(readPhotos([path], { timeoutMs: 20 }), { code: "photoTooSlow", params: { path, seconds: 0.02 } });
+		await assert.rejects(readPhotos([path], { timeoutMs: 20 }), { code: "fileTooSlow", params: { path, seconds: 0.02 } });
 		const controller = new AbortController();
 		const reading = readPhotos([path], { signal: controller.signal });
 		controller.abort(new Error("cancelled"));

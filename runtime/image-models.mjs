@@ -1,49 +1,37 @@
-import { findDrawingLimits } from "./image-size.mjs";
+import { hasTask, canMakeOrEditImages } from "./model-tasks.mjs";
+import { MediaError } from "./media-error.mjs";
+import { fetchReportedModels, modelListTimeoutMs } from "./reported-models.mjs";
 
-const requestTimeoutMs = 5000;
-
-/** Reads one entry of a provider's /v1/models. An image model cannot chat, whatever it can do with images. */
-export function isImageModel(reportedModel) {
-	return reportedModel?.model_type === "image" || reportedModel?.engine_type === "image";
-}
-
-export function canGenerateImages(reportedModel) {
-	if (!isImageModel(reportedModel)) return false;
-	const { tasks } = reportedModel;
-	return !Array.isArray(tasks) || tasks.length === 0 || tasks.includes("generation");
-}
-
-/** Only a model that says so can edit: without the word a provider would get photos it has no use for. */
-export function canEditImages(reportedModel) {
-	return isImageModel(reportedModel) && Array.isArray(reportedModel.tasks) && reportedModel.tasks.includes("edit");
-}
-
-async function fetchProviderImageModels(provider, { findApiKey, fetch, signal }) {
-	const apiKey = findApiKey(provider);
-	const response = await fetch(`${provider.baseUrl.replace(/\/$/, "")}/v1/models`, {
-		headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-		signal: AbortSignal.any([AbortSignal.timeout(requestTimeoutMs), ...(signal ? [signal] : [])]),
-	});
-	if (!response.ok) throw new Error(`HTTP ${response.status}`);
-	const reportedModels = (await response.json())?.data;
-	if (!Array.isArray(reportedModels)) throw new Error("no model list");
-	return reportedModels
-		.filter((model) => typeof model?.id === "string")
-		.map((model) => ({ model: model.id, provider, drawingLimits: findDrawingLimits(model.image_limits), canGenerate: canGenerateImages(model), canEdit: canEditImages(model) }))
-		.filter(({ canGenerate, canEdit }) => canGenerate || canEdit);
-}
-
-/** Asks every provider. One that fails is listed in `failures`, so its models are not reported as missing. */
-export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
+/** Asks every provider, the default one first. One that fails is listed in `failures`, so its models are not reported as missing. `findsHelpers` is that of `fetchReportedModels`. */
+export async function fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers }) {
 	const isDefault = (provider) => provider.id === routes.defaultProviderId;
 	const providers = [...routes.providers].sort((left, right) => Number(isDefault(right)) - Number(isDefault(left)));
-	const imageModels = [];
+	const { chosenModelTasks } = routes.studioSettings;
+	const answers = await Promise.allSettled(providers.map(async (provider) => fetchReportedModels(provider, { apiKey: findApiKey(provider), fetch, signal, chosenModelTasks, findsHelpers })));
+	const models = [];
 	const failures = [];
-	const answers = await Promise.allSettled(providers.map((provider) => fetchProviderImageModels(provider, { findApiKey, fetch, signal })));
 	answers.forEach((answer, index) => {
-		if (answer.status === "fulfilled") imageModels.push(...answer.value);
-		else failures.push({ provider: providers[index], reason: answer.reason?.cause?.code ?? answer.reason?.message ?? String(answer.reason) });
+		const provider = providers[index];
+		if (answer.status === "fulfilled") models.push(...answer.value.map(({ id, tasks, drawingLimits, isRemote }) => ({ model: id, provider, tasks, drawingLimits, isRemote })));
+		else failures.push({ provider, reason: answer.reason?.message ?? String(answer.reason), isTooSlow: answer.reason?.isTooSlow === true });
 	});
+	return { models, failures };
+}
+
+/** Throws when a model may be missing only because its provider was slow. Without `providerId` any provider may have it. */
+export function assertProviderWasInTime(failures, providerId) {
+	const slowFailure = failures.find(({ provider, isTooSlow }) => isTooSlow && (providerId === undefined || provider.id === providerId));
+	if (!slowFailure) return;
+	const { name } = slowFailure.provider;
+	const seconds = modelListTimeoutMs / 1000;
+	throw new MediaError("providerTooSlow", { provider: name, seconds }, `${name} did not tell its models in ${seconds} s, so it is unknown what it offers now: it may be busy or starting, so try again`);
+}
+
+export async function fetchImageCatalog(routes, options) {
+	const { models, failures } = await fetchModelCatalog(routes, options);
+	const imageModels = models
+		.filter(canMakeOrEditImages)
+		.map(({ tasks, ...model }) => ({ ...model, canGenerate: hasTask({ tasks }, "textToImage"), canEdit: hasTask({ tasks }, "imageToImage") }));
 	return { imageModels, failures };
 }
 

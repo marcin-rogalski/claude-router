@@ -7,7 +7,7 @@ import { closeBrowser, eventually, pressTwice, runWithPanel } from "./models-pan
 
 after(closeBrowser);
 
-const readingRequests = new Set(["language.set", "models.list", "providers.check", "images.getJob", "images.list", "images.listThumbnails", "images.listPhotos", "images.findPreview", "images.showInFinder", "images.copyPath"]);
+const readingRequests = new Set(["language.set", "models.list", "providers.check", "images.getJob", "images.list", "images.listThumbnails", "images.listPhotos", "images.findPreview", "images.showInFinder", "images.copyPath", "studio.getJob", "studio.list", "studio.listVoices", "studio.findPreview", "studio.readSoundPart", "studio.showInFinder", "studio.copyPath", "studio.copyTranscript"]);
 const panelsAtOnce = 6;
 const pixel = readFileSync(new URL("./assets/icon.png", import.meta.url));
 
@@ -23,13 +23,16 @@ async function generateImage({ model }, { imagesDir }) {
 	return { path, seed: 1, model, provider: "oMLX", seconds: 3 };
 }
 
-const generateForever = (_request, { signal }) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+const waitForCancel = (signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+
+const generateForever = (_request, { signal }) => waitForCancel(signal);
+const makeMediaForever = (_kindId, _input, { signal }) => waitForCancel(signal);
 
 const press = (page, name) => page.getByRole("button", { name }).first().press("Enter");
 const openTab = (page, name) => page.getByRole("tab", { name }).click();
 
 async function openImages(page) {
-	await openTab(page, "Obrazy");
+	await openTab(page, "Studio");
 	await eventually(async () => assert.equal(await page.locator(".router-thumbnail img").count(), 4));
 }
 
@@ -160,6 +163,23 @@ const scenes = {
 		async open(page) {
 			await selectTwo(page);
 			await press(page, "Przenieś do Kosza");
+		},
+	},
+	"a speech to generate": {
+		overrides: { makeMedia: makeMediaForever },
+		labels: ["Generuj mowę"],
+		async open(page) {
+			await openTab(page, "Studio");
+			await openTab(page, "Dźwięk");
+			await page.getByLabel("Tekst do przeczytania").fill("Dzień dobry");
+		},
+	},
+	"a recording to choose": {
+		labels: ["Wybierz nagranie"],
+		async open(page) {
+			await openTab(page, "Studio");
+			await openTab(page, "Dźwięk");
+			await page.getByRole("radio", { name: "Transkrypcja" }).click();
 		},
 	},
 	"the sizes": { open: openSizes },

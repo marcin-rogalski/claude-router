@@ -32,7 +32,7 @@ export function createPhotosStore(admin: RouterAdminPort, translate: Translate, 
 		const newPhotos = added.filter(({ path }) => !state.photos.some((photo) => photo.path === path));
 		const photos = [...state.photos, ...newPhotos];
 		const isTooMany = photos.length > maxPhotoCount;
-		change({ photos: photos.slice(0, maxPhotoCount), ...(isTooMany && { error: translate("images.photosFailed", { error: translate("imageError.tooManyPhotos", { max: maxPhotoCount }) }) }) });
+		change({ photos: photos.slice(0, maxPhotoCount), ...(isTooMany && { error: translate("images.photosFailed", { error: translate("mediaError.tooManyPhotos", { max: maxPhotoCount }) }) }) });
 		return isFirst;
 	}
 
