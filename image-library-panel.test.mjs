@@ -98,8 +98,8 @@ test("Use again fills the form with the image's own values and puts the cursor i
 	await runOnImagesTab({}, {}, async ({ page }) => {
 		await thumbnailOf(page, "lis").click();
 		await buttonOf(page, "Użyj ponownie").click();
-		const values = await Promise.all(["Opis obrazu", "Rozmiar", "Ziarno"].map((label) => page.locator(".router-card").first().getByLabel(label, { exact: true }).inputValue()));
-		assert.deepEqual(values, ["Rudy lis czyta mapę", "3840x2160", "7"]);
+		const readForm = () => Promise.all(["Opis obrazu", "Rozmiar", "Ziarno"].map((label) => page.locator(".router-card").first().getByLabel(label, { exact: true }).inputValue()));
+		await eventually(async () => assert.deepEqual(await readForm(), ["Rudy lis czyta mapę", "3840x2160", "7"]));
 		assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
 		assert.equal(await page.getByText(/nie jest przypięty/).count(), 0);
 	});

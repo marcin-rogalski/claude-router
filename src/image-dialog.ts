@@ -89,6 +89,7 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 	);
 	const content = [picture, facts, ...(details ? [] : [createNote(translate("library.noDetails"))]), fileActions, status];
 
+	let isReused = false;
 	const dialog = createDialog({
 		title: name,
 		content,
@@ -96,11 +97,13 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 			label: translate("library.reuse"),
 			onClick: () => {
 				if (!details) return;
+				isReused = true;
 				dialog.close();
-				actions.reuseImage(details);
 			},
 		},
 		secondary: { label: translate("common.close") },
+		// The dialog gives focus back to the thumbnail when it is gone, which would take it out of the form.
+		onClose: () => isReused && details && actions.reuseImage(details),
 	});
 	dialog.element.classList.add("router-image-dialog");
 	dialog.primaryButton.disabled = details === null;
