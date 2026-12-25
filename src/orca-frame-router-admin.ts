@@ -33,7 +33,7 @@ export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdmin
 		removeProvider: (providerId) => ask("providers.remove", { providerId }),
 		setDefaultProvider: (providerId) => ask("providers.setDefault", { providerId }),
 		setHaikuRoute: (haikuRoute) => ask("haiku.set", haikuRoute ?? {}),
-		pinImageModel: ({ providerId, model }) => ask("imageModels.pin", { providerId, model }),
+		pinImageModel: ({ providerId, model, isEditOnly }) => ask("imageModels.pin", { providerId, model, isEditOnly }),
 		unpinImageModel: ({ providerId, model }) => ask("imageModels.unpin", { providerId, model }),
 		setDefaultImageModel: ({ providerId, model }) => ask("imageModels.setDefault", { providerId, model }),
 		setImageModelSteps: ({ providerId, model }, steps) => ask("imageModels.setSteps", { providerId, model, steps }),

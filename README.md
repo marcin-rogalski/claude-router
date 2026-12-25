@@ -254,6 +254,7 @@ same rule: a model that is not available stays chosen, and Generate waits until 
 
 **The default model.** Agents get the default image model when they name none. The first one you pin becomes the default, and
 you can choose another in the Image models section. When you unpin the default, the first pinned one left takes its place.
+A model that only edits photos never becomes the default, because the default also makes new images.
 With nothing pinned, the only image model there is becomes the default, and with several the agent must name one. A choice
 works from the next call, without a restart. Each pinned model keeps its own number of steps.
 

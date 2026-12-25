@@ -9,6 +9,7 @@ import type {
 	ImageRequest,
 	ImageThumbnail,
 	NamedImageSize,
+	NewPinnedImageModel,
 	NewProvider,
 	Photo,
 	ProviderCheck,
@@ -30,8 +31,8 @@ export type RouterAdminPort = {
 	removeProvider(providerId: string): Promise<RouterConfig>;
 	setDefaultProvider(providerId: string): Promise<RouterConfig>;
 	setHaikuRoute(haikuRoute: HaikuRoute | undefined): Promise<RouterConfig>;
-	pinImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
-	/** Unpinning the default makes the first model left the default. */
+	pinImageModel(imageModel: NewPinnedImageModel): Promise<RouterConfig>;
+	/** Unpinning the default makes the first model left that makes images the default. */
 	unpinImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
 	setDefaultImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
 	/** Without `steps` the provider decides. */

@@ -35,9 +35,12 @@ export type ImageModelRef = { providerId: string; model: string };
 /** `size` is written `1920x1080`. A starting size has no name until the owner gives it one. */
 export type NamedImageSize = { size: string; name?: string };
 
+/** An `isEditOnly` model makes no new images, so it is never the default. */
+export type NewPinnedImageModel = ImageModelRef & { isEditOnly?: boolean };
+
 /** `defaultModel` and `defaultSize` also serve agents that name none. `sizes` is never empty. */
 export type ImageSettings = {
-	pinnedModels: (ImageModelRef & { steps?: number })[];
+	pinnedModels: (NewPinnedImageModel & { steps?: number })[];
 	defaultModel?: ImageModelRef;
 	sizes: NamedImageSize[];
 	defaultSize: string;

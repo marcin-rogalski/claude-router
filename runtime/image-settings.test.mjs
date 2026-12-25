@@ -92,3 +92,22 @@ test("the last size stays", () => {
 	for (const size of startingSizes.slice(1)) settings = removeImageSize(settings, size);
 	assert.throws(() => removeImageSize(settings, "1920x1080"), { code: "cannotRemoveLastImageSize" });
 });
+
+test("a model that only edits is never the default, because a new image and version 0.12.0 ask the default for one", () => {
+	const editor = { providerId: "omlx", model: "editor" };
+	const onlyEditor = pinImageModel(createDefaultImageSettings(), { ...editor, isEditOnly: true });
+	assert.deepEqual([onlyEditor.pinnedModels, onlyEditor.defaultModel, findImageDefaults(onlyEditor)], [[{ ...editor, isEditOnly: true }], undefined, undefined]);
+	const both = pinImageModel(onlyEditor, painter);
+	assert.deepEqual(both.defaultModel, painter);
+	assert.deepEqual(unpinImageModel(pinImageModel(both, sketcher), painter).defaultModel, sketcher);
+	assert.equal(unpinImageModel(both, painter).defaultModel, undefined);
+	assert.deepEqual(setImageModelSteps(both, { ...editor, steps: 8 }).pinnedModels[0], { ...editor, steps: 8, isEditOnly: true });
+	const saved = { ...both, defaultModel: editor };
+	assert.deepEqual(findValidImageSettings({ saved }, providers), both);
+	assert.deepEqual(findValidImageSettings({ saved: both, imageDefaults: editor }, providers), both);
+});
+
+test("a model the owner makes the default no longer counts as one that only edits", () => {
+	const settings = setDefaultImageModel(pinImageModel(createDefaultImageSettings(), { ...painter, isEditOnly: true }), painter);
+	assert.deepEqual([settings.pinnedModels, settings.defaultModel], [[painter], painter]);
+});

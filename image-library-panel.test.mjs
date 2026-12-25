@@ -363,3 +363,17 @@ test("no dialog or section sticks out of a 240 px panel", async () => {
 		await assertNothingSticksOut("a new size");
 	});
 });
+
+test("a model that only edits can be pinned first and still does not become the default", async () => {
+	await runWithPanel({ imageModelIds: [painterId, sketcherId], imageModelTasks: { [painterId]: ["edit"] } }, {}, async ({ page, paths }) => {
+		const section = sectionOf(page);
+		await pressRowAction(section, "Tiny Painter 1.0", "Przypnij");
+		await eventually(() => assert.deepEqual(getSettings(paths).pinnedModels, [{ ...painter, isEditOnly: true }]));
+		assert.equal(getSettings(paths).defaultModel, undefined);
+		await pressRowAction(section, "Big Sketcher 2", "Przypnij");
+		await eventually(() => assert.deepEqual(getSettings(paths).defaultModel, sketcher));
+		assert.deepEqual(getSettings(paths).pinnedModels[1], sketcher);
+		const star = buttonOf(section.locator(".ds-list-row", { hasText: "Tiny Painter 1.0" }), "Ustaw jako domyślny");
+		assert.match(await star.getAttribute("aria-description"), /tylko edytuje zdjęcia/);
+	});
+});

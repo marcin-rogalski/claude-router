@@ -1,6 +1,6 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
 import { getErrorMessage } from "./format.ts";
-import type { HaikuRoute, ImageModelRef, NamedImageSize, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
+import type { HaikuRoute, ImageModelRef, NamedImageSize, NewPinnedImageModel, NewProvider, ProviderCatalog, ProviderCheck, RouterConfig, UpdatedProvider } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export const panelTabs = ["models", "images", "providers"] as const;
@@ -112,7 +112,7 @@ export function createPanelStore(admin: RouterAdminPort, translate: Translate, i
 		},
 		setHaikuRoute: (rowKey: string, haikuRoute: HaikuRoute | undefined) =>
 			changeConfig(rowKey, translate("store.haikuFailed"), routesFileHint, () => admin.setHaikuRoute(haikuRoute)),
-		pinImageModel: (imageModel: ImageModelRef) =>
+		pinImageModel: (imageModel: NewPinnedImageModel) =>
 			changeConfig(getImageModelRowKey(imageModel), translate("store.pinFailed", { model: imageModel.model }), routesFileHint, () => admin.pinImageModel(imageModel)),
 		unpinImageModel: (imageModel: ImageModelRef) =>
 			changeConfig(getImageModelRowKey(imageModel), translate("store.unpinFailed", { model: imageModel.model }), routesFileHint, () => admin.unpinImageModel(imageModel)),

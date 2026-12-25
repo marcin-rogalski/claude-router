@@ -15,7 +15,7 @@ import { createLibraryView } from "./library-view.ts";
 import { createPhotosStore } from "./photos-store.ts";
 import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, replaceChildrenInPlace, restoreFocus } from "./panel-elements.ts";
 import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
-import type { ImageModelRef, Provider } from "./protocol.ts";
+import type { ImageModelRef, NewPinnedImageModel, Provider } from "./protocol.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
 import { startRefreshSchedule } from "./refresh-schedule.ts";
 import { createRowLock } from "./row-lock.ts";
@@ -142,7 +142,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	};
 	const modelsActions = {
 		openImageModelDialog,
-		pinImageModel: (imageModel: ImageModelRef) => void store.pinImageModel(imageModel),
+		pinImageModel: (imageModel: NewPinnedImageModel) => void store.pinImageModel(imageModel),
 		unpinImageModel: (imageModel: ImageModelRef) => void store.unpinImageModel(imageModel),
 		setDefaultImageModel: (imageModel: ImageModelRef) => void store.setDefaultImageModel(imageModel),
 		openRenameModelDialog: openRenameDialog,

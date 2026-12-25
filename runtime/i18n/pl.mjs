@@ -164,6 +164,7 @@ export const pl = {
 	"imageModels.canEdit": "edytuje zdjęcia",
 	"imageModels.makeDefault": "Ustaw jako domyślny",
 	"imageModels.alreadyDefault": "To jest domyślny model obrazów",
+	"imageModels.onlyEdits": "Ten model tylko edytuje zdjęcia. Domyślny musi też tworzyć nowe obrazy.",
 	"imageModels.edit": "Nazwa i kroki",
 	"imageModels.steps": { one: "{count} krok", few: "{count} kroki", many: "{count} kroków", other: "{count} kroku" },
 	"imageModels.stepsAuto": "Automatycznie",
