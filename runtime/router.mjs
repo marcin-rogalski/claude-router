@@ -3,26 +3,32 @@ import http from "node:http";
 import https from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { readAnswer } from "./bounded-answer.mjs";
 import { generateImage } from "./image-generation.mjs";
 import { createImageJob } from "./image-job.mjs";
 import { createImageJobEndpoint } from "./image-job-endpoint.mjs";
 import { createImageTools } from "./image-tools.mjs";
-import { createLocalRequestCheck } from "./local-requests.mjs";
+import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
+import { parseJsonFile } from "./json-file.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
-import { routerPort } from "./router-port.mjs";
+import { providerHeader, routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
 	findLocalTarget,
 	findProviderApiKey,
+	getProvider,
+	isClaudeModel,
 	listRoutedProviders,
 	parseProviderRoutes,
+	providerRoutesFileName,
 } from "./providers.mjs";
 
 // The tests start a router on a free port; the plugin and the hook always use routerPort.
 const listenPort = Number(process.env.CLAUDE_ROUTER_PORT ?? routerPort);
 const runtimeDir = dirname(fileURLToPath(import.meta.url));
-const providerRoutesPath = join(runtimeDir, "provider-routes.json");
+const providerRoutesPath = join(runtimeDir, providerRoutesFileName);
 const imageSettingsPath = join(runtimeDir, "image-settings.json");
 const anthropicHost = "api.anthropic.com";
 const hopByHopHeaders = new Set([
@@ -37,7 +43,7 @@ const hopByHopHeaders = new Set([
 // Damaged image settings cost the images their defaults, never the chat its routes.
 function findSavedImageSettings() {
 	try {
-		return JSON.parse(readFileSync(imageSettingsPath, "utf8"));
+		return parseJsonFile(readFileSync(imageSettingsPath, "utf8"), imageSettingsPath);
 	} catch (error) {
 		if (error.code !== "ENOENT") console.error(`cannot read ${imageSettingsPath}: ${error.message}`);
 		return undefined;
@@ -46,11 +52,26 @@ function findSavedImageSettings() {
 
 // Read on every request so a model pinned in the plugin panel routes without a restart.
 function getProviderRoutes() {
+	let text;
 	try {
-		return parseProviderRoutes(readFileSync(providerRoutesPath, "utf8"), findSavedImageSettings());
+		text = readFileSync(providerRoutesPath, "utf8");
 	} catch (error) {
-		if (error.code !== "ENOENT") console.error(`cannot read ${providerRoutesPath}: ${error.message}`);
-		return createDefaultProviderRoutes(homedir());
+		if (error.code === "ENOENT") return createDefaultProviderRoutes(homedir());
+		throw error;
+	}
+	return parseProviderRoutes(text, findSavedImageSettings());
+}
+
+function findTarget(model, providerId) {
+	try {
+		const routes = getProviderRoutes();
+		if (providerId !== undefined && !isClaudeModel(model)) return { provider: getProvider(routes, providerId), model };
+		return findLocalTarget(routes, model);
+	} catch (error) {
+		if (!isClaudeModel(model)) throw error;
+		// Without readable routes Claude keeps working; only a Haiku route is lost until the file is mended.
+		console.error(`cannot read the routes: ${error.message}`);
+		return undefined;
 	}
 }
 
@@ -115,9 +136,9 @@ function sendRouterError(response, status, message) {
 const toolUseRetentionMs = 6 * 60 * 60 * 1000;
 const localToolUsesById = new Map();
 
-function recordLocalToolUse(id, model) {
+function recordLocalToolUse(id, { provider, model }) {
 	const nowMs = Date.now();
-	localToolUsesById.set(id, { model, recordedAtMs: nowMs });
+	localToolUsesById.set(id, { model, providerId: provider.id, recordedAtMs: nowMs });
 	for (const [recordedId, toolUse] of localToolUsesById) {
 		if (nowMs - toolUse.recordedAtMs < toolUseRetentionMs) break;
 		localToolUsesById.delete(recordedId);
@@ -130,20 +151,41 @@ function listToolUseIdsFromEvent(event) {
 	return [];
 }
 
-function createToolUseRecorder(model) {
-	let pendingText = "";
-	return (chunk) => {
-		pendingText += chunk.toString("utf8");
-		const lines = pendingText.split("\n");
-		pendingText = lines.pop() ?? "";
-		for (const line of lines) {
-			const payload = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
-			if (!payload.startsWith("{")) continue;
-			try {
-				for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, model);
-			} catch {}
-		}
+const maxRecordedTextLength = 16 * 1024 * 1024;
+
+function recordToolUsesInText(text, localTarget) {
+	const payload = text.startsWith("data:") ? text.slice(5) : text;
+	try {
+		for (const id of listToolUseIdsFromEvent(JSON.parse(payload))) recordLocalToolUse(id, localTarget);
+	} catch {}
+}
+
+/** An event stream holds one JSON text per line; any other answer is one JSON text as a whole. */
+function recordToolUses(answer, localTarget) {
+	const isOneText = String(answer.headers["content-type"]).includes("application/json");
+	let parts = [];
+	let textLength = 0;
+	const append = (text) => {
+		textLength += text.length;
+		// A provider that never ends its line must not fill the memory.
+		if (textLength > maxRecordedTextLength) parts = [];
+		else parts.push(text);
 	};
+	const endText = () => {
+		if (parts.length > 0) recordToolUsesInText(parts.join(""), localTarget);
+		parts = [];
+		textLength = 0;
+	};
+	answer.on("data", (chunk) => {
+		const text = chunk.toString("utf8");
+		const [firstText, ...nextTexts] = isOneText ? [text] : text.split("\n");
+		append(firstText);
+		for (const nextText of nextTexts) {
+			endText();
+			append(nextText);
+		}
+	});
+	answer.on("end", endText);
 }
 
 function createProviderRequestOptions(provider, path) {
@@ -162,19 +204,40 @@ function replaceRequestedModel(body, model) {
 	return Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8")), model }));
 }
 
+// All that Claude Code sends with a model: https://code.claude.com/docs/en/llm-gateway-protocol#api-formats
+const modelRequestPattern = /^\/v1\/messages(\/count_tokens)?(\?|$)/;
+
+const isModelRequest = ({ method, url }) => method === "POST" && modelRequestPattern.test(url);
+
+const maxErrorAnswerBytes = 1024 * 1024;
+
+// A provider may repeat the key it was sent, and what the client gets ends up in a transcript.
+async function sendErrorAnswer(response, upstreamResponse, apiKey) {
+	const text = (await readAnswer(upstreamResponse, maxErrorAnswerBytes)).toString("utf8").replaceAll(apiKey, "***");
+	const headers = { ...listForwardedHeaders(upstreamResponse.headers), "content-length": String(Buffer.byteLength(text)) };
+	response.writeHead(upstreamResponse.statusCode, headers);
+	response.end(text);
+}
+
 function forwardRequest(request, response, originalBody, model) {
 	const headers = listForwardedHeaders(request.headers);
 	let transport;
 	let options;
 	let body = originalBody;
 	let target = "anthropic";
-	const localTarget = findLocalTarget(getProviderRoutes(), model);
+	let apiKey;
+	const localTarget = findTarget(model, headers[providerHeader]);
+	delete headers[providerHeader];
 	const isLocal = localTarget !== undefined;
 	if (isLocal) {
+		if (!isModelRequest(request)) {
+			sendRouterError(response, 404, "a provider gets only POST /v1/messages and /v1/messages/count_tokens");
+			return "refused";
+		}
 		const { provider } = localTarget;
 		target = localTarget.model === model ? provider.id : `${provider.id} as ${localTarget.model}`;
 		if (localTarget.model !== model) body = replaceRequestedModel(originalBody, localTarget.model);
-		const apiKey = findProviderApiKey(provider, homedir());
+		apiKey = findProviderApiKey(provider, homedir());
 		// The Anthropic credential must never reach a local provider.
 		delete headers["x-api-key"];
 		delete headers.authorization;
@@ -187,16 +250,34 @@ function forwardRequest(request, response, originalBody, model) {
 		headers.host = anthropicHost;
 	}
 	headers["content-length"] = String(body.length);
-	const upstream = transport.request(
-		{ ...options, method: request.method, headers },
-		(upstreamResponse) => {
-			if (isLocal) upstreamResponse.on("data", createToolUseRecorder(localTarget.model));
-			else recordRateLimitHeaders(upstreamResponse.headers);
+	let hasAnswer = false;
+	const sendUpstreamError = (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`);
+	const upstream = transport.request({ ...options, method: request.method, headers }, (upstreamResponse) => {
+		hasAnswer = true;
+		try {
+			if (isLocal) {
+				// The client would follow with its own headers, the Anthropic credential among them.
+				if (upstreamResponse.statusCode >= 300 && upstreamResponse.statusCode < 400) {
+					throw new Error(`the provider answered with a redirect (HTTP ${upstreamResponse.statusCode}), and those are not followed`);
+				}
+				if (apiKey && upstreamResponse.statusCode >= 400) {
+					sendErrorAnswer(response, upstreamResponse, apiKey).catch(sendUpstreamError);
+					return;
+				}
+				recordToolUses(upstreamResponse, localTarget);
+			} else recordRateLimitHeaders(upstreamResponse.headers);
 			response.writeHead(upstreamResponse.statusCode ?? 502, listForwardedHeaders(upstreamResponse.headers));
-			upstreamResponse.pipe(response);
-		},
-	);
-	upstream.on("error", (error) => sendRouterError(response, 502, `${options.host}: ${error.message}`));
+			// An answer that breaks off closes the client's connection too, so the client does not wait for the rest.
+			pipeline(upstreamResponse, response, () => {});
+		} catch (error) {
+			upstreamResponse.destroy();
+			sendUpstreamError(error);
+		}
+	});
+	upstream.on("error", sendUpstreamError);
+	upstream.on("close", () => {
+		if (!hasAnswer && !response.headersSent) sendUpstreamError(new Error("the connection closed without an answer"));
+	});
 	response.on("close", () => upstream.destroy());
 	upstream.end(body);
 	return target;
@@ -219,7 +300,12 @@ function fetchProviderReachability(provider) {
 }
 
 async function sendHealth(response) {
-	const routes = getProviderRoutes();
+	let routes;
+	try {
+		routes = getProviderRoutes();
+	} catch (error) {
+		return sendJson(response, 503, { isHealthy: false, hasRoutes: false, message: error.message, router: { port: listenPort }, providers: [] });
+	}
 	const providers = await Promise.all(
 		listRoutedProviders(routes).map(async (provider) => {
 			const summary = { id: provider.id, name: provider.name, baseUrl: provider.baseUrl };
@@ -254,50 +340,43 @@ const handleMcpRequest = createMcpEndpoint({
 	isFromThisMac,
 });
 
-const server = http.createServer((request, response) => {
-	if (request.url === "/mcp") {
-		handleMcpRequest(request, response);
-		return;
-	}
-	if (request.url === "/images/job") {
-		handleImageJobRequest(request, response);
-		return;
-	}
+async function readRequestBody(request) {
+	const chunks = [];
+	for await (const chunk of request) chunks.push(chunk);
+	return Buffer.concat(chunks);
+}
+
+async function handleRequest(request, response) {
+	if (request.url === "/mcp") return handleMcpRequest(request, response);
+	if (request.url === "/images/job") return handleImageJobRequest(request, response);
 	// A container reaches the router under another host name, so a forwarded request is judged by its Origin alone.
 	const isAllowed = ownAddressPattern.test(request.url) ? isFromThisMac(request) : hasNoForeignOrigin(request);
 	if (!isAllowed) {
 		request.resume();
-		sendRouterError(response, 403, "web pages may not use this address");
-		return;
+		return sendRouterError(response, 403, "web pages may not use this address");
 	}
-	if (request.method === "GET" && request.url === "/health") {
-		sendHealth(response);
-		return;
-	}
+	if (request.method === "GET" && request.url === "/health") return sendHealth(response);
 	if (request.method === "GET" && request.url.startsWith("/tool-uses/")) {
 		const toolUse = localToolUsesById.get(decodeURIComponent(request.url.slice("/tool-uses/".length)));
-		response.writeHead(toolUse ? 200 : 404, { "content-type": "application/json" });
-		response.end(JSON.stringify(toolUse ?? { error: "not a local model tool use" }));
-		return;
+		return sendJson(response, toolUse ? 200 : 404, toolUse ?? { error: "not a local model tool use" });
 	}
 	if (request.method === "GET" && request.url === "/usage") {
-		response.writeHead(latestUsage ? 200 : 204, { "content-type": "application/json" });
-		response.end(latestUsage ? JSON.stringify(latestUsage) : undefined);
-		return;
+		if (latestUsage) return sendJson(response, 200, latestUsage);
+		return response.writeHead(204).end();
 	}
-	const chunks = [];
-	request.on("data", (chunk) => chunks.push(chunk));
-	request.on("end", () => {
-		const body = Buffer.concat(chunks);
-		const model = findRequestedModel(body);
-		let target = "error";
-		try {
-			target = forwardRequest(request, response, body, model);
-		} catch (error) {
-			sendRouterError(response, 500, error.message);
-		}
+	const body = await readRequestBody(request);
+	const model = findRequestedModel(body);
+	let target = "error";
+	try {
+		target = forwardRequest(request, response, body, model);
+	} finally {
 		console.log(`${new Date().toISOString()} ${request.method} ${request.url} ${model ?? "-"} -> ${target}`);
-	});
+	}
+}
+
+// One request must never end the process: every open answer and the image being made would go with it.
+const server = http.createServer((request, response) => {
+	handleRequest(request, response).catch((error) => sendRouterError(response, error instanceof URIError ? 400 : 500, error.message));
 });
 
 server.listen(listenPort, "127.0.0.1", () => {

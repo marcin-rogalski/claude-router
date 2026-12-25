@@ -418,6 +418,21 @@ test("a saved key is never sent to a new address: check and update both ask for 
 	});
 });
 
+test("the check of a saved provider uses its own kind, so another kind does not bring the oMLX key along", async () => {
+	const { homeDir } = createHome();
+	const authorizations = [];
+	const fetch = async (url, options) => {
+		if (!url.startsWith("http://192.0.2.10")) return createFetch()(url, options);
+		authorizations.push(options.headers.authorization);
+		return Response.json({ data: [{ id: "m" }] });
+	};
+	await runWithRouterPlugin(homeDir, { fetch }, async ({ worker }) => {
+		await worker.request("providers.add", { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" });
+		await worker.request("providers.check", { providerId: "ollama", kind: "omlx", baseUrl: "http://192.0.2.10:1", apiKey: "" });
+		assert.deepEqual(authorizations, [undefined]);
+	});
+});
+
 test("the check of an unchanged address still uses the saved key", async () => {
 	const { homeDir } = createHome();
 	const authorizations = [];

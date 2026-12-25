@@ -69,9 +69,9 @@ test("a pinned model goes to its provider and an unpinned one to the default", (
 	assert.equal(getProviderForModel(routes, "Qwen4").id, "omlx");
 });
 
-test("a model routed to a provider that is gone falls back to the default", () => {
+test("a model routed to a provider that is gone goes to no other provider", () => {
 	const routes = { ...createRoutesWithOmlx(), providerIdsByModel: { m: "removed" } };
-	assert.equal(getProviderForModel(routes, "m").id, "omlx");
+	assert.throws(() => getProviderForModel(routes, "m"), { code: "noSuchProvider" });
 });
 
 test("saved routes read back the same", () => {
@@ -79,9 +79,12 @@ test("saved routes read back the same", () => {
 	assert.deepEqual(parseProviderRoutes(serialiseProviderRoutes(routes)), routes);
 });
 
-test("a default provider that is not in the list falls back to the first provider", () => {
+test("a default provider that is not in the list is not replaced by another", () => {
 	const routes = parseProviderRoutes(JSON.stringify({ ...createRoutesWithOllama(), defaultProviderId: "gone" }));
-	assert.equal(routes.defaultProviderId, "omlx");
+	assert.equal(routes.defaultProviderId, undefined);
+	assert.throws(() => getProviderForModel(routes, "m"), { code: "modelHasNoProvider" });
+	const withoutDefault = parseProviderRoutes(JSON.stringify({ ...createRoutesWithOllama(), defaultProviderId: undefined }));
+	assert.equal(withoutDefault.defaultProviderId, "omlx", "a file that names no default means the first provider");
 });
 
 test("providers of an unknown kind are dropped when read", () => {
@@ -93,6 +96,12 @@ test("providers of an unknown kind are dropped when read", () => {
 test("a second provider of the same kind gets its own id", () => {
 	const routes = addProvider(createRoutesWithOllama(), { kind: "ollama", name: "Ollama (Studio)", baseUrl: "http://192.0.2.10:11434" });
 	assert.deepEqual(routes.providers.map((provider) => provider.id), ["omlx", "ollama", "ollama-2"]);
+});
+
+test("an address with a login in it is refused, and the error does not repeat it", () => {
+	for (const baseUrl of ["http://user:secret@h:1", "http://user@h:1", "http://:secret@h:1"]) {
+		assert.throws(() => addProvider(createRoutesWithOmlx(), { kind: "ollama", name: "O", baseUrl }), (error) => error.code === "addressHasLogin" && !error.message.includes("secret"));
+	}
 });
 
 test("a provider needs a unique name and an http address", () => {

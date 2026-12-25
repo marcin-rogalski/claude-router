@@ -1,6 +1,7 @@
 import { findFileText, saveFileAtomically } from "./file-store.mjs";
 import { addModelPickerOption, listModelPickerOptions, removeModelPickerOption, setModelPickerLabel } from "./model-picker.mjs";
 import { getModelName } from "./model-names.mjs";
+import { parseJsonFile } from "./runtime/json-file.mjs";
 import { ProviderError } from "./runtime/provider-error.mjs";
 import {
 	addModelRoute,
@@ -22,7 +23,7 @@ export function getProviderRoutes(paths) {
 	const text = findFileText(paths.providerRoutesPath);
 	if (text === undefined) return createDefaultProviderRoutes(paths.homeDir);
 	const imageSettingsText = findFileText(paths.imageSettingsPath);
-	return parseProviderRoutes(text, imageSettingsText === undefined ? undefined : JSON.parse(imageSettingsText));
+	return parseProviderRoutes(text, imageSettingsText === undefined ? undefined : parseJsonFile(imageSettingsText, paths.imageSettingsPath));
 }
 
 export function saveProviderRoutes(paths, routes) {
@@ -35,7 +36,7 @@ export function getClaudeSettings(paths) {
 	const text = findFileText(paths.claudeSettingsPath);
 	if (text === undefined) return { settings: {}, indent: defaultIndent, hasTrailingNewline: true };
 	return {
-		settings: JSON.parse(text),
+		settings: parseJsonFile(text, paths.claudeSettingsPath),
 		indent: text.match(/\n([ \t]+)"/)?.[1] ?? defaultIndent,
 		hasTrailingNewline: text.endsWith("\n"),
 	};

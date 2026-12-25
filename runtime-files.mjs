@@ -6,6 +6,8 @@ import { findFileText, saveFileAtomically } from "./file-store.mjs";
 export const runtimeFileNames = [
 	"router-port.mjs",
 	"provider-error.mjs",
+	"json-file.mjs",
+	"provider-address.mjs",
 	"image-size.mjs",
 	"image-settings.mjs",
 	"providers.mjs",
@@ -13,6 +15,7 @@ export const runtimeFileNames = [
 	"image-error.mjs",
 	"image-details.mjs",
 	"image-files.mjs",
+	"bounded-answer.mjs",
 	"image-generation.mjs",
 	"local-requests.mjs",
 	"image-job.mjs",

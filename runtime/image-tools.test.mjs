@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,10 +19,18 @@ let router;
 let outputDir;
 
 function answerImageRequest(response) {
+	if (provider.waiting) {
+		provider.waiting.push(() => sendImage(response));
+		return;
+	}
 	if (provider.isSilent) {
 		response.on("close", () => (provider.closedCount += 1));
 		return;
 	}
+	sendImage(response);
+}
+
+function sendImage(response) {
 	const { status = 200, body = { data: [{ b64_json: imageBytes.toString("base64"), size: "512x512", steps: 12 }] } } = provider.imageAnswer ?? {};
 	response.writeHead(status, { "content-type": "application/json" });
 	response.end(JSON.stringify(body));
@@ -53,7 +61,7 @@ before(async () => {
 });
 
 beforeEach(() => {
-	Object.assign(provider, { models: [chatModel, createImageModel("painter")], imageAnswer: undefined, isSilent: false });
+	Object.assign(provider, { models: [chatModel, createImageModel("painter")], imageAnswer: undefined, isSilent: false, waiting: undefined });
 	provider.requests.length = 0;
 	router.saveRoutes(createRoutes());
 	outputDir = mkdtempSync(join(tmpdir(), "image-tools-"));
@@ -81,6 +89,13 @@ async function getToolError(name, input) {
 	const result = await callTool(name, input);
 	assert.equal(result.isError, true);
 	return result.content[0].text;
+}
+
+const countImageRequests = () => provider.requests.filter((request) => request.path === "/v1/images/generations").length;
+
+async function waitFor(check) {
+	for (let attempt = 0; attempt < 200 && !check(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.ok(check());
 }
 
 const getLastImageRequest = () => provider.requests.findLast((request) => request.path === "/v1/images/generations");
@@ -225,14 +240,63 @@ test("no provider, no image model, an unknown model and a provider that is down 
 	assert.match(await getToolError("generate_image", { prompt: "x" }), /oMLX at .* does not answer \(ECONNREFUSED\)/);
 });
 
+test("bytes that are not an image are refused, and no file is left", async () => {
+	for (const text of ["#!/bin/sh\necho not an image\n", "<svg xmlns='http://www.w3.org/2000/svg'/>", "RIFF____WAVE", "\x89PNG"]) {
+		provider.imageAnswer = { body: { data: [{ b64_json: Buffer.from(text, "latin1").toString("base64") }] } };
+		assert.match(await getToolError("generate_image", { prompt: "x", output_path: join(outputDir, "x.png") }), /not a PNG, JPEG or WebP image/);
+	}
+	assert.deepEqual(readdirSync(outputDir), []);
+});
+
+test("a number of steps no model needs is refused before any request", async () => {
+	assert.match(await getToolError("generate_image", { prompt: "x", steps: 1_000_000_000 }), /whole number from 1 to 150/);
+	assert.equal(provider.requests.length, 0);
+});
+
+test("images are made one after another, and one that failed does not hold up the next", async () => {
+	provider.waiting = [];
+	const makeImage = (name) => callTool("generate_image", { prompt: name, output_path: join(outputDir, `${name}.png`), size: "512x512" });
+	const calls = ["a", "b", "c"].map(makeImage);
+	provider.imageAnswer = { status: 500, body: {} };
+	for (let done = 0; done < 3; done += 1) {
+		await waitFor(() => provider.waiting.length === done + 1);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.equal(countImageRequests(), done + 1, "a second image was asked for while one was being made");
+		provider.waiting[done]();
+		provider.imageAnswer = undefined;
+	}
+	const results = await Promise.all(calls);
+	assert.equal(results.filter((result) => result.isError).length, 1);
+	assert.equal(readdirSync(outputDir).length, 2);
+});
+
+test("a wrong input is refused at once, also while another image is being made", async () => {
+	provider.waiting = [];
+	const call = callTool("generate_image", { prompt: "a", output_path: join(outputDir, "a.png"), size: "512x512" });
+	await waitFor(() => provider.waiting.length === 1);
+	assert.match(await getToolError("generate_image", { prompt: "" }), /prompt must be/);
+	provider.waiting[0]();
+	assert.equal((await call).isError, undefined);
+});
+
+test("a call that was cancelled while it waited is never sent to the provider", async () => {
+	provider.waiting = [];
+	const first = callTool("generate_image", { prompt: "a", output_path: join(outputDir, "a.png"), size: "512x512" });
+	await waitFor(() => provider.waiting.length === 1);
+	const headers = { "content-type": "application/json", "mcp-session-id": "s" };
+	const waitingCall = await postMessage({ id: 9, method: "tools/call", params: { name: "generate_image", arguments: { prompt: "b" } } }, { headers });
+	await postMessage({ method: "notifications/cancelled", params: { requestId: 9 } }, { headers });
+	assert.doesNotMatch(await waitingCall.text(), /"result"/);
+	provider.waiting[0]();
+	await first;
+	assert.equal((await callTool("list_image_models")).isError, undefined);
+	assert.equal(countImageRequests(), 1);
+});
+
 test("when the client leaves, the request to the provider is closed", async () => {
 	provider.isSilent = true;
 	const controller = new AbortController();
 	const response = await postMessage({ id: 5, method: "tools/call", params: { name: "generate_image", arguments: { prompt: "x" } } }, { signal: controller.signal });
-	const waitFor = async (check) => {
-		for (let attempt = 0; attempt < 200 && !check(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-		assert.ok(check());
-	};
 	await waitFor(() => getLastImageRequest() !== undefined);
 	assert.equal(provider.closedCount, 0);
 	controller.abort();

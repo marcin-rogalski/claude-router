@@ -1,3 +1,5 @@
+import { providerHeader } from "./router-port.mjs";
+
 const maxToolInputChars = 6000;
 // A review can queue behind an image; oMLX itself gives up after 300 s, and Node's fetch does too.
 const reviewTimeoutMs = 280 * 1000;
@@ -26,13 +28,19 @@ export function createHookOutput(reviewer, permissionDecision, reason) {
 	};
 }
 
-function serialiseToolCall(input) {
+function serialiseToolCall(input, translate) {
 	const toolInput = JSON.stringify(input.tool_input ?? {});
-	return JSON.stringify({
-		tool_name: input.tool_name,
-		cwd: input.cwd,
-		tool_input: toolInput.length > maxToolInputChars ? `${toolInput.slice(0, maxToolInputChars)}…(truncated)` : toolInput,
-	});
+	// A verdict on a part of the call would also allow the part the reviewer never saw.
+	if (toolInput.length > maxToolInputChars) throw new Error(translate("hook.callTooLong", { max: maxToolInputChars }));
+	return JSON.stringify({ tool_name: input.tool_name, cwd: input.cwd, tool_input: toolInput });
+}
+
+function findJson(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
 }
 
 export function parseVerdict(reply) {
@@ -40,9 +48,9 @@ export function parseVerdict(reply) {
 		.filter((block) => block?.type === "text")
 		.map((block) => block.text)
 		.join("\n");
-	const verdictText = text.match(/\{[^{}]*"decision"[^{}]*\}/)?.[0];
-	if (!verdictText) throw new Error("no verdict in the reply");
-	const verdict = JSON.parse(verdictText);
+	// The model may quote a verdict from the call it reviews, so only a reply that is nothing but the verdict counts.
+	const verdict = findJson(text);
+	if (!verdict) throw new Error("the reply is not one JSON object");
 	if (verdict.decision !== "allow" && verdict.decision !== "ask") throw new Error(`unknown decision ${verdict.decision}`);
 	return { decision: verdict.decision, reason: String(verdict.reason ?? "") };
 }
@@ -58,15 +66,15 @@ async function findLocalToolUse(input, { routerUrl, fetch }) {
 	return toolUse;
 }
 
-async function fetchVerdict(input, reviewModel, { routerUrl, fetch, translate }) {
+async function fetchVerdict(input, { model, providerId }, { routerUrl, fetch, translate }) {
 	const response = await fetch(`${routerUrl}/v1/messages`, {
 		method: "POST",
-		headers: { "content-type": "application/json", "anthropic-version": "2023-06-01" },
+		headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(providerId && { [providerHeader]: providerId }) },
 		body: JSON.stringify({
-			model: reviewModel,
+			model,
 			max_tokens: 2048,
 			system: createReviewInstructions(translate),
-			messages: [{ role: "user", content: serialiseToolCall(input) }],
+			messages: [{ role: "user", content: serialiseToolCall(input, translate) }],
 		}),
 		signal: AbortSignal.timeout(reviewTimeoutMs),
 	});
@@ -81,7 +89,7 @@ export async function decideToolUse(input, options) {
 	try {
 		toolUse = await findLocalToolUse(input, options);
 		if (!toolUse) return undefined;
-		const verdict = await fetchVerdict(input, toolUse.model, options);
+		const verdict = await fetchVerdict(input, toolUse, options);
 		return createHookOutput(toolUse.model, verdict.decision, verdict.reason || verdict.decision);
 	} catch (error) {
 		return createHookOutput(

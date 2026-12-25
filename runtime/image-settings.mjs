@@ -2,6 +2,8 @@ import { assertImageSizeIsValid, calculateDrawnSize, isImageSize } from "./image
 import { ProviderError } from "./provider-error.mjs";
 
 const maxSizeNameLength = 40;
+/** More than any image model needs. A mistyped number would keep the machine busy for hours. */
+export const maxImageSteps = 150;
 // These have no name here: the panel names them in the owner's language until the owner does.
 const startingSizes = ["1920x1080", "2560x1440", "3840x2160", "1024x1024", "1080x1920"];
 
@@ -16,10 +18,10 @@ const startingSizes = ["1920x1080", "2560x1440", "3840x2160", "1024x1024", "1080
 
 const isSameModel = (left, right) => left?.providerId === right?.providerId && left?.model === right?.model;
 
-const isImageStepCount = (steps) => Number.isInteger(steps) && steps >= 1;
+const isImageStepCount = (steps) => Number.isInteger(steps) && steps >= 1 && steps <= maxImageSteps;
 
 export function assertImageStepsAreValid(steps) {
-	if (!isImageStepCount(steps)) throw new ProviderError("invalidImageSteps", { text: String(steps) });
+	if (!isImageStepCount(steps)) throw new ProviderError("invalidImageSteps", { text: String(steps), max: maxImageSteps });
 }
 
 /** @returns {ImageSettings} */

@@ -649,6 +649,32 @@ test("changing the address of a provider with a saved key opens a hint to type t
 	});
 });
 
+test("an http address away from this computer brings a warning, and the provider can still be saved", async () => {
+	await runWithPanel({}, { width: 240 }, async ({ page, paths }) => {
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressRowAction(page, "Ollama", "Edytuj Ollama");
+		const dialog = page.getByRole("dialog", { name: "Edytuj providera" });
+		const warning = dialog.getByRole("note").filter({ hasText: "bez szyfrowania" });
+		for (const [address, isWarned] of [
+			["http://192.0.2.10:11434", true],
+			["https://192.0.2.10:11434", false],
+			["http://localhost:11434", false],
+			["http://[::1]:11434", false],
+			["http://", false],
+			["http://studio.local:11434", true],
+		]) {
+			await dialog.getByLabel("Adres").fill(address);
+			assert.equal(await warning.count(), isWarned ? 1 : 0, address);
+		}
+		assert.equal(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true, "the warning fits a narrow panel");
+		await dialog.getByRole("button", { name: "Zapisz" }).click();
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(getStoredProvider(paths, "ollama").baseUrl, "http://studio.local:11434");
+		await pressRowAction(page, "Ollama", "Edytuj Ollama");
+		await warning.waitFor();
+	});
+});
+
 test("editing oMLX shows the key field once the address moves, and the key is then required away from this Mac", async () => {
 	await runWithPanel({}, {}, async ({ page, requests, paths }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();

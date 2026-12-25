@@ -39,6 +39,12 @@ test("a router with no provider shows a warning that says so, not a green plug",
 	assert.match(item.tooltip, /nie ma żadnego providera/);
 });
 
+test("a router that cannot read its routes shows a warning that names the file", () => {
+	const item = createHealthItem({ kind: "answered", body: { isHealthy: false, hasRoutes: false, message: "x", providers: [] } }, deployed);
+	assert.equal(item.tone, "warning");
+	assert.match(item.tooltip, /nie może odczytać tras z pliku provider-routes\.json/);
+});
+
 test("an unreachable router shows a red plug", () => {
 	const item = createHealthItem({ kind: "unreachable", reason: "fetch failed" }, deployed);
 	assert.deepEqual([item.icon, item.tone], ["plug", "danger"]);

@@ -158,6 +158,25 @@ test("several images are chosen and deleted from the keyboard, and Escape ends c
 	});
 });
 
+test("a selection whose paths fill more than one request goes to the Trash whole", async () => {
+	const imageFiles = Object.fromEntries(Array.from({ length: 240 }, (_, index) => [`2026-01-01-120000-${String(index).padStart(3, "0")}-${"x".repeat(200)}.png`, { bytes: pixel, savedAt: new Date(2026, 0, 1, 12, 0, 240 - index) }]));
+	await runOnImagesTab({ imageFiles }, {}, async ({ page, trashDir }) => {
+		for (let count = 24; count < 240; count += 24) {
+			await eventually(async () => assert.equal(await page.locator(".router-thumbnail").count(), count));
+			await page.getByRole("button", { name: /^Pokaż więcej/ }).click();
+		}
+		await eventually(async () => assert.equal(await page.locator(".router-thumbnail").count(), 240));
+		await buttonOf(page, "Zaznacz").click();
+		await page.evaluate(() => {
+			for (let index = 0; index < 240; index += 1) document.querySelectorAll(".router-thumbnail")[index].click();
+		});
+		await page.getByText("Zaznaczone: 240").waitFor();
+		await buttonOf(page, "Przenieś do Kosza").click();
+		await page.getByRole("dialog", { name: /Kosza\?/ }).getByRole("button", { name: "Przenieś do Kosza" }).click();
+		await eventually(async () => assert.deepEqual([await page.getByRole("alert").allTextContents(), readdirSync(trashDir).length], [[], 240]));
+	});
+});
+
 test("an image the Trash refuses stays in the library with a message", async () => {
 	await runOnImagesTab({ lockedImageNames: ["2026-01-03-123000-lis.png"] }, {}, async ({ page }) => {
 		await thumbnailOf(page, "lis").click();
@@ -297,6 +316,9 @@ test("the name and the steps of a pinned image model are changed in one dialog, 
 		await dialog.getByLabel("Kroki").fill("dużo");
 		await buttonOf(dialog, "Zapisz").click();
 		await dialog.getByText("„dużo” nie jest liczbą kroków").waitFor();
+		await dialog.getByLabel("Kroki").fill("151");
+		await buttonOf(dialog, "Zapisz").click();
+		await dialog.getByText("„151” nie jest liczbą kroków: podaj liczbę całkowitą od 1 do 150").waitFor();
 		await dialog.getByLabel("Kroki").fill("20");
 		await dialog.getByLabel("Nazwa").fill("Malarz");
 		await page.keyboard.press("Enter");

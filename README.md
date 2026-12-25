@@ -204,11 +204,12 @@ already running gets the tools after a restart.
 | `prompt` | What the image shows. The only required input. The tool asks the agent to write it in English and to keep text that should be visible in the image in its original language. |
 | `output_path` | Absolute path ending in `.png`, `.jpg`, `.jpeg` or `.webp`. Missing folders are created. Without it the image goes to `~/Pictures/claude-router/<date>-<time>-<prompt>.png`. |
 | `size` | For example `1920x1080`. Without it the image gets your default size. The file has exactly this size, see [Sizes](#sizes). |
-| `steps`, `seed` | Without a seed the router picks one and returns it, so the image can be made again. |
+| `steps`, `seed` | At most 150 steps. Without a seed the router picks one and returns it, so the image can be made again. |
 | `model` | One of the models from `list_image_models`. |
 
 It returns the path, seed, model, provider, size, steps and seconds, and a JPEG preview of at most 512 pixels a side. When
 the model drew another size, it returns that size as well, with a note when the file was enlarged. It never overwrites a file: a path that exists is refused before the image is made.
+An answer that is not a PNG, JPEG or WebP image is not saved. Agents' images are made one after another, so a second call waits.
 
 **`list_image_models`** lists the image models, the default one, your sizes, and the providers that do not answer.
 
@@ -244,7 +245,7 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | `sips`, `xattr` | Read the size of an image, fit it, make previews, and write and read its details. |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
-| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, and writes only when something changes. |
+| `~/.claude/settings.json` | Reads it to see the hook. Rewrites it when you pin, unpin or rename a model (the `modelPicker.options` list), and once to raise a `timeout` under 300 on the review hook's entry. Keeps its indentation and file mode, changes the target when the file is a link, and writes only when something changes. |
 | `~/.omlx/settings.json` | Reads the oMLX API key from it. |
 | `launchctl` | Runs `kickstart`, `bootstrap` and `bootout` for your own user's agent. |
 
@@ -259,12 +260,19 @@ The router listens on `127.0.0.1:8098` only.
   key again before the plugin checks or saves it, so a saved key cannot reach a new host by accident. The oMLX
   settings key may move to another address on this Mac (`127.0.0.1`, `localhost`, `::1`).
 - **The Anthropic credential never reaches a local provider.** The router removes `x-api-key` and `authorization`
-  from requests it sends to a local provider.
+  from requests it sends to a local provider. A provider that answers with a redirect gives an error, because your client
+  would follow it with that credential.
+- **A provider gets only `POST /v1/messages` and `/v1/messages/count_tokens`.** The router adds the provider's key, so any
+  other path, such as an admin page of the provider, is refused.
+- **A damaged `provider-routes.json` stops the local models, not Claude.** They get an error that names the file, and no
+  conversation goes to another provider instead. Every model named `claude…` goes to Anthropic, Haiku too, until you mend it.
 - **The approval hook is a convenience, not a security boundary.** In auto mode the hook sends each tool call from
   a local model to that same model and asks it to answer `allow` or `ask`. The tool call can contain text written
   by someone else (a web page, a file, a command output), so a prompt-injected model can approve something
   it should not. A small local model is also less careful than Claude. Use the hook only when you accept that, and
-  keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. For Claude models it gives no opinion.
+  keep sensitive work out of auto mode. When the review fails, the hook answers `ask`. It also asks, without a
+  review, when a call is over 6000 characters, and when the reply is anything but one JSON verdict. For Claude
+  models it gives no opinion.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
   rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one.
@@ -326,9 +334,13 @@ npm run test:node      # the tests that do not need Orca
 - The panel tests drive a real Chromium through `playwright-core`. Install the browser once:
   `npx playwright-core install chromium`.
 - No test reaches the network: providers, the router's upstreams and the launch agent are stubbed or run on local ports.
+- `runtime/fixtures/providers-0.11.0.mjs` is the code of a released version, unchanged. The tests save and read the routes file with
+  it, so that going back one version costs nothing. When you release a version that people go back to, add its copy.
 - `orca plugin check` runs the real worker on your machine, so it is not part of the tests.
 - CI runs on Linux without the Orca CLI, so it runs `npm run test:node` and not the tests that import `orca/testing`
   (the plugin worker and the panel). Run `npm test` locally before you open a pull request.
+- `.githooks/pre-push` runs `npm test` before every push and stops the push when a test fails. It is off until you turn it on in
+  your clone: `git config core.hooksPath .githooks`.
 
 ## License
 

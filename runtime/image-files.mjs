@@ -16,6 +16,12 @@ const previewTimeoutMs = 10 * 1000;
 const fittedJpegQualityPercent = 92;
 const fitTimeoutMs = 60 * 1000;
 
+/** Whether the bytes start like a file of a format the router saves. */
+export function isImage(bytes) {
+	const hasTextAt = (start, text) => bytes.subarray(start, start + text.length).toString("latin1") === text;
+	return hasTextAt(0, "\x89PNG\r\n\x1a\n") || hasTextAt(0, "\xff\xd8\xff") || (hasTextAt(0, "RIFF") && hasTextAt(8, "WEBP"));
+}
+
 export function getImagesDir(homeDir) {
 	return join(homeDir, "Pictures", "claude-router");
 }

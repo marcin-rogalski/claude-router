@@ -7,7 +7,8 @@ import { addModelPickerOption, removeModelPickerOption, setModelPickerLabel } fr
 import { getProviderRoutes, listPinnedModels, pinModel, relabelPinnedModels, saveProviderRoutes, unpinModels } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
-import { addProvider, createDefaultProviderRoutes } from "./runtime/providers.mjs";
+import * as version0110 from "./runtime/fixtures/providers-0.11.0.mjs";
+import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
 
 const { translate } = createTranslator("pl");
 const glimmerOption = { model: "Muse-Glimmer-1.5-30B-INT4-Q4_K", label: "Glimmer 1.5 (lokalny)", description: "Muse Glimmer" };
@@ -167,10 +168,10 @@ test("relabelling writes nothing when no label changes and keeps the file's mode
 const painter = { providerId: "omlx", model: "painter" };
 const sketcher = { providerId: "omlx", model: "sketcher" };
 
-/** What 0.11.0 makes of the routes file on any write: it keeps only the keys it knows, and `change` is what the owner did there. */
-function saveLikeVersion0110(paths, change = (routes) => routes) {
-	const { providers, defaultProviderId, providerIdsByModel, haikuRoute, imageDefaults } = readJson(paths.providerRoutesPath);
-	writeFileSync(paths.providerRoutesPath, JSON.stringify(change({ providers, defaultProviderId, providerIdsByModel, haikuRoute, imageDefaults })));
+/** Reads and writes the routes file with the code of 0.11.0 itself. `change` is what the owner did there. */
+function saveWithVersion0110(paths, change = (routes) => routes) {
+	const routes = version0110.parseProviderRoutes(readFileSync(paths.providerRoutesPath, "utf8"));
+	writeFileSync(paths.providerRoutesPath, version0110.serialiseProviderRoutes(change(routes)));
 }
 
 function createPathsWithImageSettings() {
@@ -195,15 +196,26 @@ test("the image settings have a file of their own, readable by the owner alone, 
 	assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
 });
 
+test("a change made in 0.11.0 costs no other setting of this version", () => {
+	const { paths, imageSettings } = createPathsWithImageSettings();
+	const withKey = addProvider(getProviderRoutes(paths), { kind: "compatible", name: "Remote", baseUrl: "https://models.example", apiKey: "remote-test-key" });
+	const saved = setHaikuRoute({ ...withKey, defaultProviderId: "ollama", providerIdsByModel: { "gemma4:31b": "ollama" } }, { providerId: "omlx", model: "small" });
+	saveProviderRoutes(paths, saved);
+	saveWithVersion0110(paths, (routes) => version0110.addModelRoute(routes, { providerId: "compatible", model: "qwen" }));
+	assert.deepEqual(getProviderRoutes(paths), { ...saved, providerIdsByModel: { "gemma4:31b": "ollama", qwen: "compatible" } });
+	saveWithVersion0110(paths, (routes) => version0110.setImageDefaults(routes, { ...sketcher, size: "1024x1024" }));
+	assert.deepEqual(getProviderRoutes(paths).imageSettings, { ...imageSettings, defaultModel: sketcher });
+});
+
 test("image settings survive a write of 0.11.0 that has nothing to do with them", () => {
 	const { paths, imageSettings } = createPathsWithImageSettings();
-	saveLikeVersion0110(paths, (routes) => ({ ...routes, providerIdsByModel: { qwen: "omlx" } }));
+	saveWithVersion0110(paths, (routes) => ({ ...routes, providerIdsByModel: { qwen: "omlx" } }));
 	assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
 });
 
 test("a default model chosen in 0.11.0 wins after the return, and every other setting stays", () => {
 	const { paths, imageSettings } = createPathsWithImageSettings();
-	saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...sketcher, size: "1024x1024" } }));
+	saveWithVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...sketcher, size: "1024x1024" } }));
 	const expected = { ...imageSettings, defaultModel: sketcher };
 	assert.deepEqual(getProviderRoutes(paths).imageSettings, expected);
 	saveProviderRoutes(paths, getProviderRoutes(paths));
@@ -213,14 +225,14 @@ test("a default model chosen in 0.11.0 wins after the return, and every other se
 test("a model that only 0.11.0 knew is pinned with its steps after the return", () => {
 	const { paths, imageSettings } = createPathsWithImageSettings();
 	const newcomer = { providerId: "omlx", model: "newcomer" };
-	saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...newcomer, steps: 4 } }));
+	saveWithVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...newcomer, steps: 4 } }));
 	assert.deepEqual(getProviderRoutes(paths).imageSettings, { ...imageSettings, pinnedModels: [...imageSettings.pinnedModels, { ...newcomer, steps: 4 }], defaultModel: newcomer });
 });
 
 test("steps changed or cleared for the same default in 0.11.0 win after the return", () => {
 	for (const steps of [20, undefined]) {
 		const { paths } = createPathsWithImageSettings();
-		saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...routes.imageDefaults, steps } }));
+		saveWithVersion0110(paths, (routes) => ({ ...routes, imageDefaults: { ...routes.imageDefaults, steps } }));
 		const [first] = getProviderRoutes(paths).imageSettings.pinnedModels;
 		assert.equal(first.steps, steps);
 	}
@@ -229,7 +241,7 @@ test("steps changed or cleared for the same default in 0.11.0 win after the retu
 test("a default cleared in 0.11.0, or one of a provider that is gone, leaves the own settings", () => {
 	for (const imageDefaults of [undefined, { size: "1024x1024" }, { providerId: "gone", model: "painter" }]) {
 		const { paths, imageSettings } = createPathsWithImageSettings();
-		saveLikeVersion0110(paths, (routes) => ({ ...routes, imageDefaults }));
+		saveWithVersion0110(paths, (routes) => ({ ...routes, imageDefaults }));
 		assert.deepEqual(getProviderRoutes(paths).imageSettings, imageSettings);
 	}
 });
@@ -239,4 +251,14 @@ test("after the last image model is unpinned, nothing pins it again", () => {
 	const { defaultModel: _defaultModel, ...withoutDefault } = imageSettings;
 	saveProviderRoutes(paths, { ...getProviderRoutes(paths), imageSettings: { ...withoutDefault, pinnedModels: [] } });
 	assert.deepEqual([getProviderRoutes(paths).imageSettings.pinnedModels, readJson(paths.providerRoutesPath).imageDefaults], [[], undefined]);
+});
+
+test("a damaged file is named by its path, and its content does not reach the panel or the log", () => {
+	const paths = createHome({ model: "sonnet" });
+	for (const path of [paths.claudeSettingsPath, paths.imageSettingsPath, paths.providerRoutesPath]) {
+		const text = readFileSync(path, "utf8");
+		writeFileSync(path, '{"env":{"TOKEN":sk-FAKE-token"}}');
+		assert.throws(() => listPinnedModels(paths), (error) => error.code === "damagedFile" && path.endsWith(error.params.path) && !error.message.includes("FAKE"));
+		writeFileSync(path, text);
+	}
 });
