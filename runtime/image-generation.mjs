@@ -1,7 +1,9 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { dirname } from "node:path";
+import { Readable } from "node:stream";
+import { setImmediate as waitForEvents, setTimeout as waitMs } from "node:timers/promises";
 import { readAnswer } from "./bounded-answer.mjs";
 import { ImageError } from "./image-error.mjs";
 import { saveImageDetails } from "./image-details.mjs";
@@ -17,6 +19,8 @@ import { hasPhotoConsent } from "./providers.mjs";
 const generationTimeoutMs = 15 * 60 * 1000;
 // Far above any image a model draws, and below the longest text Node can hold.
 const maxAnswerBytes = 256 * 1024 * 1024;
+const sentPartBytes = 64 * 1024;
+const earlyRefusalWaitMs = 100;
 const maxSeed = 2 ** 31 - 1;
 const maxErrorDetailLength = 500;
 const inputNames = ["prompt", "output_path", "size", "steps", "seed", "model"];
@@ -99,31 +103,57 @@ function assertAgentsCanSendPhotos(provider) {
 	);
 }
 
+// A provider can refuse a large body by its headers and close: writing on would fail and lose its answer.
+async function* splitRequest(requestBytes) {
+	if (requestBytes.length > sentPartBytes) await waitMs(earlyRefusalWaitMs);
+	for (let start = 0; start < requestBytes.length; start += sentPartBytes) {
+		yield requestBytes.subarray(start, start + sentPartBytes);
+		await waitForEvents();
+	}
+}
+
 // Node's fetch gives up when response headers take longer than 300 s, and an image can queue that long.
 function post(url, { apiKey, contentType, requestBytes, signal }) {
 	const headers = { "content-type": contentType, "content-length": String(requestBytes.length) };
 	if (apiKey) headers.authorization = `Bearer ${apiKey}`;
 	return new Promise((resolve, reject) => {
+		let hasResponse = false;
 		const request = (url.startsWith("https:") ? https : http).request(url, { method: "POST", headers, signal }, (response) => {
-			readAnswer(response, maxAnswerBytes).then((bytes) => resolve({ status: response.statusCode, text: bytes.toString("utf8") }), reject);
+			hasResponse = true;
+			readAnswer(response, maxAnswerBytes).then((bytes) => {
+				resolve({ status: response.statusCode, text: bytes.toString("utf8") });
+				if (!request.writableFinished) request.destroy();
+			}, reject);
 		});
-		request.on("error", reject);
-		request.end(requestBytes);
+		request.on("error", (error) => {
+			if (!hasResponse) reject(error);
+		});
+		request.flushHeaders();
+		Readable.from(splitRequest(requestBytes)).pipe(request);
 	});
 }
 
 const createJsonBody = (fields) => ({ contentType: "application/json", requestBytes: Buffer.from(JSON.stringify(fields)) });
 
-/** The photos go under neutral names, because a file name can say more than the owner wants to share. */
-async function createMultipartBody(fields, photos) {
-	const form = new FormData();
-	for (const [name, value] of Object.entries(fields)) if (value !== undefined) form.append(name, String(value));
+/**
+ * The photos go under neutral names, because a file name can say more than the owner wants to share.
+ * `FormData` would turn every line break of the prompt into CRLF.
+ */
+function createMultipartBody(fields, photos) {
+	const boundary = `----claude-router-${randomUUID()}`;
+	const parts = Object.entries(fields)
+		.filter(([, value]) => value !== undefined)
+		.map(([name, value]) => ({ disposition: `name="${name}"`, content: String(value) }));
 	photos.forEach(({ bytes }, index) => {
 		const format = findImageFormat(bytes);
-		form.append("image", new Blob([bytes], { type: `image/${format}` }), `image-${index + 1}.${format}`);
+		parts.push({ disposition: `name="image"; filename="image-${index + 1}.${format}"\r\nContent-Type: image/${format}`, content: bytes });
 	});
-	const encoded = new Response(form);
-	return { contentType: encoded.headers.get("content-type"), requestBytes: Buffer.from(await encoded.arrayBuffer()) };
+	const encodedParts = parts.flatMap(({ disposition, content }) => [
+		Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; ${disposition}\r\n\r\n`),
+		Buffer.from(content),
+		Buffer.from("\r\n"),
+	]);
+	return { contentType: `multipart/form-data; boundary=${boundary}`, requestBytes: Buffer.concat([...encodedParts, Buffer.from(`--${boundary}--\r\n`)]) };
 }
 
 function findJson(text) {
@@ -153,7 +183,7 @@ function createRefusal(provider, { status, text }, { apiKey, seconds }) {
 
 async function requestImage(provider, { apiKey, fields, photos, signal, getNowMs }) {
 	const isEdit = photos.length > 0;
-	const body = isEdit ? await createMultipartBody(fields, photos) : createJsonBody(fields);
+	const body = isEdit ? createMultipartBody(fields, photos) : createJsonBody(fields);
 	const startedAtMs = getNowMs();
 	const timeoutSignal = AbortSignal.timeout(generationTimeoutMs);
 	let answer;

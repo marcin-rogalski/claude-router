@@ -62,7 +62,8 @@ before(async () => {
 		const chunks = [];
 		request.on("data", (chunk) => chunks.push(chunk));
 		request.on("end", async () => {
-			provider.requests.push({ path: request.url, headers: request.headers, body: await readRequestBody(request, Buffer.concat(chunks)) });
+			const bytes = Buffer.concat(chunks);
+			provider.requests.push({ path: request.url, headers: request.headers, bytes, body: await readRequestBody(request, bytes) });
 			if (request.url === "/v1/images/generations" || request.url === "/v1/images/edits") return answerImageRequest(response);
 			response.writeHead(200, { "content-type": "application/json" });
 			return response.end(JSON.stringify({ data: provider.models }));
@@ -510,5 +511,31 @@ test("a photo that never opens holds up neither a cancelled edit nor the image a
 	} finally {
 		context.mock.restoreAll();
 		syncBuiltinESMExports();
+	}
+});
+
+test("the provider gets the description of an edit exactly as it was written", async () => {
+	provider.models = [createImageModel("painter", ["edit"])];
+	const prompt = 'first line\nsecond\r\nthird "quoted"\r\n--boundary\r\nContent-Disposition: form-data; name="model"\r\n\r\nother';
+	assert.equal((await callTool("edit_image", { prompt, model: "painter", image_paths: [savePhoto("fox.png")], size: "512x512" })).isError, undefined);
+	const { bytes, body } = getLastEditRequest();
+	assert.ok(bytes.includes(`name="prompt"\r\n\r\n${prompt}\r\n--`));
+	assert.equal(body.model, "painter");
+});
+
+test("the reason of a provider that refuses a large photo before it has read it reaches the agent", async (context) => {
+	const refusing = http.createServer((request, response) => {
+		if (request.method === "GET") return response.end(JSON.stringify({ data: [createImageModel("painter", ["edit"])] }));
+		response.writeHead(413, { connection: "close", "content-type": "application/json" });
+		response.end('{"detail":"Request body too large"}');
+		return request.socket.destroySoon();
+	});
+	context.after(() => refusing.close());
+	await new Promise((resolve) => refusing.listen(0, "127.0.0.1", resolve));
+	const routes = createRoutes();
+	router.saveRoutes({ ...routes, providers: [{ ...routes.providers[0], baseUrl: `http://127.0.0.1:${refusing.address().port}` }] });
+	const photoPath = savePhoto("large.png", Buffer.concat([imageBytes, Buffer.alloc(20 * 1024 ** 2)]));
+	for (let attempt = 0; attempt < 10; attempt += 1) {
+		assert.match(await getToolError("edit_image", { prompt: "x", model: "painter", image_paths: [photoPath], size: "512x512" }), /HTTP 413: Request body too large/);
 	}
 });
