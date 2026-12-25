@@ -1,0 +1,3 @@
+#!/bin/sh
+# CI has no Orca CLI, so only this machine runs the tests of the panel and the worker.
+npm test

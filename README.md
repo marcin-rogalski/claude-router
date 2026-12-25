@@ -339,6 +339,8 @@ npm run test:node      # the tests that do not need Orca
 - `orca plugin check` runs the real worker on your machine, so it is not part of the tests.
 - CI runs on Linux without the Orca CLI, so it runs `npm run test:node` and not the tests that import `orca/testing`
   (the plugin worker and the panel). Run `npm test` locally before you open a pull request.
+- `.githooks/pre-push` runs `npm test` before every push and stops the push when a test fails. It is off until you turn it on in
+  your clone: `git config core.hooksPath .githooks`.
 
 ## License
 
