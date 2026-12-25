@@ -105,7 +105,7 @@ export type GeneratedImage = { path: string; seed: number; model: string; provid
 /** The router runs one image at a time and remembers the last one until it restarts. */
 export type ImageJob =
 	| { phase: "idle" }
-	| ({ phase: "running"; elapsedMs: number } & ImageRequest)
+	| ({ phase: "running"; elapsedMs: number; /** Another job of the router runs first. */ isWaiting?: true } & ImageRequest)
 	| ({ phase: "finished"; image: GeneratedImage } & ImageRequest)
 	| ({ phase: "failed"; error: string; /** Names a dictionary text for `error`, which is written for agents. */ errorCode?: string; errorParams?: Record<string, string | number> } & ImageRequest)
 	| ({ phase: "cancelled" } & ImageRequest);

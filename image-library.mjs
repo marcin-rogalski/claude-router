@@ -1,7 +1,8 @@
 import { basename } from "node:path";
 import { omitUndefinedKeys } from "./json-message.mjs";
-import { createPreview, listImageFiles } from "./runtime/image-files.mjs";
+import { createPreview, imageExtensions } from "./runtime/image-files.mjs";
 import { listImageDetails } from "./runtime/image-details.mjs";
+import { listSavedFiles } from "./runtime/saved-files.mjs";
 
 // Orca refuses an answer to the panel over 1 MiB.
 const maxAnswerLength = 600 * 1024;
@@ -41,7 +42,7 @@ export function createImageLibrary({ imagesDir, listDetails = listImageDetails }
 	const thumbnailsByKey = new Map();
 
 	async function listFiles() {
-		const files = await listImageFiles(imagesDir);
+		const files = await listSavedFiles(imagesDir, imageExtensions);
 		// Another list may replace `detailsByKey` during the wait below, and drop what this one relies on.
 		const knownDetailsByKey = detailsByKey;
 		const newFiles = files.filter((file) => !knownDetailsByKey.has(createFileKey(file)));

@@ -2,11 +2,12 @@ import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { createImageLibrary, createPreviewUrl } from "./image-library.mjs";
 import { chooseImageFiles, copyText, moveToTrash, showInFinder } from "./mac-desktop.mjs";
-import { createPhotoChoice } from "./photo-choice.mjs";
-import { ImageError } from "./runtime/image-error.mjs";
-import { findImageFile, getImagesDir, getImageSize, isImagePath } from "./runtime/image-files.mjs";
+import { createFileChoice } from "./file-choice.mjs";
+import { MediaError } from "./runtime/media-error.mjs";
+import { getImagesDir, getImageSize, isImagePath } from "./runtime/image-files.mjs";
 import { maxPhotoCount } from "./runtime/photo-limits.mjs";
 import { assertPhotosAreValid, getPhotoSize, photoReadTimeoutMs, readPhotos, runWithPhotoCopy } from "./runtime/photos.mjs";
+import { findSavedFile } from "./runtime/saved-files.mjs";
 import { routerUrl } from "./runtime/router-port.mjs";
 
 const requestTimeoutMs = 5000;
@@ -27,7 +28,7 @@ async function resolveLink(path) {
 export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate }) {
 	const imagesDir = getImagesDir(homeDir);
 	const library = createImageLibrary({ imagesDir });
-	const photoChoice = createPhotoChoice({ chooseFiles: choosePhotoFiles, answerWithinMs: photoChoiceAnswerMs });
+	const photoChoice = createFileChoice({ chooseFiles: choosePhotoFiles, answerWithinMs: photoChoiceAnswerMs });
 
 	async function choosePhotoFiles() {
 		const paths = await chooseImageFiles(translate("images.photosWindowPrompt"), { runFile });
@@ -56,7 +57,7 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 	// The panel is a web page, so it may name only the images of this one folder.
 	async function findImage(path) {
 		if (typeof path !== "string" || dirname(path) !== imagesDir || !isImagePath(path)) throw new Error(translate("images.outsideFolder", { folder: imagesDir }));
-		return findImageFile(path);
+		return findSavedFile(path);
 	}
 
 	async function getImagePath(path) {
@@ -74,19 +75,19 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 	/** Reads photos with every failure in the words of the panel. */
 	async function readAllowedPhotos(paths, { signal } = {}) {
 		for (const path of paths) if (!(await canEditPhoto(path))) throw new Error(translate("images.photoNotAdded", { path }));
-		return translateImageErrors(() => readPhotos(paths, { signal, canFollowLinks: false }));
+		return translateMediaErrors(() => readPhotos(paths, { signal, canFollowLinks: false }));
 	}
 
-	async function translateImageErrors(run) {
+	async function translateMediaErrors(run) {
 		try {
 			return await run();
 		} catch (error) {
-			throw error instanceof ImageError ? new Error(translate(`imageError.${error.code}`, error.params)) : error;
+			throw error instanceof MediaError ? new Error(translate(`mediaError.${error.code}`, error.params)) : error;
 		}
 	}
 
 	async function createPanelPhoto(photo) {
-		const [size, previewUrl] = await translateImageErrors(() => Promise.all([getPhotoSize(photo), runWithPhotoCopy(photo, (copyPath) => createPreviewUrl(copyPath, photoPreviewSidePx))]));
+		const [size, previewUrl] = await translateMediaErrors(() => Promise.all([getPhotoSize(photo), runWithPhotoCopy(photo, (copyPath) => createPreviewUrl(copyPath, photoPreviewSidePx))]));
 		return { path: photo.path, name: basename(photo.path), previewUrl, size };
 	}
 
@@ -96,16 +97,16 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 		const signal = AbortSignal.timeout(photoReadTimeoutMs);
 		const readFiles = [];
 		const photos = [];
-		const problems = paths.length > maxPhotoCount ? [translate("imageError.tooManyPhotos", { max: maxPhotoCount })] : [];
+		const problems = paths.length > maxPhotoCount ? [translate("mediaError.tooManyPhotos", { max: maxPhotoCount })] : [];
 		for (const path of paths.slice(0, maxPhotoCount)) {
 			try {
 				const [photo] = await readAllowedPhotos([path], { signal });
-				await translateImageErrors(async () => assertPhotosAreValid([...readFiles, photo]));
+				await translateMediaErrors(async () => assertPhotosAreValid([...readFiles, photo]));
 				photos.push(await createPanelPhoto(photo));
 				readFiles.push(photo);
 			} catch (error) {
 				if (signal.aborted) {
-					problems.push(translate("imageError.photoTooSlow", { path, seconds: photoReadTimeoutMs / 1000 }));
+					problems.push(translate("mediaError.fileTooSlow", { path, seconds: photoReadTimeoutMs / 1000 }));
 					break;
 				}
 				problems.push(error.message);
@@ -145,7 +146,7 @@ export function registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, rou
 	orca.panels.handle("images.moveToTrash", async ({ paths }) => {
 		const files = (await Promise.all(paths.map(findImage))).filter((file) => file !== undefined);
 		if (files.length > 0) await moveToTrash(files.map(({ path }) => path), { runFile });
-		const remaining = await Promise.all(files.map(({ path }) => findImageFile(path)));
+		const remaining = await Promise.all(files.map(({ path }) => findSavedFile(path)));
 		return { remainingPaths: remaining.filter((file) => file !== undefined).map(({ path }) => path) };
 	});
 

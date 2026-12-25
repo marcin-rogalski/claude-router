@@ -167,7 +167,7 @@ test("every failure carries a code and the values that a dictionary needs", asyn
 		assert.deepEqual([job.errorCode, job.errorParams], [code, params], job.error);
 		assert.ok(job.error.length > 0);
 		for (const dictionary of Object.values(dictionariesByLanguage)) {
-			const text = dictionary[`imageError.${code}`] ?? dictionary[`providerError.${code}`];
+			const text = dictionary[`mediaError.${code}`] ?? dictionary[`providerError.${code}`];
 			assert.deepEqual([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort(), Object.keys(params).sort(), code);
 		}
 		await askJob("DELETE");

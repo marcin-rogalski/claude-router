@@ -141,6 +141,18 @@ test("a running image counts seconds and says it survives closing the panel, and
 	}
 });
 
+test("an image behind another job of the router says that it waits, and starts when that one ends", async () => {
+	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, queue }) => {
+		let endOtherJob;
+		queue.runInTurn(() => new Promise((resolve) => (endOtherJob = resolve)), { signal: new AbortController().signal });
+		await generate(page);
+		await page.getByText(/^Czeka na swoją kolej, \d+ s$/).waitFor();
+		await page.getByText("a teraz trwa inne zadanie").waitFor();
+		endOtherJob();
+		await page.getByText(/^Generuję obraz, \d+ s$/).waitFor();
+	});
+});
+
 test("Cancel stops the job in the router and says that oMLX may still keep the GPU busy", async () => {
 	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, imageJob, imagesDir }) => {
 		await generate(page);
@@ -193,7 +205,7 @@ test("a failed image shows the provider's own message and keeps the prompt", asy
 
 test("a failure the router names is told in the panel's language, with the provider's own detail", async () => {
 	const failures = [
-		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model obrazów przez 300 s: Waited 300 s"],
+		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model przez 300 s: Waited 300 s"],
 		[{ code: "invalidImageSize", params: { text: "big", max: 8192 } }, "Nie udało się wygenerować obrazu: „big” nie jest rozmiarem obrazu"],
 		[{ code: "somethingNew", params: {} }, "Nie udało się wygenerować obrazu: written for agents"],
 	];

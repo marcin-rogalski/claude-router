@@ -1,9 +1,10 @@
-import { constants } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { ImageError } from "./image-error.mjs";
-import { findImageFormat, getImageSize, runInTemporaryDir } from "./image-files.mjs";
+import { createFileReader } from "./bounded-file.mjs";
+import { MediaError } from "./media-error.mjs";
+import { findImageFormat, getImageSize } from "./image-files.mjs";
 import { maxPhotoCount } from "./photo-limits.mjs";
+import { runInTemporaryDir } from "./saved-files.mjs";
 
 /** @typedef {{ path: string, bytes: Buffer }} Photo An image given to a model to edit. */
 
@@ -25,13 +26,13 @@ export function assertPhotoPathsAreValid(paths) {
 }
 
 function assertPhotoCountIsAllowed(count) {
-	if (count > maxPhotoCount) throw new ImageError("tooManyPhotos", { max: maxPhotoCount }, `at most ${maxPhotoCount} images can be edited at once`);
+	if (count > maxPhotoCount) throw new MediaError("tooManyPhotos", { max: maxPhotoCount }, `at most ${maxPhotoCount} images can be edited at once`);
 }
 
 function assertPhotoIsValid({ path, bytes }) {
 	const maxMegabytes = toMegabytes(maxPhotoBytes);
-	if (bytes.length > maxPhotoBytes) throw new ImageError("photoTooLarge", { path, maxMegabytes }, `${path} is over ${maxMegabytes} MB`);
-	if (!findImageFormat(bytes)) throw new ImageError("photoNotAnImage", { path }, `${path} is not a PNG, JPEG or WebP image, so it was not sent`);
+	if (bytes.length > maxPhotoBytes) throw new MediaError("photoTooLarge", { path, maxMegabytes }, `${path} is over ${maxMegabytes} MB`);
+	if (!findImageFormat(bytes)) throw new MediaError("photoNotAnImage", { path }, `${path} is not a PNG, JPEG or WebP image, so it was not sent`);
 }
 
 /** @param {Photo[]} photos */
@@ -40,53 +41,21 @@ export function assertPhotosAreValid(photos) {
 	for (const photo of photos) assertPhotoIsValid(photo);
 	const maxMegabytes = toMegabytes(maxTotalPhotoBytes);
 	const byteCount = photos.reduce((sum, { bytes }) => sum + bytes.length, 0);
-	if (byteCount > maxTotalPhotoBytes) throw new ImageError("photosTooLarge", { maxMegabytes }, `the images together are over ${maxMegabytes} MB`);
-}
-
-async function readPhoto(path, { canFollowLinks }) {
-	let file;
-	try {
-		// Every check reads this open file, so replacing it meanwhile changes nothing. Without O_NONBLOCK a named pipe would never open.
-		file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (canFollowLinks ? 0 : constants.O_NOFOLLOW));
-		if (!(await file.stat()).isFile()) throw new ImageError("photoNotAnImage", { path }, `${path} is not a file`);
-		const chunks = [];
-		for await (const chunk of file.createReadStream({ end: maxPhotoBytes, autoClose: false })) chunks.push(chunk);
-		return { path, bytes: Buffer.concat(chunks) };
-	} catch (error) {
-		if (error instanceof ImageError) throw error;
-		if (error.code === "ENOENT") throw new ImageError("photoGone", { path }, `there is no file ${path}`);
-		if (error.code === "ELOOP") throw new ImageError("photoIsLink", { path }, `${path} is a link to another file now`);
-		const reason = error.code ?? error.message;
-		throw new ImageError("photoNotReadable", { path, reason }, `cannot read ${path} (${reason})`);
-	} finally {
-		await file?.close();
-	}
+	if (byteCount > maxTotalPhotoBytes) throw new MediaError("photosTooLarge", { maxMegabytes }, `the images together are over ${maxMegabytes} MB`);
 }
 
 /**
- * Reads the files and rejects unless each one is a real image within the limits. All of them together get `timeoutMs`:
- * a file on a disk that is gone, or one iCloud has to fetch, may never open.
+ * Reads the files and rejects unless each one is a real image within the limits. All of them together get `timeoutMs`.
  * @param {string[]} paths
  * @param {{ signal?: AbortSignal, canFollowLinks?: boolean, timeoutMs?: number }} [options]
  * @returns {Promise<Photo[]>}
  */
 export async function readPhotos(paths, { signal, canFollowLinks = true, timeoutMs = photoReadTimeoutMs } = {}) {
 	assertPhotoCountIsAllowed(paths.length);
-	signal?.throwIfAborted();
-	const timeoutSignal = AbortSignal.timeout(timeoutMs);
-	const givingUp = AbortSignal.any([timeoutSignal, ...(signal ? [signal] : [])]);
-	const givenUp = new Promise((_resolve, reject) => givingUp.addEventListener("abort", () => reject(givingUp.reason), { once: true }));
-	// The time limit also runs out after everything was read.
-	givenUp.catch(() => {});
+	const readFile = createFileReader({ signal, timeoutMs });
 	const photos = [];
 	for (const path of paths) {
-		try {
-			photos.push(await Promise.race([readPhoto(path, { canFollowLinks }), givenUp]));
-		} catch (error) {
-			if (error !== timeoutSignal.reason) throw error;
-			const seconds = timeoutMs / 1000;
-			throw new ImageError("photoTooSlow", { path, seconds }, `${path} could not be read in ${seconds} s, so nothing was sent`);
-		}
+		photos.push({ path, bytes: await readFile(path, { maxBytes: maxPhotoBytes, canFollowLinks }) });
 		assertPhotosAreValid(photos);
 	}
 	return photos;
@@ -162,7 +131,7 @@ export async function runWithPhotoCopy({ path, bytes }, run) {
 			return run(copyPath);
 		});
 	} catch (error) {
-		throw new ImageError("photoDamaged", { path }, `${path} cannot be opened as an image, so it may be damaged: ${error.message}`);
+		throw new MediaError("photoDamaged", { path }, `${path} cannot be opened as an image, so it may be damaged: ${error.message}`);
 	}
 }
 

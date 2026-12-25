@@ -13,6 +13,7 @@ import { createImageTools } from "./image-tools.mjs";
 import { createLocalRequestCheck, sendJson } from "./local-requests.mjs";
 import { parseJsonFile } from "./json-file.mjs";
 import { createMcpEndpoint } from "./mcp-endpoint.mjs";
+import { createMediaQueue } from "./media-queue.mjs";
 import { providerHeader, routerPort } from "./router-port.mjs";
 import {
 	createDefaultProviderRoutes,
@@ -329,15 +330,18 @@ const ownAddressPattern = /^\/(health|usage|tool-uses\/.*)$/;
 const homeDir = homedir();
 const createImageOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
 
-const handleImageJobRequest = createImageJobEndpoint({
-	imageJob: createImageJob({ generate: ({ providerId, photoPaths, ...input }, { photos, signal }) => generateImage(input, { ...createImageOptions(), providerId, photos, isOwnerRequest: true, signal }) }),
-	isFromThisMac,
-});
+const queue = createMediaQueue();
+
+function generateOwnerImage({ providerId, photoPaths, ...input }, { photos, signal, onStart }) {
+	return queue.runInTurn(() => generateImage(input, { ...createImageOptions(), providerId, photos, isOwnerRequest: true, signal }), { signal, onStart });
+}
+
+const handleImageJobRequest = createImageJobEndpoint({ imageJob: createImageJob({ generate: generateOwnerImage }), isFromThisMac });
 
 const handleMcpRequest = createMcpEndpoint({
 	serverInfo: { name: "claude-router", title: "Claude Router", version: "1.0.0" },
 	instructions: "Generates and edits images with a model on the user's own machine.",
-	tools: createImageTools({ homeDir, createOptions: createImageOptions }),
+	tools: createImageTools({ homeDir, createOptions: createImageOptions, queue }),
 	isFromThisMac,
 });
 

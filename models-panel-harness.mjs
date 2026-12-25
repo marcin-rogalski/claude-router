@@ -15,6 +15,7 @@ import { getRouterPaths } from "./router-plugin.mjs";
 import { getImagesDir } from "./runtime/image-files.mjs";
 import { saveImageDetails } from "./runtime/image-details.mjs";
 import { createImageJob } from "./runtime/image-job.mjs";
+import { createMediaQueue } from "./runtime/media-queue.mjs";
 import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
@@ -245,7 +246,10 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	const trashDir = join(homeDir, "trash");
 	const fetched = [];
 	const commands = [];
-	const imageJob = createImageJob({ generate: (request, { photos, signal }) => scenario.generateImage(request, { photos, signal, imagesDir: getImagesDir(homeDir) }) });
+	const queue = createMediaQueue();
+	const imageJob = createImageJob({
+		generate: (request, { photos, signal, onStart }) => queue.runInTurn(() => scenario.generateImage(request, { photos, signal, imagesDir: getImagesDir(homeDir) }), { signal, onStart }),
+	});
 	const fetch = createFixtureFetch(scenario, fetched, imageJob);
 	const runFile = (file, args, options) => {
 		const command = { file, args, options };
@@ -335,6 +339,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 		paths,
 		commands,
 		imageJob,
+		queue,
 		imagesDir: getImagesDir(homeDir),
 		trashDir,
 		namesOf: () => requests.map((request) => request.name),

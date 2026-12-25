@@ -232,7 +232,7 @@ model draws when that image is larger. It answers like `generate_image` and wait
   WebP image, so a path cannot send a text file or a key.
 - An agent can edit any image your account can read, and the provider of the model gets it.
 - **A provider on another computer gets no photo from an agent until you allow it.** Edit the provider on the Providers tab and
-  set "Photos from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
+  set "Files from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
   refusal tells the agent what to ask you for. Changing the address of the provider brings "Refuse" back.
 - The setting covers `edit_image` only. On the Images tab you choose the photos yourself, so the form just tells you where they go.
 

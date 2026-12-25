@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPhotoChoice } from "./photo-choice.mjs";
+import { createFileChoice } from "./file-choice.mjs";
 
 function createWindows() {
 	const windows = [];
 	const chooseFiles = () => new Promise((resolve, reject) => windows.push({ resolve, reject }));
-	return { windows, choice: createPhotoChoice({ chooseFiles, answerWithinMs: 20 }) };
+	return { windows, choice: createFileChoice({ chooseFiles, answerWithinMs: 20 }) };
 }
 
 test("a window that stays open answers nothing yet, and the next question gets the files", async () => {

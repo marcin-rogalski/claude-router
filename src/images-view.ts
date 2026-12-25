@@ -326,6 +326,11 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		const seconds = Math.floor(elapsedMs / 1000);
 		const usualSeconds = findEstimate(job);
 		const isLong = usualSeconds !== undefined && seconds > usualSeconds * longWaitRatio + longWaitMarginSeconds;
+		if (job.isWaiting && !isCancelling) {
+			title.textContent = translate("images.queued", { seconds });
+			title.nextElementSibling!.textContent = translate("images.queuedNote");
+			return;
+		}
 		title.textContent = isCancelling ? translate("images.cancelling") : translate(isLong ? "images.waiting" : "images.running", { seconds });
 		title.nextElementSibling!.textContent = isLong
 			? translate("images.waitingNote")
@@ -335,7 +340,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 	}
 
 	function describeFailedJob({ error, errorCode, errorParams }: Extract<ImageJob, { phase: "failed" }>): string {
-		const key = [`imageError.${errorCode}`, `providerError.${errorCode}`].find((candidate): candidate is MessageKey => Object.hasOwn(en, candidate));
+		const key = [`mediaError.${errorCode}`, `providerError.${errorCode}`].find((candidate): candidate is MessageKey => Object.hasOwn(en, candidate));
 		return key ? translate(key, errorParams) : error;
 	}
 
