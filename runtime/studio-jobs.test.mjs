@@ -114,6 +114,18 @@ test("a cancel ends a running job and a waiting one, and saves nothing", async (
 	}
 });
 
+test("a provider that is slow to list its models is called slow, not without the model", async () => {
+	provider.waitingPaths = ["/v1/models"];
+	await ask("speech", "POST", { text: "x", providerId: "omlx", model: "speaker" });
+	const { errorCode, errorParams, error } = await waitFor(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const { body } = await ask("speech");
+		return body.phase === "failed" ? body : undefined;
+	});
+	assert.deepEqual([errorCode, errorParams], ["providerTooSlow", { provider: "oMLX", seconds: 5 }], error);
+	for (const dictionary of Object.values(dictionariesByLanguage)) assert.match(dictionary["mediaError.providerTooSlow"], /\{provider\}.*\{seconds\}/);
+});
+
 test("the drawing is found inside another one, before talk about its tags and after a draft", async () => {
 	const nested = '<svg viewBox="0 0 9 9"><svg x="1"><circle r="3"/></svg><rect width="3"/></svg>';
 	const draft = '<svg><line x1="1"/></svg>';

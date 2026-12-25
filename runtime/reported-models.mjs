@@ -1,31 +1,39 @@
+import { setTimeout as waitMs } from "node:timers/promises";
 import { findDrawingLimits } from "./image-size.mjs";
 import { unknownTask, withChosenTasks } from "./model-tasks.mjs";
 
-const requestTimeoutMs = 5000;
+export const modelListTimeoutMs = 5000;
+// What marks the helpers comes with the list, so waiting much longer for it would only slow every answer.
+const helperListExtraMs = 500;
 
-/** `code` is `noAnswer`, `badStatus` or `noList`. */
+/** `code` is `noAnswer`, `badStatus` or `noList`. `isTooSlow` marks a provider that is there and did not answer in time. */
 export class ModelListError extends Error {
-	constructor(code, params, message) {
+	constructor(code, params, message, { isTooSlow = false } = {}) {
 		super(message);
 		this.code = code;
 		this.params = params;
+		this.isTooSlow = isTooSlow;
 	}
 }
 
-async function fetchList(provider, { path, listName, apiKey, fetch, signal }) {
+async function fetchList(provider, { path, listName, apiKey, fetch, signal, redirect }) {
 	const url = `${provider.baseUrl.replace(/\/$/, "")}${path}`;
+	const timeoutSignal = AbortSignal.timeout(modelListTimeoutMs);
+	const createNoAnswerError = (reason) => new ModelListError("noAnswer", { reason }, reason, { isTooSlow: timeoutSignal.aborted });
 	let response;
 	try {
 		response = await fetch(url, {
 			headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-			signal: AbortSignal.any([AbortSignal.timeout(requestTimeoutMs), ...(signal ? [signal] : [])]),
+			signal: AbortSignal.any([timeoutSignal, ...(signal ? [signal] : [])]),
+			...(redirect && { redirect }),
 		});
 	} catch (error) {
-		const reason = error.cause?.code ?? error.message;
-		throw new ModelListError("noAnswer", { reason }, reason);
+		throw createNoAnswerError(error.cause?.code ?? error.message);
 	}
 	if (!response.ok) throw new ModelListError("badStatus", { status: response.status, url }, `HTTP ${response.status}`);
-	const list = (await response.json().catch(() => undefined))?.[listName];
+	const body = await response.json().catch(() => undefined);
+	if (body === undefined && timeoutSignal.aborted) throw createNoAnswerError(timeoutSignal.reason.message);
+	const list = body?.[listName];
 	if (!Array.isArray(list)) throw new ModelListError("noList", {}, "no model list");
 	return list;
 }
@@ -60,6 +68,33 @@ function describeOmlxModel({ id, model_type: modelType, engine_type: engineType,
 }
 
 const fetchOmlxModels = async (provider, options) => (await fetchOpenAiList(provider, options)).map(describeOmlxModel);
+
+const listOmlxNames = ({ id, model_alias: alias, additional_aliases: otherAliases }) => [id, alias, ...(Array.isArray(otherAliases) ? otherAliases : [])];
+
+/** The names of the models that only speed up another model. None when the server does not say in time. */
+async function listOmlxHelperNames(provider, { modelsAnswer, ...options }) {
+	const controller = new AbortController();
+	const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : [])]);
+	const stopWaiting = () => waitMs(helperListExtraMs, undefined, { signal: controller.signal });
+	try {
+		const statuses = await Promise.race([
+			fetchList(provider, { ...options, signal, path: "/v1/models/status", listName: "models", redirect: "error" }),
+			modelsAnswer.then(stopWaiting).then(() => []),
+		]);
+		return new Set(statuses.filter((status) => status?.is_helper === true).flatMap(listOmlxNames));
+	} catch {
+		return new Set();
+	} finally {
+		controller.abort();
+	}
+}
+
+/** Reads the models of an oMLX without what they can do for the ones that only help another model. */
+async function fetchOmlxModelsWithHelpers(provider, options) {
+	const modelsAnswer = fetchOmlxModels(provider, options);
+	const [models, helperNames] = await Promise.all([modelsAnswer, listOmlxHelperNames(provider, { ...options, modelsAnswer })]);
+	return models.map((model) => (helperNames.has(model.id) ? { ...model, tasks: [] } : model));
+}
 
 function listOllamaTasks(capabilities) {
 	if (!Array.isArray(capabilities) || capabilities.length === 0) return [unknownTask];
@@ -109,9 +144,11 @@ const readersByKind = { omlx: fetchOmlxModels, ollama: fetchOllamaModels, lmstud
 
 /**
  * Asks a provider for its models, each as `{ id, tasks, drawingLimits?, canOwnerSetTasks? }`. `canOwnerSetTasks`
- * marks a model its provider says nothing about. Throws a `ModelListError`.
+ * marks a model its provider says nothing about. With `findsHelpers` an oMLX is also asked which models only help
+ * another one, and those have no tasks. Throws a `ModelListError`.
  */
-export async function fetchReportedModels(provider, { apiKey, fetch, signal, chosenModelTasks }) {
-	const models = await readersByKind[provider.kind](provider, { apiKey, fetch, signal });
+export async function fetchReportedModels(provider, { apiKey, fetch, signal, chosenModelTasks, findsHelpers = false }) {
+	const fetchModels = findsHelpers && provider.kind === "omlx" ? fetchOmlxModelsWithHelpers : readersByKind[provider.kind];
+	const models = await fetchModels(provider, { apiKey, fetch, signal });
 	return models.map((model) => withChosenTasks(model, { providerId: provider.id, chosenModelTasks }));
 }

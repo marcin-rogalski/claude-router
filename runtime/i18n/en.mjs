@@ -325,6 +325,7 @@ export const en = {
 	"mediaError.fileGone": "there is no file {path}",
 	"mediaError.fileIsLink": "{path} is a link to another file now",
 	"mediaError.diskNotAnswering": "the disk with {path} does not answer",
+	"mediaError.providerTooSlow": "{provider} did not tell its models in {seconds} s, so it may be busy or starting. Try again",
 	"mediaError.fileTooSlow": "{path} could not be read in {seconds} s",
 	"mediaError.photoDamaged": "{path} cannot be opened as an image, so it may be damaged",
 	"mediaError.fileNotReadable": "cannot read {path} ({reason})",

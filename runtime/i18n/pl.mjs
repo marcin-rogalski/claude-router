@@ -324,6 +324,7 @@ export const pl = {
 	"mediaError.fileGone": "nie ma pliku {path}",
 	"mediaError.fileIsLink": "{path} jest teraz dowiązaniem do innego pliku",
 	"mediaError.diskNotAnswering": "dysk, na którym jest {path}, nie odpowiada",
+	"mediaError.providerTooSlow": "{provider} nie podał swoich modeli w {seconds} s. Może być zajęty albo dopiero startować. Spróbuj ponownie",
 	"mediaError.fileTooSlow": "nie udało się odczytać {path} w {seconds} s",
 	"mediaError.photoDamaged": "{path} nie daje się otworzyć jako obraz, więc plik może być uszkodzony",
 	"mediaError.fileNotReadable": "nie można odczytać {path} ({reason})",

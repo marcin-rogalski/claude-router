@@ -90,6 +90,16 @@ test("the list tells the models of each kind, their voices and the default", asy
 	assert.match(await getError("generate_vector", { prompt: "x" }), /pass model; available for vector: writer, nameless/);
 });
 
+test("an oMLX model that only helps another one is not offered and does not count as a second model", async () => {
+	provider.models = [{ id: "writer", model_type: "llm" }, { id: "writer-draft", model_type: "llm" }, { id: "draft-alias", model_type: "llm" }];
+	provider.answers["/v1/models/status"] = (response, sendJson) =>
+		sendJson(response, { models: [{ id: "writer", is_helper: false }, { id: "writer-draft", is_helper: true, additional_aliases: ["draft-alias"] }, null] });
+	assert.deepEqual(getValue(await call("list_media_models")).vector.map(({ model, isDefault }) => [model, isDefault]), [["writer", true]]);
+	assert.equal(getValue(await call("generate_vector", { prompt: "x" })).model, "writer");
+	assert.match(await getError("generate_vector", { prompt: "x", model: "writer-draft" }), /cannot do this/);
+	assert.equal(provider.listRequests("/v1/models/status")[0].headers.authorization, "Bearer omlx-test-key");
+});
+
 test("an agent sends no recording to another computer until the owner allows it for that provider", async () => {
 	// Not a loopback name, so it counts as another computer, yet the system connects it to this one.
 	const baseUrl = `http://0.0.0.0:${provider.port}`;

@@ -1,20 +1,30 @@
 import { hasTask, canMakeOrEditImages } from "./model-tasks.mjs";
-import { fetchReportedModels } from "./reported-models.mjs";
+import { MediaError } from "./media-error.mjs";
+import { fetchReportedModels, modelListTimeoutMs } from "./reported-models.mjs";
 
-/** Asks every provider, the default one first. One that fails is listed in `failures`, so its models are not reported as missing. */
-export async function fetchModelCatalog(routes, { findApiKey, fetch, signal }) {
+/** Asks every provider, the default one first. One that fails is listed in `failures`, so its models are not reported as missing. `findsHelpers` is that of `fetchReportedModels`. */
+export async function fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers }) {
 	const isDefault = (provider) => provider.id === routes.defaultProviderId;
 	const providers = [...routes.providers].sort((left, right) => Number(isDefault(right)) - Number(isDefault(left)));
 	const { chosenModelTasks } = routes.studioSettings;
-	const answers = await Promise.allSettled(providers.map(async (provider) => fetchReportedModels(provider, { apiKey: findApiKey(provider), fetch, signal, chosenModelTasks })));
+	const answers = await Promise.allSettled(providers.map(async (provider) => fetchReportedModels(provider, { apiKey: findApiKey(provider), fetch, signal, chosenModelTasks, findsHelpers })));
 	const models = [];
 	const failures = [];
 	answers.forEach((answer, index) => {
 		const provider = providers[index];
 		if (answer.status === "fulfilled") models.push(...answer.value.map(({ id, tasks, drawingLimits }) => ({ model: id, provider, tasks, drawingLimits })));
-		else failures.push({ provider, reason: answer.reason?.message ?? String(answer.reason) });
+		else failures.push({ provider, reason: answer.reason?.message ?? String(answer.reason), isTooSlow: answer.reason?.isTooSlow === true });
 	});
 	return { models, failures };
+}
+
+/** Throws when a model may be missing only because its provider was slow. Without `providerId` any provider may have it. */
+export function assertProviderWasInTime(failures, providerId) {
+	const slowFailure = failures.find(({ provider, isTooSlow }) => isTooSlow && (providerId === undefined || provider.id === providerId));
+	if (!slowFailure) return;
+	const { name } = slowFailure.provider;
+	const seconds = modelListTimeoutMs / 1000;
+	throw new MediaError("providerTooSlow", { provider: name, seconds }, `${name} did not tell its models in ${seconds} s, so it is unknown what it offers now: it may be busy or starting, so try again`);
 }
 
 export async function fetchImageCatalog(routes, options) {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inspect } from "node:util";
 import { canChat } from "./model-tasks.mjs";
 import { fetchReportedModels } from "./reported-models.mjs";
 
@@ -113,4 +114,45 @@ test("a provider that is down says so once, without a second question", async ()
 	};
 	await assert.rejects(fetchReportedModels(createProvider("ollama"), { fetch, chosenModelTasks: [] }), { code: "noAnswer", message: "ECONNREFUSED" });
 	assert.equal(callCount, 1);
+});
+
+test("only an oMLX is asked which models are helpers, and only on request", async () => {
+	const answers = { "/v1/models": { data: [{ id: "a" }] }, "/api/tags": { models: [{ name: "a" }] }, "/api/v1/models": { models: [] }, "/v1/models/status": { models: [{ id: "a", is_helper: true }] } };
+	for (const kind of ["omlx", "ollama", "lmstudio", "compatible"]) {
+		for (const findsHelpers of [true, false]) {
+			const { fetch, paths } = createFetch(answers);
+			const [model] = await fetchReportedModels(createProvider(kind), { fetch, chosenModelTasks: [], findsHelpers });
+			const isAsked = kind === "omlx" && findsHelpers;
+			assert.deepEqual([paths.includes("/v1/models/status"), model.tasks], [isAsked, isAsked ? [] : ["unknown"]], kind);
+		}
+	}
+});
+
+test("without a usable answer about helpers the list stays as it is, comes soon, and the key is not told", async (t) => {
+	const written = [];
+	for (const name of ["log", "warn", "error"]) t.mock.method(console, name, (...values) => written.push(...values));
+	const refusals = {
+		missing: () => new Response("", { status: 404 }),
+		refused: () => Response.json({ detail: "bad key sk-secret" }, { status: 401 }),
+		"not JSON": () => new Response("<html>"),
+		"another shape": () => Response.json({ models: { a: 1 } }),
+		odd: () => Response.json({ models: [null, 7, { is_helper: "yes", id: "a" }, { is_helper: true }] }),
+		broken: () => Promise.reject(new Error("sk-secret")),
+		silent: (signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+	};
+	for (const [name, answer] of Object.entries(refusals)) {
+		const fetch = async (url, { signal }) => (url.endsWith("/status") ? answer(signal) : Response.json({ data: [{ id: "a", model_type: "llm" }] }));
+		const startedAtMs = Date.now();
+		assert.deepEqual(await fetchReportedModels(createProvider("omlx"), { apiKey: "sk-secret", fetch, chosenModelTasks: [], findsHelpers: true }), [{ id: "a", tasks: ["chat"] }], name);
+		assert.ok(Date.now() - startedAtMs < 2000, name);
+	}
+	const fetch = async (url) => (url.endsWith("/status") ? Response.json({ models: [] }) : new Response("", { status: 500 }));
+	await assert.rejects(fetchReportedModels(createProvider("omlx"), { apiKey: "sk-secret", fetch, chosenModelTasks: [], findsHelpers: true }), (error) => error.code === "badStatus" && !inspect(error).includes("sk-secret"));
+	assert.ok(!inspect(written, { depth: null, maxStringLength: null }).includes("sk-secret"));
+});
+
+test("a server that sends the start of its list and then nothing is too slow, not without a list", async (t) => {
+	t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort(new Error("too late")));
+	const fetch = async () => ({ ok: true, json: () => Promise.reject(new Error("aborted")) });
+	await assert.rejects(fetchReportedModels(createProvider("omlx"), { fetch, chosenModelTasks: [] }), { code: "noAnswer", isTooSlow: true });
 });

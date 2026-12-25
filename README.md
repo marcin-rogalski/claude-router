@@ -154,7 +154,7 @@ only where it fits.
 
 | Provider | Where the answer comes from |
 | --- | --- |
-| oMLX | `model_type` and `tasks` in `/v1/models`. Its admin API adds helper models, the size and whether a model is in memory. |
+| oMLX | `model_type` and `tasks` in `/v1/models`. The router also reads `is_helper` in `/v1/models/status`, so a model that only speeds up another one is not offered. In the panel its admin API adds helper models, the size and whether a model is in memory. |
 | Ollama | `capabilities` in `/api/tags`. Image models are offered nowhere, because the Ollama server refuses them. A model transcribes when it has both `completion` and `audio`. |
 | LM Studio | `type` in `/api/v1/models`: `llm`, `embedding` or `decision`. An older server without that list gives only names. |
 | Any other server | The same fields as oMLX when it has them, and otherwise only names. |

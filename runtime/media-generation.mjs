@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { assertAgentsCanSendFiles, canAgentsSendFiles } from "./file-consent.mjs";
-import { fetchModelCatalog } from "./image-models.mjs";
+import { assertProviderWasInTime, fetchModelCatalog } from "./image-models.mjs";
 import { recordMediaDetails } from "./media-details.mjs";
 import { MediaError } from "./media-error.mjs";
 import { canModelMake, getMediaKind, getMediaLibrary, mediaKinds } from "./media-kinds.mjs";
@@ -31,15 +31,18 @@ function getModel(kind, { models: allModels, failures }, routes, { model: reques
 		const requested = [findDefaultModel(models, routes.studioSettings.defaultModels[kind.id]), ...models].find((model) => model && isRequested(model));
 		if (requested) return requested;
 		if (allModels.some(isRequested)) throw new MediaError("modelCannotDoThis", { model: requestedModel }, `${requestedModel} cannot do this; ${advice}`);
+		assertProviderWasInTime(failures, providerId);
 		throw new MediaError("mediaModelGone", { model: requestedModel }, `there is no model ${requestedModel}; ${advice}`);
 	}
 	if (models.length === 0) {
+		assertProviderWasInTime(failures);
 		if (failures.length > 0) throw new MediaError("noMediaModelAvailable", { failures: describeFailures(failures) }, `no model for ${kind.id} is available${downNote}`);
 		throw new MediaError("noMediaModelOffered", {}, `no provider offers a model for ${kind.id}`);
 	}
 	const chosen = routes.studioSettings.defaultModels[kind.id];
 	const model = findDefaultModel(models, chosen);
 	if (model) return model;
+	if (chosen) assertProviderWasInTime(failures, chosen.providerId);
 	if (chosen) throw new MediaError("mediaModelGone", { model: chosen.model }, `the default model ${chosen.model} is not available: pass model; ${advice}`);
 	throw new MediaError("noDefaultMediaModel", {}, `there are several models and no default: pass model; ${advice}`);
 }
@@ -61,7 +64,7 @@ export async function makeMedia(kindId, input, { routes, homeDir, findApiKey, fe
 	assertMediaInputIsValid(kindId, input);
 	const kind = getMediaKind(kindId);
 	const maker = makersByKind[kind.id];
-	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal });
+	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers: kind.task === "chat" });
 	const { model, provider } = getModel(kind, catalog, routes, input);
 	const { audioFile, outputPath } = input;
 	if (audioFile && !isOwnerRequest) assertAgentsCanSendFiles(provider);
@@ -84,7 +87,7 @@ export async function makeMedia(kindId, input, { routes, homeDir, findApiKey, fe
 
 /** Lists the models for every kind, with what an agent needs to choose one. */
 export async function listMediaModels({ routes, findApiKey, fetch, signal }) {
-	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal });
+	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers: true });
 	const describeModel = async (kind, { model, provider }, isDefault) => ({
 		model,
 		provider: provider.name,

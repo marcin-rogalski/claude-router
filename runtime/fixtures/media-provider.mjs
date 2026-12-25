@@ -20,7 +20,7 @@ async function readBody(headers, bytes) {
 
 /**
  * Starts a provider on this Mac that serves every media kind. `answers` replaces the answer of a path with a function
- * of the response, and a path in `waitingPaths` is held in `held` until the test calls it.
+ * of the response, a path no answer is known for answers 404, and a path in `waitingPaths` is held in `held` until the test calls it.
  */
 export async function startMediaProvider() {
 	const provider = { requests: [] };
@@ -46,7 +46,8 @@ export async function startMediaProvider() {
 		request.on("end", async () => {
 			const { pathname, search } = new URL(request.url, "http://stub");
 			provider.requests.push({ path: pathname, search, headers: request.headers, body: await readBody(request.headers, Buffer.concat(chunks)) });
-			const answer = () => (provider.answers[pathname] ?? answersByPath[pathname])(response, sendJson);
+			const sendNotFound = () => sendJson(response, { error: { message: "Not Found" } }, 404);
+			const answer = () => (provider.answers[pathname] ?? answersByPath[pathname] ?? sendNotFound)(response, sendJson);
 			if (!provider.waitingPaths.includes(pathname)) return answer();
 			provider.held.push(answer);
 			response.on("close", () => (provider.closedCount += 1));

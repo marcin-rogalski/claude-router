@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { assertAgentsCanSendFiles, canAgentsSendFiles } from "./file-consent.mjs";
 import { recordImageDetails } from "./image-details.mjs";
 import { findImageFormat, fitImage, getImageFormatFromPath, getImagesDir, imageExtensions } from "./image-files.mjs";
-import { fetchImageCatalog, findDefaultEditingModel, findDefaultGeneratingModel } from "./image-models.mjs";
+import { assertProviderWasInTime, fetchImageCatalog, findDefaultEditingModel, findDefaultGeneratingModel } from "./image-models.mjs";
 import { assertImageStepsAreValid, findPinnedImageModel } from "./image-settings.mjs";
 import { assertImageSizeIsValid, calculateDrawnSize, calculateEditedSize, calculateEnlargement, isImageSize } from "./image-size.mjs";
 import { assertPhotoPathsAreValid, getPhotoSize, readPhotos } from "./photos.mjs";
@@ -46,6 +46,7 @@ function assertCatalogHasImageModels({ imageModels, failures }, routes) {
 	if (imageModels.length > 0) return;
 	const providerNames = routes.providers.map((provider) => provider.name).join(", ");
 	if (failures.length === 0) throw new MediaError("noImageModelOffered", { providers: providerNames }, `no provider offers an image model (asked: ${providerNames})`);
+	assertProviderWasInTime(failures);
 	const failureList = failures.map(({ provider, reason }) => `${provider.name} (${provider.baseUrl}, ${reason})`).join("; ");
 	throw new MediaError("noImageModelAvailable", { failures: failureList }, `no image model is available: ${describeFailures(failures)}`);
 }
@@ -56,6 +57,7 @@ function getImageModel(catalog, routes, { model: requestedModel, providerId, isE
 	const imageModels = catalog.imageModels.filter(({ canEdit, canGenerate }) => (isEdit ? canEdit : canGenerate));
 	const downNote = failures.length > 0 ? `. ${describeFailures(failures)}` : "";
 	if (imageModels.length === 0) {
+		assertProviderWasInTime(failures);
 		if (isEdit) throw new MediaError("noEditingModel", {}, `no image model can edit an image${downNote}`);
 		throw new MediaError("noGeneratingModel", {}, `the image models can only edit an image${downNote}`);
 	}
@@ -71,11 +73,14 @@ function getImageModel(catalog, routes, { model: requestedModel, providerId, isE
 			if (isEdit) throw new MediaError("modelCannotEdit", { model: requestedModel }, `${requestedModel} cannot edit an image; these can: ${modelNames}${downNote}`);
 			throw new MediaError("modelCannotGenerate", { model: requestedModel }, `${requestedModel} can only edit an image; these can make one: ${modelNames}${downNote}`);
 		}
+		if (!requested) assertProviderWasInTime(failures, providerId);
 		if (!requested) throw new MediaError("imageModelGone", { model: requestedModel }, `there is no image model ${requestedModel}; available: ${modelNames}${downNote}`);
 		return requested;
 	}
 	if (defaultImageModel) return defaultImageModel;
 	const chosenModel = routes.imageSettings.defaultModel?.model;
+	const missingChoice = missingModel ?? (isEdit ? undefined : routes.imageSettings.defaultModel);
+	if (missingChoice) assertProviderWasInTime(failures, missingChoice.providerId);
 	const advice = `pass model, one of ${modelNames}${downNote}`;
 	if (missingModel) throw new MediaError("editingModelGone", { model: missingModel.model }, `the pinned image model ${missingModel.model} is not available, so no photo was sent: ${advice}`);
 	if (isEdit) throw new MediaError("noPinnedEditingModel", {}, `no pinned image model can edit an image: ${advice}`);
