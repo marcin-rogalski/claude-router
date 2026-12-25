@@ -484,7 +484,7 @@ test("a photo never goes to another provider in place of a pinned model that is 
 	router.saveRoutes(createRoutes());
 	assert.match(await getToolError("edit_image", input), /no pinned image model can edit an image/);
 	assert.equal(getLastEditRequest(), undefined);
-	assert.equal((await callTool("edit_image", { ...input, model: "other-editor" })).isError, undefined);
+	assert.equal((await callTool("edit_image", { ...input, model: "other-editor", size: "512x512" })).isError, undefined);
 });
 
 test("a photo that never opens holds up neither a cancelled edit nor the image after it", async (context) => {
