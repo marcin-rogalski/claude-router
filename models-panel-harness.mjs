@@ -26,6 +26,9 @@ const panelOrigin = "https://plugin.test";
 // Orca's policy for sandboxed-ui panels, as the design system's tests have it.
 const orcaPanelContentSecurityPolicy =
 	"default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+// Orca refuses a larger message between the panel and its worker.
+const maxRequestBytes = 64 * 1024;
+const maxAnswerBytes = 1024 * 1024;
 const contentTypes = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
 export const themes = {
@@ -174,6 +177,11 @@ export const defaultScenario = {
 	workerLocale: "pl-PL",
 };
 
+function assertMessageFits(message, maxBytes, label) {
+	const byteCount = Buffer.byteLength(JSON.stringify(message) ?? "");
+	if (byteCount > maxBytes) throw new Error(`${label} has ${byteCount} bytes, over the ${maxBytes} Orca allows`);
+}
+
 let browserPromise;
 const getBrowser = () => (browserPromise ??= chromium.launch());
 export const closeBrowser = async () => (await browserPromise)?.close();
@@ -273,7 +281,9 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	});
 	await page.exposeFunction("__orcaRequest", async (name, input) => {
 		requests.push({ name, input });
+		assertMessageFits(input, maxRequestBytes, `the request ${name}`);
 		const output = await worker.request(name, input);
+		assertMessageFits(output, maxAnswerBytes, `the answer to ${name}`);
 		responses.push({ name, output });
 		return output;
 	});
