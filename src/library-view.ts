@@ -4,19 +4,21 @@ import { openConfirmDialog } from "./confirm-dialog.ts";
 import { formatImageName } from "./format.ts";
 import { openImageDialog } from "./image-dialog.ts";
 import { getThumbnailKey, type LibraryStore } from "./library-store.ts";
-import { createElement, createNote, replaceChildrenInPlace, setFocusKey } from "./panel-elements.ts";
+import { createElement, createNote, createPictureButton, replaceChildrenInPlace, setFocusKey } from "./panel-elements.ts";
 import type { ImageDetails, LibraryImage, ModelNames } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
 const searchDelayMs = 250;
 const rowKey = "library";
 
-export type LibraryViewActions = { reuseImage(details: ImageDetails): void };
+type Thumbnail = { element: HTMLElement; button: HTMLButtonElement; editButton: HTMLButtonElement };
+
+export type LibraryViewActions = { reuseImage(details: ImageDetails): void; editImage(path: string): void };
 
 /** Draws the library once and updates it in place, so a search being typed and the focused picture survive a refresh. */
 export function createLibraryView(store: LibraryStore, actions: LibraryViewActions, sections: SectionMemory, translator: Translator) {
 	const { translate, locale } = translator;
-	const thumbnailsByKey = new Map<string, HTMLButtonElement>();
+	const thumbnailsByKey = new Map<string, Thumbnail>();
 	let modelNames: ModelNames = {};
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -59,15 +61,18 @@ export function createLibraryView(store: LibraryStore, actions: LibraryViewActio
 		selectButton.focus();
 	}
 
+	const listThumbnailButtons = () => [...grid.querySelectorAll<HTMLButtonElement>(".router-thumbnail")];
+
 	async function showMore() {
 		const shownCount = store.getState().images?.length ?? 0;
 		await store.loadMore();
-		(grid.children[shownCount] as HTMLElement | undefined)?.focus();
+		listThumbnailButtons()[shownCount]?.focus();
 	}
 
 	/** Focus goes to the picture that took the place of the first one removed, or to the search when none is left. */
 	function focusNear(index: number) {
-		const neighbour = grid.children[Math.min(index, grid.children.length - 1)] as HTMLElement | undefined;
+		const buttons = listThumbnailButtons();
+		const neighbour = buttons[Math.min(index, buttons.length - 1)];
 		(neighbour ?? searchInput).focus();
 	}
 
@@ -98,24 +103,29 @@ export function createLibraryView(store: LibraryStore, actions: LibraryViewActio
 				showInFinder: store.showInFinder,
 				copyPath: store.copyPath,
 				reuseImage: actions.reuseImage,
+				editImage: actions.editImage,
 				requestTrash: (closeDialog, onCancel) => requestTrash([image.path], onCancel, closeDialog),
 			},
 		);
 	}
 
-	function createThumbnail(image: LibraryImage): HTMLButtonElement {
+	function createThumbnail(image: LibraryImage): Thumbnail {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "router-thumbnail";
 		button.title = image.details?.prompt.slice(0, 200) ?? formatImageName(image.name);
 		button.append(createElement("ds-meta router-thumbnail__name", document.createTextNode(formatImageName(image.name))));
 		button.addEventListener("click", () => (store.getState().isSelecting ? store.toggleSelected(image.path) : openImage(image)));
-		return setFocusKey(button, rowKey, image.path);
+		const editButton = createPictureButton({ label: translate("library.editImage", { name: formatImageName(image.name) }), tooltip: translate("library.edit"), icon: "edit", onClick: () => actions.editImage(image.path) });
+		setFocusKey(button, rowKey, image.path);
+		setFocusKey(editButton, `${rowKey}-edit`, image.path);
+		return { element: createElement("router-thumbnail-card", button, editButton), button, editButton };
 	}
 
-	function syncThumbnail(button: HTMLButtonElement, image: LibraryImage) {
+	function syncThumbnail({ button, editButton }: Thumbnail, image: LibraryImage) {
 		const { thumbnailUrls, isSelecting, selectedPaths } = store.getState();
 		const name = formatImageName(image.name);
+		editButton.hidden = isSelecting;
 		button.setAttribute("aria-label", translate(isSelecting ? "library.selectImage" : "library.showImage", { name }));
 		if (isSelecting) button.setAttribute("aria-pressed", String(selectedPaths.includes(image.path)));
 		else button.removeAttribute("aria-pressed");
@@ -128,16 +138,16 @@ export function createLibraryView(store: LibraryStore, actions: LibraryViewActio
 	}
 
 	function syncGrid(images: LibraryImage[]) {
-		const buttons = images.map((image) => {
+		const thumbnails = images.map((image) => {
 			const key = getThumbnailKey(image);
-			const button = thumbnailsByKey.get(key) ?? createThumbnail(image);
-			thumbnailsByKey.set(key, button);
-			syncThumbnail(button, image);
-			return button;
+			const thumbnail = thumbnailsByKey.get(key) ?? createThumbnail(image);
+			thumbnailsByKey.set(key, thumbnail);
+			syncThumbnail(thumbnail, image);
+			return thumbnail;
 		});
-		const shown = new Set(buttons);
-		for (const [key, button] of thumbnailsByKey) if (!shown.has(button)) thumbnailsByKey.delete(key);
-		replaceChildrenInPlace(grid, buttons);
+		const shown = new Set(thumbnails);
+		for (const [key, thumbnail] of thumbnailsByKey) if (!shown.has(thumbnail)) thumbnailsByKey.delete(key);
+		replaceChildrenInPlace(grid, thumbnails.map(({ element: card }) => card));
 	}
 
 	function createNotes(): HTMLElement[] {

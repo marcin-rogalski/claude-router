@@ -25,3 +25,5 @@ export function formatImageName(fileName: string): string {
 	const slug = nameWithoutExtension.match(/^\d{4}-\d{2}-\d{2}-\d{6}-(.+)$/)?.[1];
 	return slug === undefined ? nameWithoutExtension : slug.replaceAll("-", " ");
 }
+
+export const getImageNameFromPath = (path: string) => formatImageName(path.slice(path.lastIndexOf("/") + 1));

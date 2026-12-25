@@ -98,8 +98,8 @@ test("Use again fills the form with the image's own values and puts the cursor i
 	await runOnImagesTab({}, {}, async ({ page }) => {
 		await thumbnailOf(page, "lis").click();
 		await buttonOf(page, "Użyj ponownie").click();
-		const values = await Promise.all(["Opis obrazu", "Rozmiar", "Ziarno"].map((label) => page.locator(".router-card").first().getByLabel(label, { exact: true }).inputValue()));
-		assert.deepEqual(values, ["Rudy lis czyta mapę", "3840x2160", "7"]);
+		const readForm = () => Promise.all(["Opis obrazu", "Rozmiar", "Ziarno"].map((label) => page.locator(".router-card").first().getByLabel(label, { exact: true }).inputValue()));
+		await eventually(async () => assert.deepEqual(await readForm(), ["Rudy lis czyta mapę", "3840x2160", "7"]));
 		assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
 		assert.equal(await page.getByText(/nie jest przypięty/).count(), 0);
 	});
@@ -361,5 +361,19 @@ test("no dialog or section sticks out of a 240 px panel", async () => {
 		await assertNothingSticksOut("the sizes");
 		await buttonOf(page, "Dodaj rozmiar").click();
 		await assertNothingSticksOut("a new size");
+	});
+});
+
+test("a model that only edits can be pinned first and still does not become the default", async () => {
+	await runWithPanel({ imageModelIds: [painterId, sketcherId], imageModelTasks: { [painterId]: ["edit"] } }, {}, async ({ page, paths }) => {
+		const section = sectionOf(page);
+		await pressRowAction(section, "Tiny Painter 1.0", "Przypnij");
+		await eventually(() => assert.deepEqual(getSettings(paths).pinnedModels, [{ ...painter, isEditOnly: true }]));
+		assert.equal(getSettings(paths).defaultModel, undefined);
+		await pressRowAction(section, "Big Sketcher 2", "Przypnij");
+		await eventually(() => assert.deepEqual(getSettings(paths).defaultModel, sketcher));
+		assert.deepEqual(getSettings(paths).pinnedModels[1], sketcher);
+		const star = buttonOf(section.locator(".ds-list-row", { hasText: "Tiny Painter 1.0" }), "Ustaw jako domyślny");
+		assert.match(await star.getAttribute("aria-description"), /tylko edytuje zdjęcia/);
 	});
 });

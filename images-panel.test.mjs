@@ -496,7 +496,7 @@ test("the whole way from the prompt to the path works from the keyboard", async 
 		const getFocusedText = () => page.evaluate(() => document.activeElement.textContent);
 		await promptOf(page).focus();
 		await page.keyboard.type("Pies");
-		for (let press = 0; press < 5; press += 1) await page.keyboard.press("Tab");
+		for (let press = 0; press < 6; press += 1) await page.keyboard.press("Tab");
 		assert.equal(await getFocusedText(), "Generuj obraz");
 		await page.keyboard.press("Enter");
 		await eventually(async () => assert.equal(await getFocusedText(), "Anuluj"));

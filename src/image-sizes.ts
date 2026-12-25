@@ -33,11 +33,11 @@ export function findSizeBeforeEnlarging(size: string | undefined, limits: Drawin
 }
 
 /** How long the latest images of this model took at the size it would draw now. Undefined when there were none. */
-export function findUsualSeconds(timings: ImageTiming[], request: { providerId: string; model: string; size: string; steps?: number; limits?: DrawingLimits }): number | undefined {
+export function findUsualSeconds(timings: ImageTiming[], request: { providerId: string; model: string; size: string; steps?: number; limits?: DrawingLimits; isEdit: boolean }): number | undefined {
 	if (!isImageSize(request.size)) return undefined;
 	const drawnSize = calculateDrawnSize(request.size, request.limits);
 	const seconds = timings
-		.filter((timing) => timing.providerId === request.providerId && timing.model === request.model && timing.drawnSize === drawnSize)
+		.filter((timing) => timing.providerId === request.providerId && timing.model === request.model && timing.drawnSize === drawnSize && timing.isEdit === request.isEdit)
 		.filter((timing) => request.steps === undefined || timing.steps === request.steps)
 		.slice(0, comparedTimings)
 		.map((timing) => timing.seconds)

@@ -10,9 +10,9 @@ What it does:
 - Shows a panel that lists the models of every provider you add, pins them to the Claude Code model
   picker, picks the default provider and picks the model that answers Claude Haiku requests. Each model shows a
   short display name, which you can change.
-- Makes images in the panel with a local model, and keeps them in a library you can search and tidy up. See
+- Makes and edits images in the panel with a local model, and keeps them in a library you can search and tidy up. See
   [The Images tab](#the-images-tab).
-- Gives agents two MCP tools, `generate_image` and `list_image_models`, that make images with a local model. See
+- Gives agents three MCP tools, `generate_image`, `edit_image` and `list_image_models`, for images from a local model. See
   [Images for agents](#images-for-agents).
 - Shows router health and your Claude 5-hour and weekly limits in the Orca status bar.
 - Deploys a Claude Code `PreToolUse` hook that lets the local model review its own tool calls in auto mode.
@@ -153,13 +153,25 @@ saved in `~/Pictures/claude-router`, and the tab shows it with its seed and time
 seed. A description in English usually works better, because a model can misunderstand another language. The panel sends
 what you wrote and translates nothing.
 
+**To edit a photo**, add it to the form and write what to change. A photo comes from your disk with Add photos, which opens the
+macOS window for files, or from the library with Edit on a thumbnail or in the details. You can add up to 16 PNG, JPEG or
+WebP files, 25 MB each and 100 MB together. How many of them a model takes depends on the model.
+
+- The model list then holds only pinned models that edit. The Image models section marks them with "edits photos".
+- The size follows the first photo, or is the closest one the model draws when the photo is larger. You can choose another.
+- The result is a new file in the library, and the photo stays as it is. The details say what an image was made from. Use again
+  brings the photos back, as long as they are where they were.
+- **A photo leaves this computer when the provider is on another one.** The form then names the provider and its address. The
+  provider gets the whole file, with everything a camera stored in it, such as the place. The form also warns when the
+  connection is not encrypted. File names are not sent.
+
 - **Models.** The list holds the image models you pinned in the Image models section of the Models tab, and starts with the
   default one. A choice here does not change the default that agents use. With nothing pinned, the tab sends you to Models.
 - **Sizes.** The list starts with Full HD, 2K, 4K, a square and a portrait size. The pencil next to it lets you add, change
   and remove sizes and choose the default, which agents get too. When you remove the default, the first size left becomes
   the default. The last size cannot be removed. See [Sizes](#sizes) for what happens when a model cannot draw one.
-- **Time.** The tab shows how long recent images with the same model, drawn size and steps took. Without such images it gives
-  no number.
+- **Time.** The tab shows how long recent images with the same model, drawn size and steps took. Edits and new images count
+  apart. Without such images it gives no number.
 - **The router makes the image, not the panel.** You can close the panel or change the tab. When you come back, the image is
   still running or ready. The router keeps one image job at a time in memory, so a restart of the router loses a running image.
 - **Cancel** closes the router's request to the provider, and nothing is saved. oMLX still finishes an image it has already
@@ -171,11 +183,12 @@ what you wrote and translates nothing.
 made there. An image an agent saved elsewhere is not in it, and links are left out.
 
 - Search looks in descriptions and file names. Case and diacritics do not matter.
-- A picture opens with its description, model, size, seed, steps, time and date. Use again fills the form with them.
+- A picture opens with its description, model, size, seed, steps, time and date, and the photos it was made from. Use again
+  fills the form with them.
 - Move to Trash works on one image or on several you select, and asks first. Nothing is deleted for good: you can put an
   image back in Finder until the Trash is emptied.
 - The router keeps these details on the file itself, in the extended attribute `dev.claude-router.image`. They follow the
-  file when you rename it. The description is part of them, and some ways of sharing a file keep such attributes. Remove
+  file when you rename it. The description and the full paths of edited photos are part of them, and some ways of sharing a file keep such attributes. Remove
   it with `xattr -d dev.claude-router.image <file>`. An image from before 0.12.0 has no details and shows its name and date.
 
 ### Sizes
@@ -211,16 +224,37 @@ It returns the path, seed, model, provider, size, steps and seconds, and a JPEG 
 the model drew another size, it returns that size as well, with a note when the file was enlarged. It never overwrites a file: a path that exists is refused before the image is made.
 An answer that is not a PNG, JPEG or WebP image is not saved. Agents' images are made one after another, so a second call waits.
 
-**`list_image_models`** lists the image models, the default one, your sizes, and the providers that do not answer.
+**`edit_image`** makes a new image from existing ones. It takes `prompt` and `image_paths`, a list of 1 to 16 absolute paths, and
+the same optional inputs as `generate_image`. Without `size` the result gets the size of the first image, or the closest one the
+model draws when that image is larger. It answers like `generate_image` and waits in the same queue.
+
+- The router follows a link first, then checks the bytes it is about to send. It sends only files that start like a PNG, JPEG or
+  WebP image, so a path cannot send a text file or a key.
+- An agent can edit any image your account can read, and the provider of the model gets it.
+- **A provider on another computer gets no photo from an agent until you allow it.** Edit the provider on the Providers tab and
+  set "Photos from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
+  refusal tells the agent what to ask you for. Changing the address of the provider brings "Refuse" back.
+- The setting covers `edit_image` only. On the Images tab you choose the photos yourself, so the form just tells you where they go.
+
+**`list_image_models`** lists the image models, your sizes, and the providers that do not answer. For each model it says whether it
+generates (`canGenerate`), edits (`canEdit`), is the default for either (`isDefault`, `isDefaultForEditing`), runs on this
+computer (`isOnThisComputer`), and can get photos from agents (`canAgentsSendPhotos`).
 
 **Which provider can do it.** The router asks every provider for `/v1/models`. A model counts as an image model when the
-provider reports `model_type` or `engine_type` as `image`, and it is offered when its `tasks` hold `generation` or are not
-given. The provider must serve `POST /v1/images/generations` with `b64_json`. Today that is an oMLX build with image
-support. The official oMLX, Ollama and LM Studio do not serve it. The panel lists image models in a section of their own on
-the Models tab. Pinning one never adds it to the Claude Code model picker.
+provider reports `model_type` or `engine_type` as `image`, and its `tasks` say what it does: `generation`, `edit` or
+both. Without `tasks` it only generates. The provider must serve `POST /v1/images/generations` with `b64_json`, and for edits
+`POST /v1/images/edits` as multipart, with one `image` part for each photo. Today that is an oMLX build with image support.
+The official oMLX, Ollama and LM Studio do not serve it. The panel lists image models in a section of their own on the Models
+tab. Pinning one never adds it to the Claude Code model picker.
+
+**The model for an edit.** Without `model`, `edit_image` takes the default model when it edits, and otherwise the first pinned
+one that does. When a pinned model that comes earlier is not available, or no pinned model edits, the call is refused and the
+agent must name a model. So a photo never goes to another provider just because one of them is down. The Images tab follows the
+same rule: a model that is not available stays chosen, and Generate waits until you start its provider or choose another.
 
 **The default model.** Agents get the default image model when they name none. The first one you pin becomes the default, and
 you can choose another in the Image models section. When you unpin the default, the first pinned one left takes its place.
+A model that only edits photos never becomes the default, because the default also makes new images.
 With nothing pinned, the only image model there is becomes the default, and with several the agent must name one. A choice
 works from the next call, without a restart. Each pinned model keeps its own number of steps.
 
@@ -240,8 +274,9 @@ The plugin is a `trusted-worker`: it runs with your user account, not in a sandb
 | --- | --- |
 | `~/.local/share/claude-router/` | Writes the router and its modules, the hook files and the `i18n/` dictionaries. Writes `provider-routes.json` and `image-settings.json` (both mode 0600), `usage.json` and `locale.txt` (the language, for the hook). |
 | `~/Pictures/claude-router/` | The images of the Images tab, and those of `generate_image` that got no `output_path`. With one, the router writes a new image file at that path. The router writes how an image was made onto the file, as the extended attribute `dev.claude-router.image`. The panel reads this folder and moves an image to the macOS Trash when you confirm it. |
-| The system's temporary folder | A small JPEG preview of an image, and the image itself while `sips` fits it to its size. Both are removed at once. |
-| `open`, `pbcopy`, `osascript` | Show in Finder runs `open -R`. Copy path replaces the contents of the clipboard. Move to Trash runs `osascript`, which asks macOS to move the file. |
+| The system's temporary folder | A small JPEG preview of an image, the image itself while `sips` fits it to its size, and a copy of a photo while its size is read. All are removed at once. |
+| `open`, `pbcopy`, `osascript` | Show in Finder runs `open -R`. Copy path replaces the contents of the clipboard. Move to Trash runs `osascript`, which asks macOS to move the file. Add photos runs `osascript`, which opens the window for files. |
+| Photos you edit | Read when you add them and again when you press Generate, and sent to the provider of the model. Never changed. |
 | `sips`, `xattr` | Read the size of an image, fit it, make previews, and write and read its details. |
 | `~/Library/LaunchAgents/dev.claude-router.plist` | Writes the launch agent. Removes `com.marcinrogalski.claude-router.plist` if it exists. |
 | `~/Library/Logs/claude-router.log` | The router's output: one line per request with time, path, model and target. No request bodies. The file is not rotated. |
@@ -275,15 +310,18 @@ The router listens on `127.0.0.1:8098` only.
   models it gives no opinion.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
-  rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one.
+  rebinding. Through it a caller can only create new image files, with your account's rights, and never overwrite one,
+  and send image files it names to a provider you added. A provider on another computer gets them only after you allow it.
+  This limits the tool, not an agent that can run commands: such an agent can send files and change settings without it.
   Provider keys are never returned, and the headers an agent sends never reach a provider.
 - **The image job address, `/images/job`, follows the same rules.** Any program on this Mac can read the last prompt, start an
-  image or cancel it. A web page cannot.
+  image or cancel it. A web page cannot. It takes the bytes of photos and opens no file by its path.
 - `/health`, `/usage` and `/tool-uses/<id>` on the router answer without authentication, on the loopback interface only, and
   refuse web pages in the same way. A request to a model is refused when it carries another site's `Origin`. Its `Host` is not
   checked, so a container or a tunnel can still reach the router under another name.
 - **The panel can name only images directly inside `~/Pictures/claude-router`.** The worker refuses every other path,
-  and it moves only image files to the Trash, never links or folders.
+  and it moves only image files to the Trash, never links or folders. As a photo to edit it also accepts a file you chose in the
+  macOS window, and one that an image of the library was made from. A file that was replaced by a link after that is refused.
 
 ## Glossary
 
@@ -309,12 +347,13 @@ The router listens on `127.0.0.1:8098` only.
   rewrite it. Claude Code watches its settings files, and its documentation says most edits reach a running session,
   but it does not say whether `modelPicker` is one of them. Open `/model` in a new session to see a changed label for
   sure.
-- **Image model**: a model the provider reports as an image model. It makes images and cannot chat.
+- **Image model**: a model the provider reports as an image model. It makes images, edits them or both, and cannot chat.
+- **Photo**: an image given to a model to edit, whether a camera or a model made it.
 - **Pinned image model**: an image model offered on the Images tab, with its own number of steps. One of them is the default,
   which agents get. It is not a pin in the Claude Code model picker.
 - **Image size**: a named width and height in the owner's list. One is the default. The **drawn size** is the one the model
   was asked for, before the file is cut or enlarged.
-- **Image job**: the one image the router makes for the Images tab. It is running, finished, failed or cancelled.
+- **Image job**: the one image the router makes or edits for the Images tab. It is running, finished, failed or cancelled.
 - **Haiku route**: the local model that answers the requests Claude Code makes to its small Haiku model.
 
 ## Development

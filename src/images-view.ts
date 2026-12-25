@@ -3,13 +3,16 @@ import { en } from "../runtime/i18n/en.mjs";
 import type { MessageKey, Translator } from "../runtime/i18n/translator.mjs";
 import { getModelName } from "../model-names.mjs";
 import { createSelect, createTextArea, setSelectOptions, type SelectOption } from "./form-controls.ts";
-import { formatImageName } from "./format.ts";
-import { findDrawingLimitsOfModel, findImageModelChoice, isSameImageModel, type ImageModelChoice } from "./image-model-choice.ts";
+import { formatAddress, getImageNameFromPath } from "./format.ts";
+import { findDrawingLimitsOfModel, findImageModelChoice, isSameImageModel, listChoosableImageModels, type ImageModelChoice } from "./image-model-choice.ts";
 import { findSizeBeforeEnlarging, findUsualSeconds, formatImageSize, listImageSizeOptions } from "./image-sizes.ts";
 import type { ImagesState, ImagesStore } from "./images-store.ts";
 import { createElement, createNote, createNoteWithButton, getFocusedKey, restoreFocus, setFocusKey } from "./panel-elements.ts";
 import type { PanelState } from "./panel-store.ts";
-import { calculateEnlargement, type DrawingLimits } from "../runtime/image-size.mjs";
+import type { PhotosStore } from "./photos-store.ts";
+import { createPhotosField } from "./photos-view.ts";
+import { calculateEditedSize, calculateEnlargement, type DrawingLimits } from "../runtime/image-size.mjs";
+import { isLoopbackBaseUrl, isReadableOnNetwork } from "../runtime/provider-address.mjs";
 import type { GeneratedImage, ImageDetails, ImageJob, ImageModelRef, ImageRequest, ImageTiming, RouterConfig } from "./protocol.ts";
 import { doubleClickMs } from "./row-lock.ts";
 
@@ -19,6 +22,8 @@ const maxSeed = 2 ** 31 - 1;
 // An image queues behind other answers for a few seconds without that being worth a word.
 const longWaitRatio = 1.5;
 const longWaitMarginSeconds = 10;
+// The value of the size nobody chose while a photo is edited.
+const photoSizeValue = "";
 const resultRowKey = "image-result";
 
 export type ImagesViewActions = {
@@ -54,12 +59,12 @@ function createRedraw(container: HTMLElement, createContent: () => Node[]) {
  * Draws the Images tab once and then updates it in place: a prompt being typed must survive the
  * seconds ticking and every refresh.
  */
-export function createImagesView(store: ImagesStore, actions: ImagesViewActions, library: HTMLElement, { translate, locale }: Translator) {
+export function createImagesView(store: ImagesStore, photosStore: PhotosStore, actions: ImagesViewActions, library: HTMLElement, { translate, locale }: Translator) {
 	let panelState: PanelState | undefined;
 	let choice: ImageModelChoice = { status: "loading" };
 	let hasLoadedJob = false;
 	let chosenModel: ImageModelRef | undefined;
-	/** Undefined follows the default. */
+	/** Undefined follows the photo while one is edited, and the default otherwise. */
 	let chosenSize: string | undefined;
 	let isChosenSizeListed = false;
 	let announcedPhase: string | undefined;
@@ -70,6 +75,10 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 
 	const promptInput = createTextArea({ placeholder: translate("images.promptPlaceholder"), rows: 3, onInput: syncForm });
 	const promptField = createField({ label: translate("images.prompt"), control: promptInput, hint: translate("images.promptHint") });
+	const promptLabel = promptField.querySelector(".ds-field__label")!;
+	const photosField = createPhotosField(photosStore, translate);
+	const photosNote = createNote("");
+	photosNote.setAttribute("role", "status");
 	const promptHintId = promptInput.getAttribute("aria-describedby")!;
 	const modelSelect = createSelect({
 		value: "",
@@ -83,7 +92,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		value: "",
 		options: [],
 		onChange: (size) => {
-			chosenSize = size;
+			chosenSize = size === photoSizeValue ? undefined : size;
 			sync();
 		},
 	});
@@ -106,10 +115,12 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	const cancelButton = createButton({ label: translate("common.cancel"), onClick: () => isLocked(cancelButton) || void store.cancel() });
 	const form = createCard(
 		promptField,
+		photosField.element,
 		createElement("router-field-pair", createField({ label: translate("images.model"), control: modelSelect }), seedField),
 		sizeField,
 		enlargedNote,
 		modelNote,
+		photosNote,
 		formError,
 		createElement("router-image-start", estimate, generateButton, cancelButton),
 	);
@@ -124,6 +135,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 
 	const findLimits = (imageModel: Partial<ImageModelRef>) => findDrawingLimitsOfModel(panelState?.catalogs ?? null, imageModel);
 	const findChosenLimits = () => (choice.status === "ready" ? findLimits(choice) : undefined);
+	const isEditing = () => photosStore.getState().photos.length > 0;
 	const isRunning = () => store.getState().job?.phase === "running";
 
 	function findSeed(): number | undefined {
@@ -156,7 +168,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	}
 
 	function generate() {
-		const error = findFormError() ?? (promptInput.value.trim() === "" ? { text: translate("images.promptMissing"), control: promptInput } : undefined);
+		const error = findFormError() ?? (promptInput.value.trim() === "" ? { text: translate(isEditing() ? "images.editPromptMissing" : "images.promptMissing"), control: promptInput } : undefined);
 		if (error) {
 			showFormError(error);
 			error.control.focus();
@@ -164,7 +176,9 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		}
 		if (choice.status !== "ready") return;
 		const { providerId, model } = choice;
-		startImage({ prompt: promptInput.value.trim(), size: sizeSelect.value, seed: findSeed(), providerId, model });
+		const photoPaths = photosStore.getState().photos.map(({ path }) => path);
+		const size = sizeSelect.value === photoSizeValue ? undefined : sizeSelect.value;
+		startImage({ prompt: promptInput.value.trim(), size, seed: findSeed(), providerId, model, ...(photoPaths.length > 0 && { photoPaths }) });
 	}
 
 	function startImage(request: ImageRequest) {
@@ -192,7 +206,8 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		wasRunning = isBusy;
 		const hasCancelFocus = document.activeElement === cancelButton;
 		showFormError(findFormError());
-		generateButton.disabled = choice.status !== "ready";
+		const { isLoading, isChoosing } = photosStore.getState();
+		generateButton.disabled = choice.status !== "ready" || isLoading || isChoosing;
 		generateButton.hidden = isBusy;
 		cancelButton.hidden = !isBusy;
 		if (hasCancelFocus && !isBusy) generateButton.focus();
@@ -212,34 +227,72 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		};
 	}
 
-	function syncChoices({ imageSettings, modelNames }: RouterConfig) {
-		const { pinnedModels, defaultModel, sizes, defaultSize } = imageSettings;
+	const findPhotoSize = (imageModel: Partial<ImageModelRef>) => {
+		const [photo] = photosStore.getState().photos;
+		return photo && calculateEditedSize(photo.size, findLimits(imageModel));
+	};
+
+	function listSizeOptions({ sizes, defaultSize }: RouterConfig["imageSettings"]): SelectOption[] {
+		if (!isEditing()) return listImageSizeOptions(sizes, [chosenSize ?? defaultSize], translate);
+		const photoSize = choice.status === "ready" ? findPhotoSize(choice) : undefined;
+		const label = photoSize === undefined ? translate("images.sizeLikePhoto") : translate("images.sizeLikePhotoIs", { size: formatImageSize(photoSize) });
+		return [{ value: photoSizeValue, label }, ...listImageSizeOptions(sizes, chosenSize === undefined ? [] : [chosenSize], translate)];
+	}
+
+	function syncPrompt() {
+		const label = translate(isEditing() ? "images.editPrompt" : "images.prompt");
+		if (promptLabel.textContent !== label) promptLabel.textContent = label;
+		promptInput.placeholder = translate(isEditing() ? "images.editPromptPlaceholder" : "images.promptPlaceholder");
+	}
+
+	/** Says who gets the photos when that is not this computer. */
+	function syncPhotosNote({ providers }: RouterConfig) {
+		const providerId = choice.status === "ready" ? choice.providerId : undefined;
+		const provider = providers.find(({ id }) => id === providerId);
+		const isLeaving = isEditing() && provider !== undefined && !isLoopbackBaseUrl(provider.baseUrl);
+		photosNote.hidden = !isLeaving;
+		if (!isLeaving) return;
+		const texts = [translate("images.photosLeaveComputer", { provider: provider.name, address: formatAddress(provider.baseUrl) })];
+		if (isReadableOnNetwork(provider.baseUrl)) texts.push(translate("images.photosReadableOnNetwork"));
+		const text = texts.join(" ");
+		if (photosNote.textContent !== text) photosNote.textContent = text;
+	}
+
+	function syncChoices(config: RouterConfig) {
+		const { imageSettings, modelNames } = config;
+		const { sizes, defaultSize } = imageSettings;
 		form.hidden = choice.status === "nothingPinned";
-		const imageModel = pinnedModels.find((pinned) => isSameImageModel(pinned, chosenModel)) ?? defaultModel;
-		const modelOptions = pinnedModels.map((pinned) => ({ value: createModelValue(pinned), label: getModelName(modelNames, pinned.providerId, pinned.model) }));
+		const imageModel = choice.status === "ready" || choice.status === "unavailable" ? { providerId: choice.providerId, model: choice.model } : undefined;
+		const choosable = listChoosableImageModels(config, panelState?.catalogs ?? null, { isEdit: isEditing() });
+		const listed = imageModel && !choosable.some((candidate) => isSameImageModel(candidate, imageModel)) ? [imageModel, ...choosable] : choosable;
+		const modelOptions = listed.map((pinned) => ({ value: createModelValue(pinned), label: getModelName(modelNames, pinned.providerId, pinned.model) }));
 		syncModelOptions(modelOptions, imageModel ? createModelValue(imageModel) : "");
 		modelSelect.title = imageModel?.model ?? "";
+		modelSelect.disabled = modelOptions.length === 0;
 		// A size the owner has just removed from the list goes, while one brought by an older image stays.
 		const isListed = sizes.some(({ size }) => size === chosenSize);
 		if (isChosenSizeListed && !isListed) chosenSize = undefined;
 		isChosenSizeListed = isListed;
-		const size = chosenSize ?? defaultSize;
-		syncSizeOptions(listImageSizeOptions(sizes, [size], translate), size);
+		const size = chosenSize ?? (isEditing() ? undefined : defaultSize);
+		syncSizeOptions(listSizeOptions(imageSettings), size ?? photoSizeValue);
 		const drawnSize = findSizeBeforeEnlarging(size, findChosenLimits());
 		enlargedNote.hidden = drawnSize === undefined;
-		enlargedNote.textContent = drawnSize === undefined ? "" : translate("images.willEnlarge", { size: formatImageSize(size), drawnSize: formatImageSize(drawnSize) });
+		enlargedNote.textContent = size === undefined || drawnSize === undefined ? "" : translate("images.willEnlarge", { size: formatImageSize(size), drawnSize: formatImageSize(drawnSize) });
 	}
 
-	function findEstimate(request: Partial<ImageModelRef> & { size?: string }): number | undefined {
+	function findEstimate(request: Partial<ImageModelRef> & { size?: string; photoPaths?: string[] }): number | undefined {
 		const { imageSettings } = panelState?.config ?? {};
-		const { providerId, model, size = imageSettings?.defaultSize } = request;
+		const { providerId, model, photoPaths } = request;
+		const isEdit = photoPaths !== undefined;
+		const isPhotoShown = isEdit && photosStore.getState().photos[0]?.path === photoPaths[0];
+		const size = request.size ?? (isPhotoShown ? findPhotoSize(request) : isEdit ? undefined : imageSettings?.defaultSize);
 		if (!imageSettings || providerId === undefined || model === undefined || size === undefined) return undefined;
 		const steps = imageSettings.pinnedModels.find((pinned) => isSameImageModel(pinned, request))?.steps;
-		return findUsualSeconds(actions.listTimings(), { providerId, model, size, steps, limits: findLimits(request) });
+		return findUsualSeconds(actions.listTimings(), { providerId, model, size, steps, limits: findLimits(request), isEdit });
 	}
 
 	function syncEstimate() {
-		const seconds = choice.status === "ready" ? findEstimate({ ...choice, size: sizeSelect.value }) : undefined;
+		const seconds = choice.status === "ready" ? findEstimate({ ...choice, size: sizeSelect.value || undefined, ...(isEditing() && { photoPaths: photosStore.getState().photos.map(({ path }) => path) }) }) : undefined;
 		estimate.textContent = seconds === undefined ? "" : translate("images.estimate", { seconds });
 		syncElapsed();
 	}
@@ -247,6 +300,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	function createBlockerContent(): Node[] {
 		if (choice.status === "loading") return [createNote(translate("images.loadingModels"))];
 		if (choice.status === "nothingPinned") return [createNoteWithButton(translate("images.nothingPinned"), translate("images.openModels"), actions.openModels)];
+		if (choice.status === "noneAble") return [createNoteWithButton(translate(isEditing() ? "images.noPinnedModelEdits" : "images.noPinnedModelGenerates"), translate("images.openModels"), actions.openModels)];
 		if (choice.status === "ready") return [];
 		const { providerId, model, providerName } = choice;
 		const name = getModelName(panelState?.config?.modelNames ?? {}, providerId, model);
@@ -315,7 +369,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	}
 
 	function createImageCard(state: ImagesState, path: string): HTMLElement {
-		const name = formatImageName(path.slice(path.lastIndexOf("/") + 1));
+		const name = getImageNameFromPath(path);
 		const finishedJob = store.findFinishedJob(path);
 		const caption = createElement("ds-meta router-image-result__caption");
 		caption.textContent = finishedJob ? translate("images.seedAndTime", { seed: finishedJob.image.seed, seconds: finishedJob.image.seconds }) : name;
@@ -327,9 +381,9 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 			);
 		}
 		if (finishedJob && choice.status === "ready" && !isRunning()) {
-			const { prompt, size } = finishedJob;
+			const { prompt, size, photoPaths } = finishedJob;
 			const { providerId, model } = finishedJob.providerId === undefined ? choice : finishedJob;
-			buttons.push(setFocusKey(createButton({ label: translate("images.newVersion"), onClick: () => startImage({ prompt, size, providerId, model }) }), resultRowKey, "version"));
+			buttons.push(setFocusKey(createButton({ label: translate("images.newVersion"), onClick: () => startImage({ prompt, size, providerId, model, ...(photoPaths && { photoPaths }) }) }), resultRowKey, "version"));
 		}
 		const fitText = finishedJob && describeFit(finishedJob.image, finishedJob.size);
 		const card = createCard(createPicture(state, name), caption, ...(fitText === undefined ? [] : [createNote(fitText)]), createElement("router-image-actions", ...buttons));
@@ -366,7 +420,8 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		if (seedInput.value === "" && job.seed !== undefined) seedInput.value = String(job.seed);
 		const { pinnedModels, defaultSize } = config.imageSettings;
 		chosenModel ??= pinnedModels.find((pinned) => isSameImageModel(pinned, job));
-		if (job.size !== defaultSize) chosenSize ??= job.size;
+		if (job.photoPaths || job.size !== defaultSize) chosenSize ??= job.size;
+		if (job.photoPaths && !isEditing()) void photosStore.replaceAll(job.photoPaths);
 	}
 
 	/** Fills the form with what an image was made from, so it can be made again or changed first. */
@@ -377,13 +432,31 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		seedInput.value = details.seed === undefined ? "" : String(details.seed);
 		chosenSize = details.size;
 		isChosenSizeListed = false;
+		void photosStore.replaceAll(details.photoPaths ?? []);
 		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameImageModel(candidate, details));
 		if (pinned) chosenModel = pinned;
 		modelNote.hidden = pinned !== undefined;
 		modelNote.textContent = pinned ? "" : translate("images.reusedModelNotPinned", { model: getModelName(config.modelNames, details.providerId, details.model) });
+		showForm();
+	}
+
+	function showForm() {
 		sync();
 		promptInput.focus({ preventScroll: true });
 		element.scrollIntoView({ block: "start" });
+		// The second click of a double click lands on whatever the scrolling brings under the pointer.
+		lockStartButtons();
+		photosField.lock();
+	}
+
+	function editImage(path: string) {
+		void photosStore.add(path);
+		showForm();
+	}
+
+	function followPhotoSize() {
+		chosenSize = undefined;
+		sync();
 	}
 
 	function sync() {
@@ -392,9 +465,14 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		const { config, catalogs } = panelState;
 		const { job, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling } = state;
 		restoreForm(state, config);
-		choice = findImageModelChoice(config, catalogs, chosenModel);
-		if (config) syncChoices(config);
-		syncBlocker([choice, config?.modelNames]);
+		choice = findImageModelChoice(config, catalogs, chosenModel, { isEdit: isEditing() });
+		photosField.sync();
+		syncPrompt();
+		if (config) {
+			syncChoices(config);
+			syncPhotosNote(config);
+		}
+		syncBlocker([choice, config?.modelNames, isEditing()]);
 		syncForm();
 		// Without the elapsed time, which only changes the text of the card that is already drawn.
 		const jobKey = job?.phase === "running" ? { ...job, elapsedMs: 0 } : job;
@@ -413,5 +491,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		syncElapsed,
 		syncEstimate,
 		fillForm,
+		editImage,
+		followPhotoSize,
 	};
 }

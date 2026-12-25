@@ -77,7 +77,7 @@ test("when the oMLX admin API fails the provider fails and no helper model is li
 test("when only the oMLX admin API fails, the image models stay and the chat list says why it is missing", async () => {
 	const { fetch } = createOmlxFetch({ isAdminUp: false, imageModels: [{ id: "painter", model_type: "image", tasks: ["generation"] }] });
 	const { chatModelsError, ...catalog } = await fetchProviderCatalog(omlx, { apiKey: "k", fetch, translate });
-	assert.deepEqual(catalog, { capabilities: { canChat: false, canGenerateImages: true }, models: [], imageModels: [{ id: "painter" }] });
+	assert.deepEqual(catalog, { capabilities: { canChat: false, canGenerateImages: true }, models: [], imageModels: [{ id: "painter", canGenerate: true, canEdit: false }] });
 	assert.match(chatModelsError, /oMLX: nie da się odfiltrować modeli pomocniczych .*500/);
 });
 
@@ -109,18 +109,18 @@ test("oMLX image models are listed apart from the chat models", async () => {
 		return Response.json({ models: [{ id: "chat", engine_type: "vlm" }, imageModel] });
 	};
 	const catalog = await fetchProviderCatalog(omlx, { apiKey: "k", fetch, translate });
-	assert.deepEqual(catalog, { capabilities: { canChat: true, canGenerateImages: true }, models: [{ id: "chat" }], imageModels: [{ id: "painter" }] });
+	assert.deepEqual(catalog, { capabilities: { canChat: true, canGenerateImages: true }, models: [{ id: "chat" }], imageModels: [{ id: "painter", canGenerate: true, canEdit: false }] });
 });
 
-test("an image model that only edits is in neither list, and a name alone makes no image model", async () => {
+test("an image model that only edits is an image model, and a name alone makes none", async () => {
 	const reported = [{ id: "retoucher", model_type: "image", tasks: ["edit"] }, { id: "my-image-model" }];
 	const catalog = await fetchProviderCatalog(ollama, { fetch: async () => Response.json({ data: reported }), translate });
-	assert.deepEqual(catalog, { capabilities: { canChat: true, canGenerateImages: false }, models: [{ id: "my-image-model" }], imageModels: [] });
+	assert.deepEqual(catalog, { capabilities: { canChat: true, canGenerateImages: true }, models: [{ id: "my-image-model" }], imageModels: [{ id: "retoucher", canGenerate: false, canEdit: true }] });
 });
 
 test("the sizes a provider reports for an image model reach the panel, and damaged ones do not", async () => {
 	const image_limits = { min_side: 256, max_side: 4096, max_pixels: 4_435_968, multiple_of: 16 };
 	const reported = [{ id: "a-painter", model_type: "image", image_limits }, { id: "b-sketcher", model_type: "image", image_limits: { max_side: 4096 } }];
 	const { imageModels } = await fetchProviderCatalog(ollama, { fetch: async () => Response.json({ data: reported }), translate });
-	assert.deepEqual(imageModels, [{ id: "a-painter", drawingLimits: { minSidePx: 256, maxSidePx: 4096, maxAreaPx: 4_435_968, stepPx: 16 } }, { id: "b-sketcher" }]);
+	assert.deepEqual(imageModels, [{ id: "a-painter", canGenerate: true, canEdit: false, drawingLimits: { minSidePx: 256, maxSidePx: 4096, maxAreaPx: 4_435_968, stepPx: 16 } }, { id: "b-sketcher", canGenerate: true, canEdit: false }]);
 });

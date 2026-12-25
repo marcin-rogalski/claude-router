@@ -16,10 +16,15 @@ const previewTimeoutMs = 10 * 1000;
 const fittedJpegQualityPercent = 92;
 const fitTimeoutMs = 60 * 1000;
 
-/** Whether the bytes start like a file of a format the router saves. */
-export function isImage(bytes) {
+/**
+ * Reads the format from how the bytes start. Undefined for a format the router does not save.
+ * @returns {"png" | "jpeg" | "webp" | undefined}
+ */
+export function findImageFormat(bytes) {
 	const hasTextAt = (start, text) => bytes.subarray(start, start + text.length).toString("latin1") === text;
-	return hasTextAt(0, "\x89PNG\r\n\x1a\n") || hasTextAt(0, "\xff\xd8\xff") || (hasTextAt(0, "RIFF") && hasTextAt(8, "WEBP"));
+	if (hasTextAt(0, "\x89PNG\r\n\x1a\n")) return "png";
+	if (hasTextAt(0, "\xff\xd8\xff")) return "jpeg";
+	return hasTextAt(0, "RIFF") && hasTextAt(8, "WEBP") ? "webp" : undefined;
 }
 
 export function getImagesDir(homeDir) {
@@ -125,7 +130,7 @@ export async function findImageFile(path) {
 	}
 }
 
-async function runInTemporaryDir(run) {
+export async function runInTemporaryDir(run) {
 	const temporaryDir = await mkdtemp(join(tmpdir(), "claude-router-"));
 	try {
 		return await run(temporaryDir);

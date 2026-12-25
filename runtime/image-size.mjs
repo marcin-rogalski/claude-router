@@ -82,6 +82,19 @@ export function calculateDrawnSize(size, limits = usualDrawingLimits) {
 	return (widthPx >= heightPx ? [drawnLongestPx, drawnShortestPx] : [drawnShortestPx, drawnLongestPx]).join("x");
 }
 
+/**
+ * The size of an edited image that nobody chose a size for: that of the photo, or the closest the model draws when the photo is larger.
+ * @param {{ widthPx: number, heightPx: number }} photoSize
+ * @param {DrawingLimits} [limits]
+ * @returns {string}
+ */
+export function calculateEditedSize({ widthPx, heightPx }, limits) {
+	const scale = Math.min(1, maxImageSidePx / Math.max(widthPx, heightPx));
+	const size = [widthPx, heightPx].map((sidePx) => Math.max(1, Math.round(sidePx * scale))).join("x");
+	const drawnSize = calculateDrawnSize(size, limits);
+	return calculateEnlargement(drawnSize, size) > 1 ? drawnSize : size;
+}
+
 /** How much the drawn image has to grow to cover `size`. Up to 1 it loses pixels and gains none. */
 export function calculateEnlargement(drawnSize, size) {
 	const drawn = parseImageSize(drawnSize);

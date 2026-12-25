@@ -76,8 +76,12 @@ export function createImageLibrary({ imagesDir, listDetails = listImageDetails }
 			const timings = files
 				.filter(({ details }) => details?.seconds !== undefined)
 				.slice(0, maxTimings)
-				.map(({ details }) => ({ providerId: details.providerId, model: details.model, drawnSize: details.drawnSize ?? details.size, steps: details.steps, seconds: details.seconds }));
+				.map(({ details }) => ({ providerId: details.providerId, model: details.model, drawnSize: details.drawnSize ?? details.size, steps: details.steps, seconds: details.seconds, isEdit: details.photoPaths !== undefined }));
 			return { images, matchCount: matching.length, totalCount: files.length, hasMore: images.length < following.length, timings };
+		},
+		/** Whether an image of the library was made from this file. */
+		async hasImageMadeFrom(path) {
+			return (await listFiles()).some(({ details }) => details?.photoPaths?.includes(path));
 		},
 		/** The thumbnails that fit in one answer. The caller asks again for the paths that are missing in it. */
 		async listThumbnails(files) {

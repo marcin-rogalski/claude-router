@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
+import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { isImageSize } from "./image-size.mjs";
+import { maxPhotoCount } from "./photo-limits.mjs";
 
 const runFile = promisify(execFile);
 // Kept on the file itself, so the details follow it through a rename, into the Trash and back.
@@ -11,6 +13,7 @@ const callTimeoutMs = 10 * 1000;
 const maxOutputBytes = 64 * 1024 * 1024;
 
 const isText = (value) => typeof value === "string" && value !== "";
+const isPathList = (value) => Array.isArray(value) && value.length > 0 && value.length <= maxPhotoCount && value.every((path) => typeof path === "string" && isAbsolute(path));
 const isCount = (value) => Number.isInteger(value) && value >= 0;
 
 function parseImageDetails(encoded) {
@@ -21,7 +24,7 @@ function parseImageDetails(encoded) {
 		return undefined;
 	}
 	if (!isText(parsed?.prompt) || !isText(parsed.providerId) || !isText(parsed.model) || !isImageSize(parsed.size)) return undefined;
-	const { prompt, providerId, model, size, drawnSize, seed, steps, seconds } = parsed;
+	const { prompt, providerId, model, size, drawnSize, seed, steps, seconds, photoPaths } = parsed;
 	return {
 		prompt,
 		providerId,
@@ -31,6 +34,7 @@ function parseImageDetails(encoded) {
 		...(isCount(seed) && { seed }),
 		...(isCount(steps) && { steps }),
 		...(isCount(seconds) && { seconds }),
+		...(isPathList(photoPaths) && { photoPaths }),
 	};
 }
 

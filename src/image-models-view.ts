@@ -5,11 +5,13 @@ import { formatModelCount } from "./format.ts";
 import { isSameImageModel } from "./image-model-choice.ts";
 import { createElement, createNote, setFocusKey } from "./panel-elements.ts";
 import { getImageModelRowKey, type PanelState } from "./panel-store.ts";
-import type { ImageModelRef, RouterConfig } from "./protocol.ts";
+import type { ImageModelRef, NewPinnedImageModel, RouterConfig } from "./protocol.ts";
 import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
 
+export const imageModelsSectionId = "image-models";
+
 export type ImageModelsViewActions = {
-	pinImageModel(imageModel: ImageModelRef): void;
+	pinImageModel(imageModel: NewPinnedImageModel): void;
 	unpinImageModel(imageModel: ImageModelRef): void;
 	setDefaultImageModel(imageModel: ImageModelRef): void;
 	openImageModelDialog(rowKey: string, imageModel: ImageModelRef): void;
@@ -21,7 +23,7 @@ type PinnedImageModel = RouterConfig["imageSettings"]["pinnedModels"][number];
 export function createImageModelsSection(state: PanelState, config: RouterConfig, actions: ImageModelsViewActions, sections: SectionMemory, { translate }: Translator): HTMLElement {
 	const { catalogs } = state;
 	const { pinnedModels, defaultModel } = config.imageSettings;
-	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id }) => ({ providerId: catalog.providerId, model: id })) : []));
+	const offeredModels = (catalogs ?? []).flatMap((catalog) => (catalog.isReachable ? catalog.imageModels.map(({ id, canEdit, canGenerate }) => ({ providerId: catalog.providerId, model: id, canEdit, canGenerate })) : []));
 
 	function describeProblem(imageModel: ImageModelRef, providerName: string): string | undefined {
 		const catalog = catalogs?.find(({ providerId }) => providerId === imageModel.providerId);
@@ -36,6 +38,9 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 		const isDefault = isSameImageModel(imageModel, defaultModel);
 		const name = getModelName(config.modelNames, providerId, model);
 		const providerName = config.providers.find((provider) => provider.id === providerId)?.name ?? providerId;
+		const offered = offeredModels.find((candidate) => isSameImageModel(candidate, imageModel));
+		const isEditOnly = offered ? !offered.canGenerate : pinned?.isEditOnly === true;
+		const starReason = isDefault ? "imageModels.alreadyDefault" : isEditOnly ? "imageModels.onlyEdits" : undefined;
 		const problem = pinned && describeProblem(imageModel, providerName);
 		const editLabel = translate(pinned ? "imageModels.edit" : "models.rename");
 		const rowActions = [
@@ -46,7 +51,7 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 								label: translate("imageModels.makeDefault"),
 								icon: "star",
 								isDisabled,
-								unavailableReason: isDefault ? translate("imageModels.alreadyDefault") : undefined,
+								unavailableReason: starReason && translate(starReason),
 								onClick: () => actions.setDefaultImageModel(imageModel),
 							}),
 							rowKey,
@@ -57,16 +62,17 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 			setFocusKey(
 				pinned
 					? createIconButton({ label: translate("models.unpin"), icon: "pin-off", isDisabled, onClick: () => actions.unpinImageModel(imageModel) })
-					: createIconButton({ label: translate("models.pin"), icon: "pin", isDisabled, onClick: () => actions.pinImageModel(imageModel) }),
+					: createIconButton({ label: translate("models.pin"), icon: "pin", isDisabled, onClick: () => actions.pinImageModel({ ...imageModel, isEditOnly }) }),
 				rowKey,
 				"pin",
 			),
 			setFocusKey(createIconButton({ label: editLabel, icon: "edit", isDisabled, onClick: () => actions.openImageModelDialog(rowKey, imageModel) }), rowKey, "rename"),
 		];
+		const abilities = offered?.canEdit ? [translate("imageModels.canEdit")] : [];
 		const steps = pinned?.steps === undefined ? [] : [translate("imageModels.steps", { count: pinned.steps })];
 		const row = createListRow({
 			title: name,
-			subtitle: [providerName, ...steps].join(" · "),
+			subtitle: [providerName, ...abilities, ...steps].join(" · "),
 			leading: problem ? createStatusIcon({ state: "down", text: problem }) : pinned ? createStatusIcon({ state: "pinned", text: translate("models.pinned") }) : undefined,
 			info: isDefault ? [createBadge({ text: translate("imageModels.default") })] : [],
 			actions: rowActions,
@@ -83,7 +89,7 @@ export function createImageModelsSection(state: PanelState, config: RouterConfig
 	const content: HTMLElement[] = rows.length > 0 ? [createList({ rows })] : [createHint({ text: translate(catalogs === null ? "images.loadingModels" : "imageModels.none") })];
 	if (rows.length > 0) content.push(createHint({ text: translate(pinnedModels.length === 0 ? "imageModels.nothingPinned" : "imageModels.hint") }));
 	return createRememberedSection(sections, {
-		sectionId: "image-models",
+		sectionId: imageModelsSectionId,
 		title: translate("imageModels.section"),
 		meta: rows.length === 0 ? undefined : formatModelCount(rows.length, translate),
 		content,

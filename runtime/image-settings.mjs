@@ -8,10 +8,10 @@ export const maxImageSteps = 150;
 const startingSizes = ["1920x1080", "2560x1440", "3840x2160", "1024x1024", "1080x1920"];
 
 /**
- * What the owner chose for images. `defaultModel` is one of `pinnedModels`, `defaultSize` one of `sizes`,
- * and `sizes` is never empty. A size is known by its pixels, so no two entries have the same.
+ * What the owner chose for images. `defaultModel` is one of `pinnedModels` that is not `isEditOnly`, `defaultSize`
+ * one of `sizes`, and `sizes` is never empty. A size is known by its pixels, so no two entries have the same.
  * @typedef {{ providerId: string, model: string }} ImageModelRef
- * @typedef {ImageModelRef & { steps?: number }} PinnedImageModel
+ * @typedef {ImageModelRef & { steps?: number, isEditOnly?: true }} PinnedImageModel
  * @typedef {{ size: string, name?: string }} NamedImageSize
  * @typedef {{ pinnedModels: PinnedImageModel[], defaultModel?: ImageModelRef, sizes: NamedImageSize[], defaultSize: string }} ImageSettings
  */
@@ -31,7 +31,8 @@ export function createDefaultImageSettings() {
 
 function withPinnedModels(settings, pinnedModels) {
 	const { defaultModel, ...rest } = settings;
-	const nextDefault = pinnedModels.find((pinned) => isSameModel(pinned, defaultModel)) ?? pinnedModels[0];
+	const generatingModels = pinnedModels.filter(({ isEditOnly }) => !isEditOnly);
+	const nextDefault = generatingModels.find((pinned) => isSameModel(pinned, defaultModel)) ?? generatingModels[0];
 	return { ...rest, pinnedModels, ...(nextDefault && { defaultModel: { providerId: nextDefault.providerId, model: nextDefault.model } }) };
 }
 
@@ -42,10 +43,10 @@ function withSizes(settings, sizes) {
 
 function listValidPinnedModels(pinnedModels, providers) {
 	const valid = [];
-	for (const { providerId, model, steps } of Array.isArray(pinnedModels) ? pinnedModels.filter(Boolean) : []) {
+	for (const { providerId, model, steps, isEditOnly } of Array.isArray(pinnedModels) ? pinnedModels.filter(Boolean) : []) {
 		const isKnown = typeof model === "string" && model !== "" && providers.some((provider) => provider.id === providerId);
 		if (!isKnown || valid.some((pinned) => isSameModel(pinned, { providerId, model }))) continue;
-		valid.push({ providerId, model, ...(isImageStepCount(steps) && { steps }) });
+		valid.push({ providerId, model, ...(isImageStepCount(steps) && { steps }), ...(isEditOnly === true && { isEditOnly }) });
 	}
 	return valid;
 }
@@ -75,7 +76,7 @@ function findValidOwnSettings(saved, providers) {
 export function findValidImageSettings({ saved, imageDefaults }, providers) {
 	const settings = findValidOwnSettings(saved, providers);
 	const [chosen] = listValidPinnedModels([imageDefaults], providers);
-	if (!chosen) return settings;
+	if (!chosen || findPinnedImageModel(settings, chosen)?.isEditOnly) return settings;
 	// 0.11.0 clears the steps when the default model changes, so only for the same model are missing steps a choice.
 	const areStepsChosen = chosen.steps !== undefined || isSameModel(chosen, settings.defaultModel);
 	const withModel = pinImageModel(settings, chosen);
@@ -92,17 +93,19 @@ export function findPinnedImageModel(settings, imageModel) {
 	return settings.pinnedModels.find((pinned) => isSameModel(pinned, imageModel));
 }
 
+const withoutEditOnlyMark = ({ isEditOnly: _isEditOnly, ...pinned }) => pinned;
+
 function assertImageModelIsPinned(settings, imageModel) {
 	if (!findPinnedImageModel(settings, imageModel)) throw new ProviderError("imageModelNotPinned", { model: imageModel.model });
 }
 
-/** The first pinned model becomes the default. */
-export function pinImageModel(settings, { providerId, model }) {
+/** The first pinned model that is not `isEditOnly` becomes the default: versions up to 0.12.0 ask it for new images. */
+export function pinImageModel(settings, { providerId, model, isEditOnly }) {
 	if (findPinnedImageModel(settings, { providerId, model })) return settings;
-	return withPinnedModels(settings, [...settings.pinnedModels, { providerId, model }]);
+	return withPinnedModels(settings, [...settings.pinnedModels, { providerId, model, ...(isEditOnly === true && { isEditOnly }) }]);
 }
 
-/** When the default is unpinned, the first model left becomes the default. */
+/** When the default is unpinned, the first model left that makes images becomes the default. */
 export function unpinImageModel(settings, imageModel) {
 	return withPinnedModels(settings, settings.pinnedModels.filter((pinned) => !isSameModel(pinned, imageModel)));
 }
@@ -111,17 +114,19 @@ export function unpinProviderImageModels(settings, providerId) {
 	return withPinnedModels(settings, settings.pinnedModels.filter((pinned) => pinned.providerId !== providerId));
 }
 
+/** The caller has checked that the model makes images, so the mark `isEditOnly` goes. */
 export function setDefaultImageModel(settings, { providerId, model }) {
 	assertImageModelIsPinned(settings, { providerId, model });
-	return { ...settings, defaultModel: { providerId, model } };
+	const pinnedModels = settings.pinnedModels.map((pinned) => (isSameModel(pinned, { providerId, model }) ? withoutEditOnlyMark(pinned) : pinned));
+	return { ...settings, pinnedModels, defaultModel: { providerId, model } };
 }
 
 /** Without `steps` the provider decides. */
 export function setImageModelSteps(settings, { providerId, model, steps }) {
 	assertImageModelIsPinned(settings, { providerId, model });
 	if (steps !== undefined) assertImageStepsAreValid(steps);
-	const changed = { providerId, model, ...(steps !== undefined && { steps }) };
-	return { ...settings, pinnedModels: settings.pinnedModels.map((pinned) => (isSameModel(pinned, changed) ? changed : pinned)) };
+	const withSteps = ({ steps: _steps, ...pinned }) => ({ ...pinned, ...(steps !== undefined && { steps }) });
+	return { ...settings, pinnedModels: settings.pinnedModels.map((pinned) => (isSameModel(pinned, { providerId, model }) ? withSteps(pinned) : pinned)) };
 }
 
 function assertImageSizeIsListed(settings, size) {

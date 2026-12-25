@@ -2,7 +2,7 @@ import { createButton, createDialog } from "orca-plugin-ui";
 import type { Translator } from "../runtime/i18n/translator.mjs";
 import { calculateEnlargement } from "../runtime/image-size.mjs";
 import { getModelName } from "../model-names.mjs";
-import { formatImageName, getErrorMessage } from "./format.ts";
+import { formatImageName, getErrorMessage, getImageNameFromPath } from "./format.ts";
 import { formatImageSize } from "./image-sizes.ts";
 import { createElement, createNote } from "./panel-elements.ts";
 import type { ImageDetails, ImagePreview, LibraryImage, ModelNames } from "./protocol.ts";
@@ -12,6 +12,7 @@ export type ImageDialogActions = {
 	showInFinder(path: string): Promise<void>;
 	copyPath(path: string): Promise<void>;
 	reuseImage(details: ImageDetails): void;
+	editImage(path: string): void;
 	/** Asks for confirmation. Exactly one of the two is called afterwards. */
 	requestTrash(onMoved: () => void, onCancel: () => void): void;
 };
@@ -32,8 +33,9 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 		const drawnSize = details?.drawnSize;
 		const isEnlarged = size !== undefined && drawnSize !== undefined && calculateEnlargement(drawnSize, size) > 1;
 		const sizeText = size === undefined ? undefined : isEnlarged ? translate("library.sizeEnlarged", { size: formatImageSize(size), drawnSize: formatImageSize(drawnSize) }) : formatImageSize(size);
-		const rows: [string, string | undefined][] = [
+		const rows: [string, string | undefined, string?][] = [
 			[translate("images.prompt"), details?.prompt],
+			[translate("library.madeFrom"), details?.photoPaths?.map(getImageNameFromPath).join(", "), details?.photoPaths?.join("\n")],
 			[translate("images.model"), details ? getModelName(modelNames, details.providerId, details.model) : undefined],
 			[translate("images.size"), sizeText],
 			[translate("images.seed"), details?.seed?.toString()],
@@ -41,12 +43,13 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 			[translate("library.duration"), details?.seconds === undefined ? undefined : translate("library.seconds", { seconds: details.seconds })],
 			[translate("library.date"), new Date(savedAtMs).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })],
 		];
-		return rows.flatMap(([label, value]) => {
+		return rows.flatMap(([label, value, title]) => {
 			if (value === undefined) return [];
 			const term = document.createElement("dt");
 			term.textContent = label;
 			const description = document.createElement("dd");
 			description.textContent = value;
+			if (title !== undefined) description.title = title;
 			return [term, description];
 		});
 	}
@@ -75,6 +78,13 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 		}
 	}
 
+	let runAfterClose: (() => void) | undefined;
+	/** The dialog gives focus back to the thumbnail when it is gone, which would take it out of the form. */
+	function closeAndRun(action: () => void) {
+		runAfterClose = action;
+		dialog.close();
+	}
+
 	const trashButton = createButton({
 		label: translate("library.trash"),
 		variant: "danger",
@@ -83,6 +93,10 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 	facts.replaceChildren(...createFacts(undefined));
 	const fileActions = createElement(
 		"router-image-actions",
+		createButton({
+			label: translate("library.edit"),
+			onClick: () => closeAndRun(() => actions.editImage(path)),
+		}),
 		createButton({ label: translate("images.showInFinder"), onClick: () => void run(actions.showInFinder) }),
 		createButton({ label: translate("images.copyPath"), onClick: () => void run(actions.copyPath, translate("images.pathCopied")) }),
 		trashButton,
@@ -94,13 +108,10 @@ export function openImageDialog({ translate, locale }: Translator, { image, mode
 		content,
 		primary: {
 			label: translate("library.reuse"),
-			onClick: () => {
-				if (!details) return;
-				dialog.close();
-				actions.reuseImage(details);
-			},
+			onClick: () => details && closeAndRun(() => actions.reuseImage(details)),
 		},
 		secondary: { label: translate("common.close") },
+		onClose: () => runAfterClose?.(),
 	});
 	dialog.element.classList.add("router-image-dialog");
 	dialog.primaryButton.disabled = details === null;

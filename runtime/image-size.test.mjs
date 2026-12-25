@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateDrawnSize, calculateEnlargement, findDrawingLimits, isImageSize, maxImageSidePx } from "./image-size.mjs";
+import { calculateDrawnSize, calculateEditedSize, calculateEnlargement, findDrawingLimits, isImageSize, maxImageSidePx } from "./image-size.mjs";
 
 const drawnSizes = [
 	["1920x1080", "1920x1088"],
@@ -67,4 +67,11 @@ test("limits that are missing, damaged or cannot be met count as not reported", 
 test("only two whole sides up to the limit are an image size", () => {
 	for (const size of ["1920x1080", "1x1", "8192x8192"]) assert.equal(isImageSize(size), true, size);
 	for (const size of ["", "auto", "0x10", "10x0", "8193x10", "1920X1080", "1920 x 1080", "-1x5", "1.5x2", undefined, 7]) assert.equal(isImageSize(size), false, String(size));
+});
+
+test("an edited image keeps the size of the photo unless the model cannot draw that many pixels", () => {
+	const limits = { minSidePx: 256, maxSidePx: 2048, maxAreaPx: 1024 * 1024, stepPx: 32 };
+	const calculate = (widthPx, heightPx) => calculateEditedSize({ widthPx, heightPx }, limits);
+	assert.deepEqual([calculate(1000, 700), calculate(100, 50), calculate(4032, 3024), calculate(3024, 4032), calculate(20_000, 5000)], ["1000x700", "100x50", "1152x864", "864x1152", "2048x512"]);
+	assert.equal(calculateEditedSize({ widthPx: 4032, heightPx: 3024 }), "2048x1536");
 });
