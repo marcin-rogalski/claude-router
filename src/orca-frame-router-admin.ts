@@ -1,3 +1,4 @@
+import { omitUndefinedKeys } from "../json-message.mjs";
 import type { ChosenPhotos } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
@@ -12,7 +13,7 @@ const photosRequestTimeoutMs = 60 * 1000;
 
 export function createOrcaFrameRouterAdmin(plugin: OrcaFramePlugin): RouterAdminPort {
 	const ask = <Answer>(name: string, input?: unknown, options?: { timeoutMs?: number }) =>
-		plugin.request(name, input, options) as Promise<Answer>;
+		plugin.request(name, omitUndefinedKeys(input), options) as Promise<Answer>;
 
 	/** The window can stay open longer than one request may take. */
 	async function choosePhotos(): Promise<ChosenPhotos> {

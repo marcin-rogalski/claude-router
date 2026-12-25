@@ -87,6 +87,24 @@ test("a photo from the disk is edited by a model that can, at the photo's size, 
 	});
 });
 
+test("an edit at the photo's size, and its New version, are asked for without a size, in messages Orca accepts", { skip: !isMac }, async () => {
+	const { save } = createPhotosDir();
+	const dogPath = save("pies.png");
+	const { requests, generateImage } = createEditor();
+	await runOnImages({ generateImage, chosenPhotoPaths: [dogPath] }, async ({ page, requests: messages }) => {
+		await buttonOf(page, "Dodaj zdjęcia").click();
+		await eventually(async () => assert.deepEqual(await listPhotoNames(page), ["pies"]));
+		assert.equal(await page.getByLabel("Rozmiar", { exact: true }).inputValue(), "");
+		await promptOf(page).fill("Zima");
+		await buttonOf(page, "Generuj obraz").click();
+		await buttonOf(page, "Nowa wersja").click();
+		await eventually(() => assert.equal(requests.length, 2));
+		const edit = { prompt: "Zima", ...retoucher, photoPaths: [dogPath] };
+		assert.deepEqual(messages.filter(({ name }) => name === "images.startJob").map(({ input }) => input), [edit, edit]);
+		assert.deepEqual(requests.map(({ size, photoPaths }) => ({ size, photoPaths })), [{ size: undefined, photoPaths: [dogPath] }, { size: undefined, photoPaths: [dogPath] }]);
+	});
+});
+
 test("Edit on a thumbnail and in the details adds an image of the library", { skip: !isMac }, async () => {
 	await runOnImages({}, async ({ page }) => {
 		await buttonOf(page, "Edytuj obraz: lis").click();

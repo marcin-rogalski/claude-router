@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mockHost, mountWorker, test } from "orca/testing";
 import { createLaunchAgentPlist } from "./launch-agent.mjs";
+import { assertMessageIsJson } from "./orca-json.mjs";
 import { getRouterPaths, startRouterPlugin } from "./router-plugin.mjs";
 import { runtimeFileNames } from "./runtime-files.mjs";
 
@@ -77,6 +78,13 @@ async function mountRouterPlugin(homeDir, { fetch = createFetch(), host = create
 		deactivate: () => stop?.(),
 	};
 	const worker = await mountWorker(module, { host, commands: ["restart-router"] });
+	const { request } = worker;
+	worker.request = async (name, input) => {
+		assertMessageIsJson(input, "input");
+		const output = await request.call(worker, name, input);
+		assertMessageIsJson(output, `the answer to ${name}`);
+		return output;
+	};
 	return { worker, host, launchctlRuns };
 }
 

@@ -10,6 +10,7 @@ import { registerModelsPanelHandlers } from "./models-panel-handlers.mjs";
 import { saveModelNames } from "./model-name-store.mjs";
 import { calculateDefaultModelName } from "./model-names.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
+import { assertMessageIsJson } from "./orca-json.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { getImagesDir } from "./runtime/image-files.mjs";
 import { saveImageDetails } from "./runtime/image-details.mjs";
@@ -289,8 +290,10 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	});
 	await page.exposeFunction("__orcaRequest", async (name, input) => {
 		requests.push({ name, input });
+		assertMessageIsJson(input, "input");
 		assertMessageFits(input, maxRequestBytes, `the request ${name}`);
 		const output = await worker.request(name, input);
+		assertMessageIsJson(output, `the answer to ${name}`);
 		assertMessageFits(output, maxAnswerBytes, `the answer to ${name}`);
 		responses.push({ name, output });
 		return output;
