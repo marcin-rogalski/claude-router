@@ -1,5 +1,6 @@
 import type { DrawingLimits } from "../runtime/image-size.mjs";
 import { canMakeOrEditImages, hasTask } from "../runtime/model-tasks.mjs";
+import { isSameModel } from "./model-value.ts";
 import type { CatalogModel, ImageModelRef, ProviderCatalog, RouterConfig } from "./protocol.ts";
 
 export type ImageModelChoice =
@@ -11,9 +12,6 @@ export type ImageModelChoice =
 	| ({ status: "unavailable"; providerName: string } & ImageModelRef);
 
 type ImageTask = { isEdit: boolean };
-
-export const isSameImageModel = (left: Partial<ImageModelRef> | undefined, right: Partial<ImageModelRef> | undefined) =>
-	left?.providerId === right?.providerId && left?.model === right?.model;
 
 function findOfferedModel(catalogs: ProviderCatalog[] | null, { providerId, model }: Partial<ImageModelRef>): CatalogModel | undefined {
 	const catalog = catalogs?.find((candidate) => candidate.providerId === providerId);
@@ -43,7 +41,7 @@ export function findImageModelChoice(config: RouterConfig | null, catalogs: Prov
 		const offered = findOfferedModel(catalogs, imageModel);
 		return offered === undefined || hasTask(offered, isEdit ? "imageToImage" : "textToImage");
 	};
-	const inOrder = [chosen, defaultModel, ...pinnedModels].flatMap((wanted) => pinnedModels.find((pinned) => isSameImageModel(pinned, wanted)) ?? []);
+	const inOrder = [chosen, defaultModel, ...pinnedModels].flatMap((wanted) => pinnedModels.find((pinned) => isSameModel(pinned, wanted)) ?? []);
 	const imageModel = inOrder.find(canDoTask);
 	if (!imageModel) return { status: "noneAble" };
 	const { providerId, model } = imageModel;

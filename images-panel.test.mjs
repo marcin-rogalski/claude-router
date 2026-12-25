@@ -52,7 +52,7 @@ async function pressEnterTwice(page, name) {
 }
 
 async function openImagesTab(page) {
-	await page.getByRole("tab", { name: "Obrazy" }).click();
+	await page.getByRole("tab", { name: "Studio" }).click();
 	await page.locator(".router-images").waitFor();
 }
 
@@ -70,7 +70,7 @@ const runOnImagesTab = (overrides, options, body) =>
 test("an image shows its seed and time, joins the library, and is asked for with the form's values", async () => {
 	const { requests, generateImage } = createGenerator();
 	await runOnImagesTab({ generateImage, imageFiles: { [foxFile]: { bytes: pixel, savedAt: new Date(2026, 0, 2) } } }, {}, async ({ page }) => {
-		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Modele", "Obrazy", "Providerzy"]);
+		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Modele", "Studio", "Providerzy", "Obrazy", "Wektory", "Dźwięk"]);
 		await thumbnailOf(page, "rudy lis").waitFor();
 		assert.equal(await modelOf(page).locator("option:checked").textContent(), "Tiny Painter 1.0", "the friendly name, without the quantisation");
 		await seedOf(page).fill("7");
@@ -537,7 +537,7 @@ test("each provider shows what it can do and has no image settings", async () =>
 	await runWithPanel(twoModels, {}, async ({ page }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
 		await page.locator(".router-provider-badges").first().waitFor();
-		assert.deepEqual(await page.locator(".router-provider-badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy"], ["Czat"]]);
+		assert.deepEqual(await page.locator(".router-provider-badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy", "Mowa", "Transkrypcja"], ["Czat"]]);
 		assert.equal(await page.locator("main").getByRole("combobox").count(), 0);
 	});
 });
@@ -559,7 +559,7 @@ for (const width of [240, 340]) {
 		await runOnImagesTab({ generateImage }, { width }, async ({ page }) => {
 			await generate(page);
 			await page.getByText("Ziarno 41, 33 s").waitFor();
-			for (const tab of ["Obrazy", "Modele", "Providerzy"]) {
+			for (const tab of ["Studio", "Modele", "Providerzy"]) {
 				await page.getByRole("tab", { name: tab }).click();
 				const overflowPx = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth + document.querySelector("main").scrollWidth - document.querySelector("main").clientWidth);
 				assert.equal(overflowPx, 0, tab);

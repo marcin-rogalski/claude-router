@@ -56,7 +56,7 @@ function openImageSizeDialog(translate: Translate, { edited, save, onClose }: Si
 	nameInput.select();
 }
 
-/** Opens the owner's list of image sizes. Every change is saved at once. `limits` are those of the model chosen on the Images tab. */
+/** Opens the owner's list of image sizes. Every change is saved at once. `limits` are those of the model chosen in the Studio. */
 export function openImageSizesDialog(translate: Translate, store: PanelStore, limits: DrawingLimits | undefined, onClose: () => void): void {
 	const content = createElement("router-sizes");
 	const rowLock = createRowLock(content);

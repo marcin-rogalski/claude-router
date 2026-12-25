@@ -8,6 +8,15 @@ export function createElement(className: string, ...children: Node[]): HTMLDivEl
 	return element;
 }
 
+export const createCard = (...children: Node[]) => createElement("ds-section router-card", ...children);
+
+export function createPictureElement(url: string, name: string): HTMLImageElement {
+	const picture = document.createElement("img");
+	picture.src = url;
+	picture.alt = name;
+	return picture;
+}
+
 /** A button on a picture. Its tooltip is one word, because a longer one would leave a narrow panel. */
 export function createPictureButton({ tooltip, ...options }: IconButtonOptions & { tooltip: string }): HTMLButtonElement {
 	const button = createIconButton(options);
@@ -79,4 +88,17 @@ export function getFocusedKey(root: HTMLElement): FocusedKey | undefined {
 	if (focusRow === undefined || focusAction === undefined) return undefined;
 	const hasDraft = active instanceof HTMLInputElement && active.value !== active.defaultValue;
 	return { row: focusRow, action: focusAction, ...(hasDraft && { draft: active.value }) };
+}
+
+/** Skips a redraw that would change nothing, so focus and the picture under the pointer stay. */
+export function createRedraw(container: HTMLElement, createContent: () => Node[]) {
+	let drawnKey: string | undefined;
+	return (key: unknown) => {
+		const nextKey = JSON.stringify(key);
+		if (nextKey === drawnKey) return;
+		drawnKey = nextKey;
+		const focused = getFocusedKey(container);
+		container.replaceChildren(...createContent());
+		restoreFocus(container, focused);
+	};
 }

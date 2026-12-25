@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import { findUsualSeconds } from "./src/image-sizes.ts";
-import { createLibraryStore, imagesPerBatch } from "./src/library-store.ts";
+import { createImageLibraryPort, createLibraryStore, filesPerBatch } from "./src/library-store.ts";
 
 const { translate } = createTranslator("en");
 const createImages = (count) => Array.from({ length: count }, (_, index) => ({ path: `/images/${index}.png`, name: `${index}.png`, savedAtMs: 1000 - index, details: null }));
@@ -26,7 +26,7 @@ function createStore(count, changes = {}) {
 		},
 		...changes,
 	};
-	return { store: createLibraryStore(admin, translate, { onMovedToTrash: (paths) => movedPaths.push(...paths) }), admin, movedPaths };
+	return { store: createLibraryStore(createImageLibraryPort(admin), translate, { trashIncompleteText: "library.trashIncomplete", onMovedToTrash: (paths) => movedPaths.push(...paths) }), admin, movedPaths };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -34,14 +34,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 test("a batch is filled although one answer holds fewer images, and every image gets its thumbnail", async () => {
 	const { store } = createStore(60);
 	await store.refresh();
-	assert.equal(store.getState().images.length, imagesPerBatch);
+	assert.equal(store.getState().files.length, filesPerBatch);
 	await store.loadMore();
-	assert.equal(store.getState().images.length, 2 * imagesPerBatch);
-	assert.equal(new Set(store.getState().images.map(({ path }) => path)).size, 2 * imagesPerBatch);
+	assert.equal(store.getState().files.length, 2 * filesPerBatch);
+	assert.equal(new Set(store.getState().files.map(({ path }) => path)).size, 2 * filesPerBatch);
 	await settle();
-	assert.equal(Object.keys(store.getState().thumbnailUrls).length, 2 * imagesPerBatch);
+	assert.equal(Object.keys(store.getState().thumbnailUrls).length, 2 * filesPerBatch);
 	await store.refresh();
-	assert.equal(store.getState().images.length, 2 * imagesPerBatch, "a refresh keeps what was already loaded");
+	assert.equal(store.getState().files.length, 2 * filesPerBatch, "a refresh keeps what was already loaded");
 });
 
 test("thumbnails that never come do not make the panel ask for ever", async () => {
@@ -83,7 +83,7 @@ test("the answer to an older search does not replace the newer one", async () =>
 	await newer;
 	answers.fo();
 	await older;
-	assert.deepEqual(store.getState().images.map(({ name }) => name), ["fox"]);
+	assert.deepEqual(store.getState().files.map(({ name }) => name), ["fox"]);
 });
 
 test("moving images to the Trash takes them out of the library and ends the selection", async () => {
@@ -93,8 +93,8 @@ test("moving images to the Trash takes them out of the library and ends the sele
 	store.toggleSelected("/images/0.png");
 	store.toggleSelected("/images/1.png");
 	assert.equal(await store.moveToTrash(store.getState().selectedPaths), true);
-	const { images, isSelecting, selectedPaths } = store.getState();
-	assert.deepEqual([images.map(({ name }) => name), isSelecting, selectedPaths, movedPaths], [["2.png"], false, [], ["/images/0.png", "/images/1.png"]]);
+	const { files, isSelecting, selectedPaths } = store.getState();
+	assert.deepEqual([files.map(({ name }) => name), isSelecting, selectedPaths, movedPaths], [["2.png"], false, [], ["/images/0.png", "/images/1.png"]]);
 });
 
 test("a file that stays is counted in the message and stays selected", async () => {

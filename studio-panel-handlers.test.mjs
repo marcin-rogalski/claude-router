@@ -45,7 +45,7 @@ function createWorker() {
 				if (url.includes("/v1/audio/voices")) return Response.json({ voices: ["anna", { id: "marek" }] });
 				return Response.json({ phase: "idle" }, { status: worker.status });
 			},
-			runFile: async () => ({ stdout: JSON.stringify(worker.chosenPaths) }),
+			runFile: (file) => Object.assign(Promise.resolve({ stdout: JSON.stringify(worker.chosenPaths) }), { child: { stdin: { end: (text) => (worker.copied = { file, text }) } } }),
 			router: { isRestartPending: () => worker.isRestartPending },
 			translate: createTranslator("en").translate,
 		},
@@ -56,19 +56,17 @@ function createWorker() {
 const transcribe = (worker, audioPath) => worker.ask("studio.startJob", { kindId: "transcript", audioPath });
 const listSentPaths = ({ fetched }) => fetched.filter(({ body }) => body?.audioFile).map(({ body }) => body.audioFile.path);
 
-test("only a recording the owner chose, or one of the library, is sent to the router", async () => {
+test("only a recording the owner chose is sent to the router", async () => {
 	const worker = createWorker();
 	const wav = createWav({ seconds: 1 });
 	const chosenPath = worker.save(join(worker.homeDir, "chosen.wav"), wav);
 	const otherPath = worker.save(join(worker.homeDir, "other.wav"), wav);
-	const libraryPath = worker.save(join(worker.audioDir, "speech.wav"), wav);
 	await assert.rejects(transcribe(worker, chosenPath), /was not chosen here/);
 	worker.chosenPaths = [chosenPath];
 	assert.deepEqual(await worker.ask("studio.chooseRecording", { isWaiting: false }), { isOpen: false, recording: { path: chosenPath, name: "chosen.wav" } });
 	await transcribe(worker, chosenPath);
-	await transcribe(worker, libraryPath);
 	await assert.rejects(transcribe(worker, otherPath), /was not chosen here/);
-	assert.deepEqual(listSentPaths(worker), [chosenPath, libraryPath]);
+	assert.deepEqual(listSentPaths(worker), [chosenPath]);
 	assert.deepEqual(Buffer.from(worker.fetched.at(-2).body.audioFile.base64, "base64"), wav);
 });
 
@@ -157,6 +155,13 @@ test("a transcript is shown as text, and a file that is gone as none", async () 
 	const path = worker.save(join(worker.audioDir, "talk.txt"), "Dzień dobry");
 	assert.deepEqual(await worker.ask("studio.findPreview", { path }), { text: "Dzień dobry" });
 	assert.equal(await worker.ask("studio.findPreview", { path: join(worker.audioDir, "gone.txt") }), null);
+});
+
+test("the text of a transcript is copied, and a sound has none", async () => {
+	const worker = createWorker();
+	await worker.ask("studio.copyTranscript", { path: worker.save(join(worker.audioDir, "talk.txt"), "Dzień dobry") });
+	assert.deepEqual(worker.copied, { file: "/usr/bin/pbcopy", text: "Dzień dobry" });
+	await assert.rejects(worker.ask("studio.copyTranscript", { path: worker.save(join(worker.audioDir, "a.wav"), "x") }), /no longer in the folder/);
 });
 
 test("a long sound arrives in parts that each fit in an answer", async () => {

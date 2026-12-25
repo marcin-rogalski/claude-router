@@ -7,13 +7,8 @@ import { openProviderDialog } from "./provider-dialog.ts";
 import { openConfirmDialog } from "./confirm-dialog.ts";
 import { createModelsView } from "./models-view.ts";
 import { imageModelsSectionId } from "./image-models-view.ts";
-import { isSameImageModel } from "./image-model-choice.ts";
-import { createImagesStore } from "./images-store.ts";
-import { createImagesView } from "./images-view.ts";
+import { isSameModel } from "./model-value.ts";
 import { openImageSizesDialog } from "./image-sizes-dialog.ts";
-import { createLibraryStore } from "./library-store.ts";
-import { createLibraryView } from "./library-view.ts";
-import { createPhotosStore } from "./photos-store.ts";
 import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, replaceChildrenInPlace, restoreFocus } from "./panel-elements.ts";
 import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
 import type { ImageModelRef, NewPinnedImageModel, Provider } from "./protocol.ts";
@@ -23,14 +18,18 @@ import { createRowLock } from "./row-lock.ts";
 import { createSectionMemory } from "./section-memory.ts";
 import { createRestartNotice } from "./restart-notice.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
+import type { StudioTab } from "./studio-tabs.ts";
+import { createStudioView } from "./studio-view.ts";
 
 const refreshEveryMs = 60 * 1000;
 const visibilityCheckEveryMs = 1000;
-const imageJobCheckEveryMs = 1000;
+const jobCheckEveryMs = 1000;
 
 export type PanelOptions = {
 	initialTab?: PanelTab;
 	onTabChange?(tab: PanelTab): void;
+	initialStudioTab?: StudioTab;
+	onStudioTabChange?(tab: StudioTab): void;
 	initialCollapsedSectionIds?: string[];
 	onCollapsedSectionsChange?(collapsedSectionIds: string[]): void;
 };
@@ -52,20 +51,18 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const store = createPanelStore(admin, translate, options.initialTab);
 	const sections = createSectionMemory(options.initialCollapsedSectionIds ?? [], (collapsedSectionIds) => options.onCollapsedSectionsChange?.(collapsedSectionIds));
 
-	function refreshImages() {
-		if (store.getState().tab !== "images") return;
-		void imagesStore.refresh();
-		void libraryStore.refresh();
+	function refreshStudio() {
+		if (store.getState().tab === "studio") studio.refresh();
 	}
 
-	function refreshImagesByHand() {
-		imagesStore.clearStartError();
-		refreshImages();
+	function refreshStudioByHand() {
+		studio.clearStartErrors();
+		refreshStudio();
 	}
 
 	function refreshByHand() {
 		void store.refreshByHand();
-		refreshImagesByHand();
+		refreshStudioByHand();
 	}
 
 	const refreshButton = createIconButton({ label: translate("panel.refresh"), icon: "refresh", onClick: refreshByHand });
@@ -76,13 +73,10 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	header.className = "router-header";
 	header.append(title, refreshButton);
 
-	const imagesStore = createImagesStore(admin, translate, { onImageMade: () => void libraryStore.refresh() });
-	const libraryStore = createLibraryStore(admin, translate, { onMovedToTrash: imagesStore.forget });
-
 	function selectTab(tab: PanelTab) {
 		store.selectTab(tab);
 		options.onTabChange?.(tab);
-		refreshImages();
+		refreshStudio();
 	}
 
 	const tabs = createTabs({
@@ -90,7 +84,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		value: store.getState().tab,
 		items: [
 			{ id: "models", label: translate("panel.tab.models") },
-			{ id: "images", label: translate("panel.tab.images") },
+			{ id: "studio", label: translate("panel.tab.studio") },
 			{ id: "providers", label: translate("panel.tab.providers") },
 		],
 		onChange: (tab) => selectTab(tab as PanelTab),
@@ -130,7 +124,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const { config } = store.getState();
 		if (!config) return;
 		const { providerId, model } = imageModel;
-		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameImageModel(candidate, imageModel));
+		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameModel(candidate, imageModel));
 		openRenameModelDialog(
 			translate,
 			{ id: model, name: getModelName(config.modelNames, providerId, model), defaultName: calculateDefaultModelName(model), steps: pinned?.steps },
@@ -194,32 +188,29 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		toggle?.focus({ preventScroll: true });
 	}
 
-	const libraryView = createLibraryView(libraryStore, { reuseImage: (details) => imagesView.fillForm(details), editImage: (path) => imagesView.editImage(path) }, sections, translator);
-	libraryStore.subscribe(libraryView.sync);
-	const photosStore = createPhotosStore(admin, translate, { onFirstPhotoAdded: () => imagesView.followPhotoSize() });
-	const imagesView = createImagesView(
-		imagesStore,
-		photosStore,
+	const studio = createStudioView(
 		{
-			openModels: openImageModels,
-			openProviders: () => tabs.setValue("providers"),
-			openImageSizes: (limits, onClose) => openImageSizesDialog(translate, store, limits, onClose),
-			listTimings: () => libraryStore.getState().timings,
+			admin,
+			actions: {
+				openModels: openImageModels,
+				openProviders: () => tabs.setValue("providers"),
+				openImageSizes: (limits, onClose) => openImageSizesDialog(translate, store, limits, onClose),
+				setDefaultModel: (kindId, model) => void store.setDefaultMediaModel(kindId, model),
+			},
+			sections,
+			initialTab: options.initialStudioTab,
+			onTabChange: options.onStudioTabChange,
 		},
-		libraryView.element,
 		translator,
 	);
-	imagesStore.subscribe(imagesView.sync);
-	photosStore.subscribe(imagesView.sync);
-	libraryStore.subscribe(imagesView.syncEstimate);
 
-	const restartNotice = createRestartNotice(translate, () => void store.restartRouter().then(refreshImagesByHand));
+	const restartNotice = createRestartNotice(translate, () => void store.restartRouter().then(refreshStudioByHand));
 
 	function createBody(state: PanelState): HTMLElement[] {
 		if (!state.config) return [];
 		if (state.tab === "models") return createModelsView(state, modelsActions, sections, translator);
 		if (state.tab === "providers") return createProvidersView(state, providersActions, sections, translate);
-		return state.config.providers.length === 0 ? [createNoProviderNote(translate, openAddDialog)] : [imagesView.element];
+		return state.config.providers.length === 0 ? [createNoProviderNote(translate, openAddDialog)] : [studio.element];
 	}
 
 	let lastDrawnKey = "";
@@ -228,8 +219,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const state = store.getState();
 		refreshButton.disabled = state.isRefreshing;
 		restartNotice.sync(state);
-		imagesView.showPanelState(state);
-		if (state.config) libraryView.showModelNames(state.config.modelNames);
+		studio.showPanelState(state);
 		// Refreshing or finishing a refresh with the same data must not rebuild the rows under the pointer.
 		const drawnKey = JSON.stringify([state.config, state.catalogs, state.loadError, state.rowErrors, state.busyRowKeys, state.tab]);
 		if (drawnKey === lastDrawnKey) return;
@@ -250,15 +240,13 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 
 	function refresh() {
 		void store.refresh();
-		refreshImages();
+		refreshStudio();
 	}
 	refresh();
 
-	const imageJobTimer = setInterval(() => {
-		if (store.getState().tab !== "images" || !isPanelVisible()) return;
-		imagesView.syncElapsed();
-		void imagesStore.pollRunningJob();
-	}, imageJobCheckEveryMs);
+	const jobTimer = setInterval(() => {
+		if (store.getState().tab === "studio" && isPanelVisible()) studio.pollJobs();
+	}, jobCheckEveryMs);
 	const stopSchedule = startRefreshSchedule({
 		refresh,
 		isVisible: isPanelVisible,
@@ -268,7 +256,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	});
 	return () => {
 		stopSchedule();
-		clearInterval(imageJobTimer);
+		clearInterval(jobTimer);
 		restartNotice.dismiss();
 		panel.remove();
 	};

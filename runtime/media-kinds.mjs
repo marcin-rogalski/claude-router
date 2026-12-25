@@ -17,10 +17,10 @@ export const mediaKinds = [
 	{ id: "vector", task: "chat", fields: ["text"], extension: ".svg", preview: "picture", libraryId: "vectors" },
 ];
 
-/** `folderNames` lead from the home folder to where the files of a library are. @type {{ id: MediaLibraryId, folderNames: string[] }[]} */
+/** Each one is a tab of the Studio. `folderNames` lead from the home folder to where the files of a library are. @type {{ id: MediaLibraryId, folderNames: string[] }[]} */
 export const mediaLibraries = [
-	{ id: "audio", folderNames: ["Music", "claude-router"] },
 	{ id: "vectors", folderNames: ["Pictures", "claude-router", "vectors"] },
+	{ id: "audio", folderNames: ["Music", "claude-router"] },
 ];
 
 export const maxMediaTextLength = 10_000;

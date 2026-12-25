@@ -1,20 +1,21 @@
-import { createButton, createField, createHint, createIconButton, createInput } from "orca-plugin-ui";
-import { en } from "../runtime/i18n/en.mjs";
-import type { MessageKey, Translator } from "../runtime/i18n/translator.mjs";
+import { createButton, createField, createIconButton, createInput } from "orca-plugin-ui";
+import type { Translator } from "../runtime/i18n/translator.mjs";
 import { getModelName } from "../model-names.mjs";
-import { createSelect, createTextArea, setSelectOptions, type SelectOption } from "./form-controls.ts";
+import { createSelect, createSelectSync, createTextArea, type SelectOption } from "./form-controls.ts";
 import { formatAddress, getImageNameFromPath } from "./format.ts";
-import { findDrawingLimitsOfModel, findImageModelChoice, isSameImageModel, listChoosableImageModels, type ImageModelChoice } from "./image-model-choice.ts";
+import { findDrawingLimitsOfModel, findImageModelChoice, listChoosableImageModels, type ImageModelChoice } from "./image-model-choice.ts";
 import { findSizeBeforeEnlarging, findUsualSeconds, formatImageSize, listImageSizeOptions } from "./image-sizes.ts";
 import type { ImagesState, ImagesStore } from "./images-store.ts";
-import { createElement, createNote, createNoteWithButton, getFocusedKey, restoreFocus, setFocusKey } from "./panel-elements.ts";
+import { createActionResultNote, createFileButtons, createPhaseAnnouncer, createProgressCard, createStatusNotes, showProgress, type JobTexts } from "./job-report.ts";
+import { createModelValue, isSameModel, parseModelValue } from "./model-value.ts";
+import { createCard, createElement, createNote, createNoteWithButton, createPictureElement, createRedraw, setFocusKey } from "./panel-elements.ts";
 import type { PanelState } from "./panel-store.ts";
 import type { PhotosStore } from "./photos-store.ts";
 import { createPhotosField } from "./photos-view.ts";
 import { calculateEditedSize, calculateEnlargement, type DrawingLimits } from "../runtime/image-size.mjs";
 import { isLoopbackBaseUrl, isReadableOnNetwork } from "../runtime/provider-address.mjs";
-import type { GeneratedImage, ImageDetails, ImageJob, ImageModelRef, ImageRequest, ImageTiming, RouterConfig } from "./protocol.ts";
-import { doubleClickMs } from "./row-lock.ts";
+import type { GeneratedImage, ImageDetails, ImageModelRef, ImageRequest, ImageTiming, RouterConfig } from "./protocol.ts";
+import { createStartControls } from "./start-controls.ts";
 
 // A request from the panel to its worker holds at most 64 KiB, and a character takes up to 3 bytes.
 const maxPromptLength = 10_000;
@@ -26,6 +27,15 @@ const longWaitMarginSeconds = 10;
 const photoSizeValue = "";
 const resultRowKey = "image-result";
 
+const jobTexts: JobTexts = {
+	announceRunning: "images.announceRunning",
+	announceFinished: "images.announceFinished",
+	mayClose: "images.mayClose",
+	failed: "images.failed",
+	cancelled: "images.cancelled",
+	lost: "images.lost",
+};
+
 export type ImagesViewActions = {
 	openModels(): void;
 	openProviders(): void;
@@ -33,30 +43,8 @@ export type ImagesViewActions = {
 	listTimings(): ImageTiming[];
 };
 
-const createModelValue = ({ providerId, model }: ImageModelRef) => JSON.stringify([providerId, model]);
-
-function parseModelValue(value: string): ImageModelRef {
-	const [providerId, model] = JSON.parse(value) as [string, string];
-	return { providerId, model };
-}
-
-const createCard = (...children: Node[]) => createElement("ds-section router-card", ...children);
-
-/** Skips a redraw that would change nothing, so focus and the picture under the pointer stay. */
-function createRedraw(container: HTMLElement, createContent: () => Node[]) {
-	let drawnKey: string | undefined;
-	return (key: unknown) => {
-		const nextKey = JSON.stringify(key);
-		if (nextKey === drawnKey) return;
-		drawnKey = nextKey;
-		const focused = getFocusedKey(container);
-		container.replaceChildren(...createContent());
-		restoreFocus(container, focused);
-	};
-}
-
 /**
- * Draws the Images tab once and then updates it in place: a prompt being typed must survive the
+ * Draws the images of the Studio once and then updates it in place: a prompt being typed must survive the
  * seconds ticking and every refresh.
  */
 export function createImagesView(store: ImagesStore, photosStore: PhotosStore, actions: ImagesViewActions, library: HTMLElement, { translate, locale }: Translator) {
@@ -67,9 +55,6 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 	/** Undefined follows the photo while one is edited, and the default otherwise. */
 	let chosenSize: string | undefined;
 	let isChosenSizeListed = false;
-	let announcedPhase: string | undefined;
-	let wasRunning = false;
-	let unlockTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const formatCount = (count: number) => count.toLocaleString(locale);
 
@@ -111,24 +96,22 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 	const formError = createNote("", "danger");
 	formError.id = "images-form-error";
 	const estimate = createElement("router-image-estimate ds-meta");
-	const generateButton = createButton({ label: translate("images.generate"), variant: "primary", onClick: () => isLocked(generateButton) || generate() });
-	const cancelButton = createButton({ label: translate("common.cancel"), onClick: () => isLocked(cancelButton) || void store.cancel() });
+	const startControls = createStartControls(translate, { startLabel: translate("images.generate"), onStart: generate, onCancel: () => void store.cancel() });
 	const form = createCard(
 		promptField,
 		photosField.element,
-		createElement("router-field-pair", createField({ label: translate("images.model"), control: modelSelect }), seedField),
-		sizeField,
+		createElement("router-field-pair", createField({ label: translate("images.model"), control: modelSelect }), sizeField),
 		enlargedNote,
+		seedField,
 		modelNote,
 		photosNote,
 		formError,
-		createElement("router-image-start", estimate, generateButton, cancelButton),
+		createElement("router-image-start", estimate, ...startControls.buttons),
 	);
 	const blocker = createElement("router-image-blocker");
 	const result = createElement("router-image-result");
-	const announcer = createElement("router-visually-hidden");
-	announcer.setAttribute("role", "status");
-	const element = createElement("router-images", blocker, form, result, library, announcer);
+	const announcer = createPhaseAnnouncer(jobTexts, translate);
+	const element = createElement("router-images", blocker, form, result, library, announcer.element);
 
 	const syncBlocker = createRedraw(blocker, createBlockerContent);
 	const syncResult = createRedraw(result, createResultContent);
@@ -185,47 +168,17 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		modelNote.textContent = "";
 		modelNote.hidden = true;
 		void store.start(request);
-		cancelButton.focus();
-	}
-
-	const isLocked = (button: HTMLButtonElement) => button.getAttribute("aria-disabled") === "true";
-
-	/** Generate and Cancel take each other's place, so the second click of a double click would press the other one. */
-	function lockStartButtons() {
-		const buttons = [generateButton, cancelButton];
-		for (const button of buttons) button.setAttribute("aria-disabled", "true");
-		clearTimeout(unlockTimer);
-		unlockTimer = setTimeout(() => {
-			for (const button of buttons) button.removeAttribute("aria-disabled");
-		}, doubleClickMs);
+		startControls.focusCancel();
 	}
 
 	function syncForm() {
-		const isBusy = isRunning();
-		if (isBusy !== wasRunning) lockStartButtons();
-		wasRunning = isBusy;
-		const hasCancelFocus = document.activeElement === cancelButton;
 		showFormError(findFormError());
 		const { isLoading, isChoosing } = photosStore.getState();
-		generateButton.disabled = choice.status !== "ready" || isLoading || isChoosing;
-		generateButton.hidden = isBusy;
-		cancelButton.hidden = !isBusy;
-		if (hasCancelFocus && !isBusy) generateButton.focus();
+		startControls.sync({ isRunning: isRunning(), canStart: choice.status === "ready" && !isLoading && !isChoosing });
 	}
 
 	const syncModelOptions = createSelectSync(modelSelect);
 	const syncSizeOptions = createSelectSync(sizeSelect);
-
-	/** Leaves the options alone while they are the same: replacing them would close an open list. */
-	function createSelectSync(select: HTMLSelectElement) {
-		let drawnKey = "";
-		return (options: SelectOption[], value: string) => {
-			const nextKey = JSON.stringify(options);
-			if (nextKey !== drawnKey) setSelectOptions(select, options, value);
-			drawnKey = nextKey;
-			if (select.value !== value) select.value = value;
-		};
-	}
 
 	const findPhotoSize = (imageModel: Partial<ImageModelRef>) => {
 		const [photo] = photosStore.getState().photos;
@@ -264,7 +217,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		form.hidden = choice.status === "nothingPinned";
 		const imageModel = choice.status === "ready" || choice.status === "unavailable" ? { providerId: choice.providerId, model: choice.model } : undefined;
 		const choosable = listChoosableImageModels(config, panelState?.catalogs ?? null, { isEdit: isEditing() });
-		const listed = imageModel && !choosable.some((candidate) => isSameImageModel(candidate, imageModel)) ? [imageModel, ...choosable] : choosable;
+		const listed = imageModel && !choosable.some((candidate) => isSameModel(candidate, imageModel)) ? [imageModel, ...choosable] : choosable;
 		const modelOptions = listed.map((pinned) => ({ value: createModelValue(pinned), label: getModelName(modelNames, pinned.providerId, pinned.model) }));
 		syncModelOptions(modelOptions, imageModel ? createModelValue(imageModel) : "");
 		modelSelect.title = imageModel?.model ?? "";
@@ -287,7 +240,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		const isPhotoShown = isEdit && photosStore.getState().photos[0]?.path === photoPaths[0];
 		const size = request.size ?? (isPhotoShown ? findPhotoSize(request) : isEdit ? undefined : imageSettings?.defaultSize);
 		if (!imageSettings || providerId === undefined || model === undefined || size === undefined) return undefined;
-		const steps = imageSettings.pinnedModels.find((pinned) => isSameImageModel(pinned, request))?.steps;
+		const steps = imageSettings.pinnedModels.find((pinned) => isSameModel(pinned, request))?.steps;
 		return findUsualSeconds(actions.listTimings(), { providerId, model, size, steps, limits: findLimits(request), isEdit });
 	}
 
@@ -307,61 +260,24 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		return [createNoteWithButton(translate("images.modelUnavailable", { model: name, provider: providerName }), translate("images.openProviders"), actions.openProviders)];
 	}
 
-	function createProgressCard({ isCancelling }: ImagesState): HTMLElement {
-		const title = createElement("router-image-progress__title");
-		const note = createElement("ds-meta");
-		const bar = createElement("router-progress-bar", document.createElement("i"));
-		bar.setAttribute("role", "progressbar");
-		bar.setAttribute("aria-label", translate("images.announceRunning"));
-		const content = [createElement("router-image-progress", title, note), bar];
-		if (!isCancelling) content.push(createElement("ds-meta", document.createTextNode(translate("images.mayClose"))));
-		return createCard(...content);
-	}
-
 	function syncElapsed() {
-		const title = result.querySelector(".router-image-progress__title");
 		const { job, startedAtMs, isCancelling } = store.getState();
-		if (!title || job?.phase !== "running") return;
+		if (job?.phase !== "running") return;
 		const elapsedMs = Math.max(0, Date.now() - startedAtMs);
 		const seconds = Math.floor(elapsedMs / 1000);
 		const usualSeconds = findEstimate(job);
 		const isLong = usualSeconds !== undefined && seconds > usualSeconds * longWaitRatio + longWaitMarginSeconds;
-		if (job.isWaiting && !isCancelling) {
-			title.textContent = translate("images.queued", { seconds });
-			title.nextElementSibling!.textContent = translate("images.queuedNote");
-			return;
-		}
-		title.textContent = isCancelling ? translate("images.cancelling") : translate(isLong ? "images.waiting" : "images.running", { seconds });
-		title.nextElementSibling!.textContent = isLong
-			? translate("images.waitingNote")
-			: usualSeconds === undefined
-				? translate("images.runningNote")
-				: translate("images.runningEstimate", { seconds: usualSeconds });
-	}
-
-	function describeFailedJob({ error, errorCode, errorParams }: Extract<ImageJob, { phase: "failed" }>): string {
-		const key = [`mediaError.${errorCode}`, `providerError.${errorCode}`].find((candidate): candidate is MessageKey => Object.hasOwn(en, candidate));
-		return key ? translate(key, errorParams) : error;
-	}
-
-	function createStatusNotes({ job, jobError, startError, isImageLost }: ImagesState): Node[] {
-		const notes: Node[] = [];
-		if (jobError !== null) notes.push(createNoteWithButton(translate("images.jobUnknown", { error: jobError }), translate("panel.retry"), () => void store.refresh()));
-		if (isImageLost) notes.push(createNote(translate("images.lost"), "danger"));
-		if (startError !== null) notes.push(createNote(translate("images.failed", { error: startError }), "danger"));
-		else if (job?.phase === "failed") notes.push(createNote(translate("images.failed", { error: describeFailedJob(job) }), "danger"));
-		else if (job?.phase === "cancelled") notes.push(createHint({ text: translate("images.cancelled") }));
-		return notes;
+		if (job.isWaiting && !isCancelling) return showProgress(result, translate("images.queued", { seconds }), translate("images.queuedNote"));
+		const note = isLong ? translate("images.waitingNote") : usualSeconds === undefined ? translate("images.runningNote") : translate("images.runningEstimate", { seconds: usualSeconds });
+		showProgress(result, isCancelling ? translate("images.cancelling") : translate(isLong ? "images.waiting" : "images.running", { seconds }), note);
 	}
 
 	function createPicture({ preview }: ImagesState, name: string): HTMLElement {
 		if (preview.status === "loading") return createNote(translate("images.loadingPreview"));
 		if (preview.status === "missing") return createNote(translate("images.fileGone"), "danger");
 		if (preview.status === "failed") return createNote(translate("images.previewFailed", { error: preview.error }), "danger");
-		const picture = document.createElement("img");
+		const picture = createPictureElement(preview.previewUrl, name);
 		picture.className = "router-image-result__picture";
-		picture.src = preview.previewUrl;
-		picture.alt = name;
 		return picture;
 	}
 
@@ -379,12 +295,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		const caption = createElement("ds-meta router-image-result__caption");
 		caption.textContent = finishedJob ? translate("images.seedAndTime", { seed: finishedJob.image.seed, seconds: finishedJob.image.seconds }) : name;
 		const buttons: HTMLElement[] = [];
-		if (state.preview.status !== "missing") {
-			buttons.push(
-				setFocusKey(createButton({ label: translate("images.showInFinder"), onClick: () => void store.showInFinder(path) }), resultRowKey, "finder"),
-				setFocusKey(createButton({ label: translate("images.copyPath"), onClick: () => void store.copyPath(path) }), resultRowKey, "copy"),
-			);
-		}
+		if (state.preview.status !== "missing") buttons.push(...createFileButtons(store, path, resultRowKey, translate));
 		if (finishedJob && choice.status === "ready" && !isRunning()) {
 			const { prompt, size, photoPaths } = finishedJob;
 			const { providerId, model } = finishedJob.providerId === undefined ? choice : finishedJob;
@@ -392,28 +303,16 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		}
 		const fitText = finishedJob && describeFit(finishedJob.image, finishedJob.size);
 		const card = createCard(createPicture(state, name), caption, ...(fitText === undefined ? [] : [createNote(fitText)]), createElement("router-image-actions", ...buttons));
-		if (state.actionResult) {
-			const note = createNote(state.actionResult.text, state.actionResult.isFailure ? "danger" : "muted");
-			if (!state.actionResult.isFailure) note.setAttribute("role", "status");
-			card.append(note);
-		}
+		if (state.actionResult) card.append(createActionResultNote(state.actionResult));
 		return card;
 	}
 
 	function createResultContent(): Node[] {
 		const state = store.getState();
-		const content = createStatusNotes(state);
-		if (isRunning()) content.push(createProgressCard(state));
+		const content = createStatusNotes(state, jobTexts, () => void store.refresh(), translate);
+		if (isRunning()) content.push(createProgressCard(jobTexts, state.isCancelling, translate));
 		if (state.selectedPath !== null) content.push(createImageCard(state, state.selectedPath));
 		return content;
-	}
-
-	function announcePhase(phase: string | undefined) {
-		if (phase === announcedPhase) return;
-		const wasAnnouncedRunning = announcedPhase === "running";
-		announcedPhase = phase;
-		if (phase === "running") announcer.textContent = translate("images.announceRunning");
-		else announcer.textContent = phase === "finished" && wasAnnouncedRunning ? translate("images.announceFinished") : "";
 	}
 
 	/** After the panel was closed the form shows what the remembered image was asked for. */
@@ -424,7 +323,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		promptInput.value = job.prompt;
 		if (seedInput.value === "" && job.seed !== undefined) seedInput.value = String(job.seed);
 		const { pinnedModels, defaultSize } = config.imageSettings;
-		chosenModel ??= pinnedModels.find((pinned) => isSameImageModel(pinned, job));
+		chosenModel ??= pinnedModels.find((pinned) => isSameModel(pinned, job));
 		if (job.photoPaths || job.size !== defaultSize) chosenSize ??= job.size;
 		if (job.photoPaths && !isEditing()) void photosStore.replaceAll(job.photoPaths);
 	}
@@ -438,7 +337,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		chosenSize = details.size;
 		isChosenSizeListed = false;
 		void photosStore.replaceAll(details.photoPaths ?? []);
-		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameImageModel(candidate, details));
+		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameModel(candidate, details));
 		if (pinned) chosenModel = pinned;
 		modelNote.hidden = pinned !== undefined;
 		modelNote.textContent = pinned ? "" : translate("images.reusedModelNotPinned", { model: getModelName(config.modelNames, details.providerId, details.model) });
@@ -449,8 +348,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		sync();
 		promptInput.focus({ preventScroll: true });
 		element.scrollIntoView({ block: "start" });
-		// The second click of a double click lands on whatever the scrolling brings under the pointer.
-		lockStartButtons();
+		startControls.lock();
 		photosField.lock();
 	}
 
@@ -468,7 +366,7 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		if (!panelState) return;
 		const state = store.getState();
 		const { config, catalogs } = panelState;
-		const { job, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling } = state;
+		const { job, preview, selectedPath, actionResult, jobError, startError, isResultLost, isCancelling } = state;
 		restoreForm(state, config);
 		choice = findImageModelChoice(config, catalogs, chosenModel, { isEdit: isEditing() });
 		photosField.sync();
@@ -481,9 +379,9 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		syncForm();
 		// Without the elapsed time, which only changes the text of the card that is already drawn.
 		const jobKey = job?.phase === "running" ? { ...job, elapsedMs: 0 } : job;
-		syncResult([jobKey, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling, choice.status]);
+		syncResult([jobKey, preview, selectedPath, actionResult, jobError, startError, isResultLost, isCancelling, choice.status]);
 		syncEstimate();
-		announcePhase(startError === null ? job?.phase : "failed");
+		announcer.announce(startError === null ? job?.phase : "failed");
 	}
 
 	return {

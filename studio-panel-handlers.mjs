@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { createFileChoice } from "./file-choice.mjs";
 import { createFileLibrary } from "./file-library.mjs";
-import { chooseAudioFile } from "./mac-desktop.mjs";
+import { chooseAudioFile, copyText } from "./mac-desktop.mjs";
 import { getProviderRoutes } from "./model-pins.mjs";
 import { createPanelFiles, resolveLink, translateMediaErrors } from "./panel-files.mjs";
 import { fetchRouterJob } from "./router-jobs.mjs";
@@ -68,10 +68,10 @@ export function registerStudioPanelHandlers(orca, { paths, homeDir, fetch, runFi
 
 	const libraryFiles = createPanelFiles({ isAllowedPath: (path) => findKindFromPath(path) !== undefined, getOutsideText: () => translate("studio.outsideFolder"), runFile, translate });
 
-	/** The panel is a web page, so it can only repeat a recording the owner chose, or name a sound of the library. */
+	/** The panel is a web page, so it can only repeat a recording the owner chose, now or for a transcript of the library. */
 	async function canSendRecording(path) {
 		if (typeof path !== "string") return false;
-		if (audioChoice.hasChosen(path) || findKindFromPath(path)?.preview === "sound") return true;
+		if (audioChoice.hasChosen(path)) return true;
 		const listed = await Promise.all(libraries.map(({ files }) => files.listFiles()));
 		return listed.flat().some(({ details }) => details?.sourcePath === path);
 	}
@@ -140,4 +140,9 @@ export function registerStudioPanelHandlers(orca, { paths, homeDir, fetch, runFi
 	orca.panels.handle("studio.showInFinder", ({ path }) => libraryFiles.showInFinder(path));
 
 	orca.panels.handle("studio.copyPath", ({ path }) => libraryFiles.copyPath(path));
+
+	orca.panels.handle("studio.copyTranscript", async ({ path }) => {
+		if (!(await libraryFiles.findFile(path)) || findKindFromPath(path).preview !== "text") throw new Error(translate("images.fileGone"));
+		await copyText(await translateMediaErrors(translate, () => readPreviewText(path)), { runFile });
+	});
 }

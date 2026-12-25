@@ -27,3 +27,11 @@ export function formatImageName(fileName: string): string {
 }
 
 export const getImageNameFromPath = (path: string) => formatImageName(path.slice(path.lastIndexOf("/") + 1));
+
+export const formatSavedAt = (savedAtMs: number, locale: string) => new Date(savedAtMs).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+
+/** Writes 64 seconds as `1:04`. */
+export function formatPlayingTime(soundSeconds: number): string {
+	const wholeSeconds = Math.round(soundSeconds);
+	return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, "0")}`;
+}

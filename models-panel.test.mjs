@@ -311,7 +311,7 @@ test("oMLX helper, speech and embedding models appear nowhere, also when the oML
 		}
 	});
 	await runWithPanel({ isOmlxAdminUp: false }, {}, async ({ page }) => {
-		await page.getByRole("button", { name: /^oMLX\s*nie odpowiada$/ }).waitFor();
+		await page.getByRole("button", { name: /^oMLX\s*brak listy modeli czatu$/ }).waitFor();
 		assert.match(await page.locator(".ds-section__header").getByRole("img", { name: /modeli pomocniczych/ }).getAttribute("aria-label"), /oMLX: nie da się odfiltrować/);
 		assert.equal(await page.getByRole("alert").count(), 0);
 		assert.equal(await page.getByText("Qwen3-DFlash-draft").count(), 0);
@@ -932,14 +932,14 @@ test("the last item scrolls clear of the floating notice on every tab, also when
 	const longFailure = "launchctl: Operation not permitted, and a long explanation that makes the notice wrap over several lines in a narrow panel";
 	await runWithPanel({ isRestartPending: true, restartFailure: longFailure }, {}, async ({ page }) => {
 		await page.getByRole("status").waitFor();
-		for (const tab of ["Modele", "Obrazy", "Providerzy"]) {
+		for (const tab of ["Modele", "Studio", "Providerzy"]) {
 			await page.getByRole("tab", { name: tab }).click();
 			const { lastItemBottom, noticeTop } = await measureLastItemAgainstNotice(page);
 			assert.ok(lastItemBottom <= noticeTop, `${tab}: the last item ends at ${lastItemBottom}, the notice starts at ${noticeTop}`);
 		}
 		await page.getByRole("button", { name: "Uruchom ponownie" }).click();
 		await page.getByRole("alert").filter({ hasText: "Nie udało się uruchomić routera" }).waitFor();
-		for (const tab of ["Modele", "Obrazy", "Providerzy"]) {
+		for (const tab of ["Modele", "Studio", "Providerzy"]) {
 			await page.getByRole("tab", { name: tab }).click();
 			const { lastItemBottom, noticeTop } = await measureLastItemAgainstNotice(page);
 			assert.ok(lastItemBottom <= noticeTop, `${tab} with the failure notice: the last item ends at ${lastItemBottom}, the notice starts at ${noticeTop}`);

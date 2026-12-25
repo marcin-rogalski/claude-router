@@ -31,7 +31,7 @@ const expectNames = (page, names) => eventually(async () => assert.deepEqual(awa
 
 const runOnImagesTab = (overrides, options, body) =>
 	runWithPanel({ ...pinnedPainter, imageFiles: threeImages, ...overrides }, options, async (panel) => {
-		await panel.page.getByRole("tab", { name: "Obrazy" }).click();
+		await panel.page.getByRole("tab", { name: "Studio" }).click();
 		await panel.page.locator(".router-images").waitFor();
 		await body(panel);
 	});
@@ -279,7 +279,7 @@ test("image models of all providers have their own section, where one is pinned,
 		const section = sectionOf(page);
 		const before = readFileSync(paths.claudeSettingsPath, "utf8");
 		const listTitles = () => section.locator(".ds-list-row__title").allTextContents();
-		await section.getByText("Przypnij model, a pojawi się w zakładce Obrazy.").waitFor();
+		await section.getByText("Przypnij model, a pojawi się w Studiu.").waitFor();
 		assert.deepEqual(await listTitles(), ["Big Sketcher 2", "Tiny Painter 1.0"]);
 		await pressRowAction(section, "Tiny Painter 1.0", "Przypnij");
 		await eventually(() => assert.deepEqual(getSettings(paths).defaultModel, painter));
