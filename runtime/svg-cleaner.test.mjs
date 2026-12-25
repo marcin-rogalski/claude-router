@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { after, test } from "node:test";
@@ -6,6 +7,8 @@ import { cleanSvg } from "./svg-cleaner.mjs";
 
 // Orca's test loader allows only "orca" and relative imports, so the browser driver, which is a dev tool and never ships, loads through require.
 const { chromium } = createRequire(import.meta.url)("playwright-core");
+
+const needsChromium = { skip: !existsSync(chromium.executablePath()) && "playwright-core has no Chromium here" };
 
 let browser;
 after(() => browser?.close());
@@ -180,7 +183,7 @@ test("a style sheet may point at a gradient and at nothing else", () => {
 	assert.ok(cleanSvg(wrap(`${defs}<style>rect{filter:url(#blur)}</style>${shape}`)).note.includes("style"));
 });
 
-test("opened as a page of its own, a cleaned hostile drawing runs nothing, asks for nothing and is still drawn", async () => {
+test("opened as a page of its own, a cleaned hostile drawing runs nothing, asks for nothing and is still drawn", needsChromium, async (t) => {
 	const asked = [];
 	const server = http.createServer((request, response) => {
 		asked.push(request.url);
@@ -188,6 +191,7 @@ test("opened as a page of its own, a cleaned hostile drawing runs nothing, asks 
 		response.end(request.url === "/drawing.svg" ? server.drawing : "<svg/>");
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
 	const origin = `http://127.0.0.1:${server.address().port}`;
 	const hostile = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="20" onload="document.title='run'">
 		<script>document.title = "run"</script><script href="${origin}/a.js"/>
@@ -212,6 +216,5 @@ test("opened as a page of its own, a cleaned hostile drawing runs nothing, asks 
 		assert.equal(await page.evaluate(() => document.querySelectorAll("rect").length), 2);
 	} finally {
 		await page.close();
-		server.close();
 	}
 });

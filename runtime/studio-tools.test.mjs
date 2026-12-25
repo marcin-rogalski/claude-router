@@ -72,9 +72,11 @@ test("a transcript comes back as text, and the file keeps how it was made", asyn
 	assert.equal(result.content[1].text, "Dzień dobry.");
 	const { path } = getValue(result);
 	assert.equal(readFileSync(path, "utf8"), "Dzień dobry.\n");
+	assert.equal(provider.listRequests("/v1/audio/transcriptions")[0].body.file.name, "audio.wav");
+	// The details are kept with a macOS tool.
+	if (process.platform !== "darwin") return;
 	const details = (await listMediaDetails([path])).get(path);
 	assert.deepEqual({ ...details, seconds: 0 }, { kindId: "transcript", text: "Dzień dobry.", providerId: "omlx", model: "listener", seconds: 0, sourcePath: recordingPath });
-	assert.equal(provider.listRequests("/v1/audio/transcriptions")[0].body.file.name, "audio.wav");
 });
 
 test("the list tells the models of each kind, their voices and the default", async () => {
