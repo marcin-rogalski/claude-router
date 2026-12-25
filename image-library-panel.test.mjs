@@ -297,6 +297,9 @@ test("the name and the steps of a pinned image model are changed in one dialog, 
 		await dialog.getByLabel("Kroki").fill("dużo");
 		await buttonOf(dialog, "Zapisz").click();
 		await dialog.getByText("„dużo” nie jest liczbą kroków").waitFor();
+		await dialog.getByLabel("Kroki").fill("151");
+		await buttonOf(dialog, "Zapisz").click();
+		await dialog.getByText("„151” nie jest liczbą kroków: podaj liczbę całkowitą od 1 do 150").waitFor();
 		await dialog.getByLabel("Kroki").fill("20");
 		await dialog.getByLabel("Nazwa").fill("Malarz");
 		await page.keyboard.press("Enter");

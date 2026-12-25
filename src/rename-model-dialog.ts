@@ -1,5 +1,6 @@
 import { createButton, createDialog, createField, createInput } from "orca-plugin-ui";
 import type { Translate } from "../runtime/i18n/translator.mjs";
+import { maxImageSteps } from "../runtime/image-settings.mjs";
 import { getErrorMessage } from "./format.ts";
 import { createNote } from "./panel-elements.ts";
 
@@ -35,8 +36,8 @@ export function openRenameModelDialog(
 
 	async function save() {
 		const steps = stepsInput.value.trim();
-		if (setSteps && !/^([1-9]\d*)?$/.test(steps)) {
-			status.replaceChildren(createNote(translate("imageModels.saveFailed", { error: translate("providerError.invalidImageSteps", { text: steps }) }), "danger"));
+		if (setSteps && !(/^([1-9]\d*)?$/.test(steps) && Number(steps) <= maxImageSteps)) {
+			status.replaceChildren(createNote(translate("imageModels.saveFailed", { error: translate("providerError.invalidImageSteps", { text: steps, max: maxImageSteps }) }), "danger"));
 			stepsInput.focus();
 			return;
 		}

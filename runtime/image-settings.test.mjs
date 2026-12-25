@@ -65,7 +65,7 @@ test("only a pinned model can be the default or have steps, and each keeps its o
 	const stranger = { providerId: "omlx", model: "stranger" };
 	assert.throws(() => setDefaultImageModel(settings, stranger), { code: "imageModelNotPinned" });
 	assert.throws(() => setImageModelSteps(settings, { ...stranger, steps: 2 }), { code: "imageModelNotPinned" });
-	for (const steps of [0, 1.5, "12"]) assert.throws(() => setImageModelSteps(settings, { ...painter, steps }), { code: "invalidImageSteps" });
+	for (const steps of [0, 1.5, "12", 151]) assert.throws(() => setImageModelSteps(settings, { ...painter, steps }), { code: "invalidImageSteps" });
 });
 
 test("a size can be added and changed, but not twice, without a name or beyond the limit", () => {

@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { readAnswer } from "./bounded-answer.mjs";
 import { ImageError } from "./image-error.mjs";
 import { saveImageDetails } from "./image-details.mjs";
-import { fitImage, getImageFormatFromPath, getImagesDir, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
+import { fitImage, getImageFormatFromPath, getImagesDir, isImage, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
 import { fetchImageCatalog, findDefaultImageModel } from "./image-models.mjs";
 import { assertImageStepsAreValid, findPinnedImageModel } from "./image-settings.mjs";
 import { assertImageSizeIsValid, calculateDrawnSize, calculateEnlargement, isImageSize } from "./image-size.mjs";
@@ -22,7 +22,8 @@ function describeFailures(failures) {
 	return failures.map(({ provider, reason }) => `${provider.name} at ${provider.baseUrl} does not answer (${reason})`).join("; ");
 }
 
-function assertInputIsValid(input) {
+/** Checks what needs no provider, so a wrong input is refused before any wait. */
+export function assertImageInputIsValid(input) {
 	const unknownName = Object.keys(input).find((name) => !inputNames.includes(name));
 	if (unknownName) throw new Error(`there is no input ${unknownName}; use ${inputNames.join(", ")}`);
 	const { prompt, size, steps, seed, model, output_path: outputPath } = input;
@@ -128,7 +129,11 @@ async function requestImage(provider, { apiKey, body, signal, getNowMs }) {
 	if (typeof image?.b64_json !== "string" || image.b64_json === "") {
 		throw new ImageError("noImageInAnswer", { provider: provider.name }, `${provider.name} answered without an image`);
 	}
-	return { bytes: Buffer.from(image.b64_json, "base64"), size: image.size, steps: image.steps, seconds };
+	const bytes = Buffer.from(image.b64_json, "base64");
+	if (!isImage(bytes)) {
+		throw new ImageError("notAnImage", { provider: provider.name }, `${provider.name} sent something that is not a PNG, JPEG or WebP image, so nothing was saved`);
+	}
+	return { bytes, size: image.size, steps: image.steps, seconds };
 }
 
 const toModelRef = ({ model, provider }) => ({ providerId: provider.id, model });
@@ -182,7 +187,7 @@ async function recordImageDetails(path, details) {
  * same image can be made again. `providerId` tells apart two providers with a model of the same name.
  */
 export async function generateImage(input, { routes, homeDir, findApiKey, fetch, providerId, signal, getNowMs = Date.now }) {
-	assertInputIsValid(input);
+	assertImageInputIsValid(input);
 	const { prompt, seed = randomInt(maxSeed), output_path: outputPath, size = routes.imageSettings.defaultSize } = input;
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch, signal });
 	const imageModel = getImageModel(catalog, routes, { model: input.model, providerId });

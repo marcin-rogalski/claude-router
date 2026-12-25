@@ -204,11 +204,12 @@ already running gets the tools after a restart.
 | `prompt` | What the image shows. The only required input. The tool asks the agent to write it in English and to keep text that should be visible in the image in its original language. |
 | `output_path` | Absolute path ending in `.png`, `.jpg`, `.jpeg` or `.webp`. Missing folders are created. Without it the image goes to `~/Pictures/claude-router/<date>-<time>-<prompt>.png`. |
 | `size` | For example `1920x1080`. Without it the image gets your default size. The file has exactly this size, see [Sizes](#sizes). |
-| `steps`, `seed` | Without a seed the router picks one and returns it, so the image can be made again. |
+| `steps`, `seed` | At most 150 steps. Without a seed the router picks one and returns it, so the image can be made again. |
 | `model` | One of the models from `list_image_models`. |
 
 It returns the path, seed, model, provider, size, steps and seconds, and a JPEG preview of at most 512 pixels a side. When
 the model drew another size, it returns that size as well, with a note when the file was enlarged. It never overwrites a file: a path that exists is refused before the image is made.
+An answer that is not a PNG, JPEG or WebP image is not saved. Agents' images are made one after another, so a second call waits.
 
 **`list_image_models`** lists the image models, the default one, your sizes, and the providers that do not answer.
 
