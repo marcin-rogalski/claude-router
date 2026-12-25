@@ -120,6 +120,7 @@ export const en = {
 	"images.removePhoto": "Remove the photo: {name}",
 	"images.leaveOutPhoto": "Remove",
 	"images.photosFailed": "Could not add the photos: {error}",
+	"images.chosenPhotosLeftOut": "The chosen photos were not added, because the form was filled with another image while the window was open. Choose them again.",
 	"images.photosGone": "Left out, because they cannot be opened any more: {names}. Add them again.",
 	"images.photoNotAdded": "{path} was not added to the form. Add it again",
 	"images.editPrompt": "What to change",

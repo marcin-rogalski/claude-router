@@ -71,3 +71,26 @@ test("a window that cannot open leaves a reason and the button usable", async ()
 	assert.equal(isChoosing, false);
 	assert.match(error, /no window/);
 });
+
+test("photos chosen for a form that was filled again meanwhile are left out, and the panel says so", async () => {
+	let finishChoice;
+	const { store, listPaths, getFirstCount } = createStore({ choosePhotos: () => new Promise((resolve) => (finishChoice = resolve)) });
+	const choosing = store.choose();
+	await store.replaceAll(["/new.png"]);
+	finishChoice({ photos: [createPhoto("/late.png")], problems: [] });
+	await choosing;
+	assert.deepEqual(listPaths(), ["/new.png"]);
+	assert.equal(getFirstCount(), 0);
+	assert.equal(store.getState().isChoosing, false);
+	assert.equal(store.getState().error, translate("images.chosenPhotosLeftOut"));
+});
+
+test("a window cancelled after the form was filled again leaves no message", async () => {
+	let finishChoice;
+	const { store } = createStore({ choosePhotos: () => new Promise((resolve) => (finishChoice = resolve)) });
+	const choosing = store.choose();
+	await store.replaceAll(["/new.png"]);
+	finishChoice({ photos: [], problems: [] });
+	await choosing;
+	assert.equal(store.getState().error, null);
+});

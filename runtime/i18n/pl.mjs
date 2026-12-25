@@ -119,6 +119,7 @@ export const pl = {
 	"images.removePhoto": "Usuń zdjęcie: {name}",
 	"images.leaveOutPhoto": "Usuń",
 	"images.photosFailed": "Nie udało się dodać zdjęć: {error}",
+	"images.chosenPhotosLeftOut": "Wybranych zdjęć nie dodano, bo w czasie wybierania formularz wypełnił inny obraz. Wybierz je ponownie.",
 	"images.photosGone": "Pominięte, bo nie da się ich już otworzyć: {names}. Dodaj je ponownie.",
 	"images.photoNotAdded": "{path} nie jest dodane do formularza. Dodaj je ponownie",
 	"images.editPrompt": "Co zmienić",

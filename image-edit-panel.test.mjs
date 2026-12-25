@@ -230,3 +230,24 @@ test("a chosen model whose provider stops answering stays chosen, and no photo g
 		await page.getByRole("status").filter({ hasText: "Zdjęcia opuszczą ten komputer" }).waitFor();
 	});
 });
+
+test("while the window is open no image starts and the button keeps the focus, also after it is cancelled", { skip: !isMac }, async () => {
+	let finishChoice;
+	const chosenPhotoPaths = new Promise((resolve) => (finishChoice = resolve));
+	await runOnImages({ chosenPhotoPaths }, async ({ page, requests }) => {
+		await page.getByLabel("Opis obrazu").fill("Zima");
+		const addButton = buttonOf(page, "Dodaj zdjęcia");
+		const hasFocus = () => addButton.evaluate((button) => button === document.activeElement);
+		await addButton.focus();
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(700);
+		assert.equal(await buttonOf(page, "Generuj obraz").isDisabled(), true);
+		assert.deepEqual([await addButton.isDisabled(), await hasFocus()], [true, true]);
+		await page.keyboard.press("Enter");
+		finishChoice([]);
+		await eventually(async () => assert.equal(await buttonOf(page, "Generuj obraz").isEnabled(), true));
+		await page.waitForTimeout(600);
+		assert.deepEqual([await addButton.isEnabled(), await hasFocus()], [true, true]);
+		assert.equal(requests.filter(({ name }) => name === "images.choosePhotos").length, 1);
+	});
+});

@@ -63,11 +63,14 @@ export function createPhotosStore(admin: RouterAdminPort, translate: Translate, 
 		},
 		async choose(): Promise<void> {
 			if (state.isChoosing) return;
+			const ownRevision = revision;
 			change({ isChoosing: true, error: null });
 			try {
 				const { photos, problems } = await admin.choosePhotos();
-				if (append(photos)) onFirstPhotoAdded();
-				if (problems.length > 0) change({ error: translate("images.photosFailed", { error: problems.join("; ") }) });
+				if (ownRevision === revision) {
+					if (append(photos)) onFirstPhotoAdded();
+					if (problems.length > 0) change({ error: translate("images.photosFailed", { error: problems.join("; ") }) });
+				} else if (photos.length + problems.length > 0) change({ error: translate("images.chosenPhotosLeftOut") });
 			} catch (error) {
 				change({ error: translate("images.photosFailed", { error: getErrorMessage(error) }) });
 			}

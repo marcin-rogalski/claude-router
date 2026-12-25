@@ -44,10 +44,20 @@ export function createPhotosField(store: PhotosStore, translate: Translate): { e
 
 	/** The window can be cancelled so fast that the second click of a double click would open another. */
 	function choose() {
-		rowLock.lock();
+		if (store.getState().isChoosing) return;
+		// The lock gives back only the buttons it took, so the store blocks the add button first.
 		void store.choose();
+		rowLock.lock();
 	}
 
+	/** Not `disabled`, which would take the keyboard focus away while the window is open. */
+	function setAddButtonBlocked(isBlocked: boolean) {
+		if (isBlocked === isAddBlocked) return;
+		isAddBlocked = isBlocked;
+		rowLock.redraw(() => (isBlocked ? addButton.setAttribute("aria-disabled", "true") : addButton.removeAttribute("aria-disabled")));
+	}
+
+	let isAddBlocked = false;
 	let drawnPaths = "";
 	function sync() {
 		const { photos, isChoosing, isLoading, error } = store.getState();
@@ -58,7 +68,7 @@ export function createPhotosField(store: PhotosStore, translate: Translate): { e
 			rowLock.redraw(() => list.replaceChildren(...photos.map(createPhoto)));
 			restoreFocus(list, focused);
 		}
-		addButton.disabled = isChoosing;
+		setAddButtonBlocked(isChoosing);
 		const statusText = isChoosing ? translate("images.choosingPhotos") : isLoading ? translate("images.loadingPhotos") : "";
 		if (status.textContent !== statusText) status.textContent = statusText;
 		if (problems.textContent !== (error ?? "")) problems.replaceChildren(...(error === null ? [] : [createNote(error, "danger")]));

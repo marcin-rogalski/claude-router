@@ -206,7 +206,8 @@ export function createImagesView(store: ImagesStore, photosStore: PhotosStore, a
 		wasRunning = isBusy;
 		const hasCancelFocus = document.activeElement === cancelButton;
 		showFormError(findFormError());
-		generateButton.disabled = choice.status !== "ready" || photosStore.getState().isLoading;
+		const { isLoading, isChoosing } = photosStore.getState();
+		generateButton.disabled = choice.status !== "ready" || isLoading || isChoosing;
 		generateButton.hidden = isBusy;
 		cancelButton.hidden = !isBusy;
 		if (hasCancelFocus && !isBusy) generateButton.focus();
