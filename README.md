@@ -169,7 +169,8 @@ The Studio tab has three tabs of its own. **Images** makes and edits images, **V
 text aloud or transcribes a recording. The panel opens on the one you left.
 
 **The router does one heavy thing at a time.** Images, speech, transcripts and drawings share one queue, whether you or an agent
-asked. A job that waits says so.
+asked. A job that waits says so. After a cancel a job has 3 seconds to end, and then the next one starts. A disk that does not answer
+for 30 seconds fails the job.
 
 ### Audio and vectors
 

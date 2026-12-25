@@ -131,6 +131,7 @@ export async function runWithPhotoCopy({ path, bytes }, run) {
 			return run(copyPath);
 		});
 	} catch (error) {
+		if (error instanceof MediaError) throw error;
 		throw new MediaError("photoDamaged", { path }, `${path} cannot be opened as an image, so it may be damaged: ${error.message}`);
 	}
 }

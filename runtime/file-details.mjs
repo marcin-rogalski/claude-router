@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { runDiskStep } from "./disk-step.mjs";
 
 const runFile = promisify(execFile);
 const maxFilesPerCall = 200;
@@ -8,7 +9,9 @@ const maxOutputBytes = 64 * 1024 * 1024;
 
 /** Keeps `details` on the file itself, so they follow it through a rename, into the Trash and back. */
 export async function saveFileDetails(path, attributeName, details) {
-	await runFile("/usr/bin/xattr", ["-w", attributeName, Buffer.from(JSON.stringify(details)).toString("base64"), path], { timeout: callTimeoutMs });
+	const encoded = Buffer.from(JSON.stringify(details)).toString("base64");
+	// The time limit of the call only asks the tool to end, and one that waits for a disk cannot.
+	await runDiskStep(path, () => runFile("/usr/bin/xattr", ["-w", attributeName, encoded, path], { timeout: callTimeoutMs }));
 }
 
 /** For a file whose work took minutes: without its details it is still worth keeping. */

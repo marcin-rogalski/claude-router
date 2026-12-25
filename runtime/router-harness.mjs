@@ -35,11 +35,20 @@ import https from "node:https";
 https.request = ({ servername, ...options }, onResponse) => http.request({ ...options, host: "127.0.0.1", port: ${port} }, onResponse);
 `;
 
+// A folder that is made on a disk that is gone: the call never ends.
+const createDeadDiskStub = (path) => `
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+const { mkdir } = fsPromises;
+fsPromises.mkdir = (folder, ...args) => (folder.startsWith(${JSON.stringify(path)}) ? new Promise(() => {}) : mkdir(folder, ...args));
+syncBuiltinESMExports();
+`;
+
 /**
  * Runs the files a deploy writes, in a home folder and on a port of their own. What the router sends to
- * Anthropic goes to `anthropicPort` on this Mac, and without one nowhere.
+ * Anthropic goes to `anthropicPort` on this Mac, and without one nowhere. A folder under `deadDiskPath` never gets made.
  */
-export async function startTestRouter({ omlxApiKey, routes, anthropicPort }) {
+export async function startTestRouter({ omlxApiKey, routes, anthropicPort, deadDiskPath }) {
 	const homeDir = mkdtempSync(join(tmpdir(), "router-test-home-"));
 	mkdirSync(join(homeDir, ".omlx"));
 	writeFileSync(join(homeDir, ".omlx", "settings.json"), JSON.stringify({ auth: { api_key: omlxApiKey } }));
@@ -56,7 +65,7 @@ export async function startTestRouter({ omlxApiKey, routes, anthropicPort }) {
 	};
 	saveRoutes(routes);
 	const port = await findFreePort();
-	const stubUrl = `data:text/javascript,${encodeURIComponent(createAnthropicStub(anthropicPort ?? (await findFreePort())))}`;
+	const stubUrl = `data:text/javascript,${encodeURIComponent(createAnthropicStub(anthropicPort ?? (await findFreePort())) + (deadDiskPath ? createDeadDiskStub(deadDiskPath) : ""))}`;
 	const routerProcess = spawn(process.execPath, ["--import", stubUrl, join(runtimeDir, "router.mjs")], {
 		env: { ...process.env, HOME: homeDir, CLAUDE_ROUTER_PORT: String(port) },
 		stdio: ["ignore", "pipe", "pipe"],

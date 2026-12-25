@@ -1,10 +1,13 @@
 import { constants } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, open, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, parse } from "node:path";
+import { runDiskStep } from "./disk-step.mjs";
 import { MediaError } from "./media-error.mjs";
 
 const maxSlugLength = 48;
+// The macOS tools that work on the files have 70 s together.
+const temporaryDirTimeoutMs = 90 * 1000;
 
 /** Small letters without marks, so "Żółć" and "zolc" are the same text. */
 export const toPlainLetters = (text) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ł", "l");
@@ -21,19 +24,23 @@ function createTimestamp(at) {
 	return `${date}-${[at.getHours(), at.getMinutes(), at.getSeconds()].map(padTwo).join("")}`;
 }
 
-async function prepareFolder(folder) {
-	try {
+async function prepareFolder(folder, options) {
+	const createFolder = async () => {
 		await mkdir(folder, { recursive: true });
 		await access(folder, constants.W_OK);
+	};
+	try {
+		await runDiskStep(folder, createFolder, options);
 	} catch (error) {
+		if (error instanceof MediaError || options.signal?.aborted) throw error;
 		const reason = error.code ?? error.message;
 		throw new MediaError("folderNotWritable", { folder, reason }, `cannot write to ${folder}: ${reason}`);
 	}
 }
 
-async function hasAnyEntry(path) {
+async function hasAnyEntry(path, options) {
 	try {
-		await lstat(path);
+		await runDiskStep(path, () => lstat(path), options);
 		return true;
 	} catch (error) {
 		if (error.code === "ENOENT") return false;
@@ -48,31 +55,50 @@ export function assertPathHasExtension(path, extensions) {
 }
 
 /** Checks a path the agent chose before the long wait, so a path that cannot be written costs no work of a model. */
-export async function prepareChosenPath(outputPath, extensions) {
+export async function prepareChosenPath(outputPath, extensions, { signal } = {}) {
 	if (!isAbsolute(outputPath)) throw new Error(`output_path must be absolute: ${outputPath}`);
 	const path = normalize(outputPath);
 	assertPathHasExtension(path, extensions);
-	await prepareFolder(dirname(path));
-	if (await hasAnyEntry(path)) throw new Error(`${path} already exists, and an existing file is never overwritten: choose another path`);
+	await prepareFolder(dirname(path), { signal, isOutside: true });
+	if (await hasAnyEntry(path, { signal, isOutside: true })) throw new Error(`${path} already exists, and an existing file is never overwritten: choose another path`);
 	return path;
 }
 
 /** A path in `folder` named by the time and the first words of `text`. */
-export async function prepareDefaultPath({ folder, text, fallbackName, extension, at }) {
-	await prepareFolder(folder);
+export async function prepareDefaultPath({ folder, text, fallbackName, extension, at, signal }) {
+	await prepareFolder(folder, { signal });
 	return join(folder, `${createTimestamp(at)}-${toSlug(text, fallbackName)}${extension}`);
 }
 
-/** Saves under `path`, or under the next free numbered name when a file took that path meanwhile. Returns the path used. */
-export async function saveNewFile(path, bytes) {
+/** Leaves either a whole new file or none, also when the step was given up long before the disk answers. */
+async function writeNewFile(path, bytes, stepSignal) {
+	const file = await open(path, "wx");
+	let isWhole = false;
+	try {
+		await file.writeFile(bytes, { signal: stepSignal });
+		isWhole = true;
+	} finally {
+		await file.close();
+		if (!isWhole || stepSignal.aborted) await rm(path, { force: true });
+	}
+}
+
+/**
+ * Saves under `path`, or under the next free numbered name when a file took that path meanwhile. Returns the path used.
+ * @param {string} path
+ * @param {Uint8Array | string} bytes
+ * @param {{ signal?: AbortSignal, isOutside?: boolean }} [options] The same as for `runDiskStep`.
+ */
+export async function saveNewFile(path, bytes, options = {}) {
 	const { dir, name, ext } = parse(path);
 	for (let number = 1; ; number += 1) {
 		const candidatePath = number === 1 ? path : join(dir, `${name}-${number}${ext}`);
 		try {
-			await writeFile(candidatePath, bytes, { flag: "wx" });
+			await runDiskStep(candidatePath, (stepSignal) => writeNewFile(candidatePath, bytes, stepSignal), options);
 			return candidatePath;
 		} catch (error) {
 			if (error.code === "EEXIST") continue;
+			if (error instanceof MediaError || options.signal?.aborted) throw error;
 			const reason = error.code ?? error.message;
 			throw new MediaError("fileNotSaved", { path: candidatePath, reason }, `cannot save ${candidatePath}: ${reason}`);
 		}
@@ -104,11 +130,14 @@ export async function findSavedFile(path) {
 	}
 }
 
-export async function runInTemporaryDir(run) {
-	const temporaryDir = await mkdtemp(join(tmpdir(), "claude-router-"));
-	try {
-		return await run(temporaryDir);
-	} finally {
-		await rm(temporaryDir, { recursive: true, force: true });
-	}
+export function runInTemporaryDir(run) {
+	const runAndClean = async () => {
+		const temporaryDir = await mkdtemp(join(tmpdir(), "claude-router-"));
+		try {
+			return await run(temporaryDir);
+		} finally {
+			await rm(temporaryDir, { recursive: true, force: true });
+		}
+	};
+	return runDiskStep(tmpdir(), runAndClean, { timeoutMs: temporaryDirTimeoutMs });
 }

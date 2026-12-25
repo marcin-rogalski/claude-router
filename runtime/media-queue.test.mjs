@@ -72,3 +72,34 @@ test("a job tells that it waits, and counts its time only from its turn", async 
 	await waitForEvents();
 	assert.deepEqual(job.getState(), { phase: "finished", text: "x", result: "second" });
 });
+
+test("a job that does not end after its cancel frees the queue, and what it brings later reaches nobody", async () => {
+	const log = [];
+	const queue = createMediaQueue({ endingMs: 20 });
+	const stuck = createHeldRun("stuck", log);
+	const job = createMediaJob({ make: async (_request, { signal, onStart }) => ({ result: await queue.runInTurn(stuck.run, { signal, onStart }) }) });
+	job.start({ text: "stuck" });
+	const next = createHeldRun("next", log);
+	const waiting = queue.runInTurn(next.run, { signal: neverAborted() });
+	assert.equal((await job.cancel()).phase, "cancelled");
+	await waitForEvents();
+	assert.deepEqual(log, ["stuck started", "next started"]);
+	const last = queue.runInTurn(async () => log.push("last started"), { signal: neverAborted() });
+	stuck.end();
+	await waitForEvents();
+	assert.deepEqual([job.getState().phase, log.length], ["cancelled", 2], "a late end neither changes the job nor starts another turn");
+	next.end();
+	assert.equal(await waiting, "next");
+	await last;
+	assert.equal(log.at(-1), "last started");
+});
+
+test("a job that ends soon after its cancel keeps its result", async () => {
+	const queue = createMediaQueue({ endingMs: 1000 });
+	const controller = new AbortController();
+	const saved = createHeldRun("saved", []);
+	const running = queue.runInTurn(saved.run, { signal: controller.signal });
+	controller.abort();
+	saved.end();
+	assert.equal(await running, "saved");
+});

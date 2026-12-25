@@ -96,6 +96,7 @@ function createRefusal(provider, { status, bytes }, { apiKey, seconds }) {
  * @returns {Promise<{ bytes: Buffer, seconds: number }>}
  */
 export async function postToProvider(provider, { path, apiKey, headers, body, signal, getNowMs = Date.now }) {
+	if (signal.aborted) throw new Error("the job was cancelled");
 	const startedAtMs = getNowMs();
 	const timeoutSignal = AbortSignal.timeout(answerTimeoutMs);
 	const { contentType, requestBytes } = body;

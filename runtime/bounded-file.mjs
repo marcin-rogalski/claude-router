@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { runDiskStep } from "./disk-step.mjs";
 import { MediaError } from "./media-error.mjs";
 
 async function readRegularFile(path, { maxBytes, canFollowLinks }) {
@@ -32,12 +33,9 @@ export function createFileReader({ signal, timeoutMs }) {
 	signal?.throwIfAborted();
 	const timeoutSignal = AbortSignal.timeout(timeoutMs);
 	const givingUp = AbortSignal.any([timeoutSignal, ...(signal ? [signal] : [])]);
-	const givenUp = new Promise((_resolve, reject) => givingUp.addEventListener("abort", () => reject(givingUp.reason), { once: true }));
-	// The time limit also runs out after everything was read.
-	givenUp.catch(() => {});
 	return async function readFile(path, limits) {
 		try {
-			return await Promise.race([readRegularFile(path, limits), givenUp]);
+			return await runDiskStep(path, () => readRegularFile(path, limits), { signal: givingUp, isOutside: true, timeoutMs: Number.POSITIVE_INFINITY });
 		} catch (error) {
 			if (error !== timeoutSignal.reason) throw error;
 			const seconds = timeoutMs / 1000;

@@ -70,11 +70,11 @@ export async function makeMedia(kindId, input, { routes, homeDir, findApiKey, fe
 	const libraryDir = getLibraryDir(homeDir, kind.libraryId);
 	const title = maker.getTitle(kindInput);
 	const chosenPath = await (outputPath === undefined
-		? prepareDefaultPath({ folder: libraryDir, text: title, fallbackName: kind.id, extension: kind.extension, at: new Date(getNowMs()) })
-		: prepareChosenPath(outputPath, [kind.extension]));
+		? prepareDefaultPath({ folder: libraryDir, text: title, fallbackName: kind.id, extension: kind.extension, at: new Date(getNowMs()), signal })
+		: prepareChosenPath(outputPath, [kind.extension], { signal }));
 	const answer = await postToProvider(provider, { ...request, apiKey: findApiKey(provider), signal, getNowMs });
 	const { bytes, text, soundSeconds, note } = maker.readResult(answer.bytes, { provider });
-	const path = await saveNewFile(chosenPath, bytes);
+	const path = await saveNewFile(chosenPath, bytes, { signal, isOutside: outputPath !== undefined });
 	const { seconds } = answer;
 	if (dirname(path) === libraryDir) {
 		await recordMediaDetails(path, { kindId: kind.id, text: text ?? title, providerId: provider.id, model, seconds, voice: input.voice, soundSeconds, sourcePath: audioFile?.path });

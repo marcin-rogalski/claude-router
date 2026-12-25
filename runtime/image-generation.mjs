@@ -165,7 +165,7 @@ export async function generateImage(input, { routes, homeDir, findApiKey, fetch,
 	const imageModel = getImageModel(catalog, routes, { model: input.model, providerId, isEdit });
 	if (isEdit && !isOwnerRequest) assertAgentsCanSendFiles(imageModel.provider);
 	const size = input.size ?? (isEdit ? calculateEditedSize(await getPhotoSize(photos[0]), imageModel.drawingLimits) : routes.imageSettings.defaultSize);
-	const chosenPath = await (outputPath === undefined ? prepareDefaultPath({ folder: getImagesDir(homeDir), text: prompt, fallbackName: "image", extension: ".png", at: new Date(getNowMs()) }) : prepareChosenPath(outputPath, imageExtensions));
+	const chosenPath = await (outputPath === undefined ? prepareDefaultPath({ folder: getImagesDir(homeDir), text: prompt, fallbackName: "image", extension: ".png", at: new Date(getNowMs()), signal }) : prepareChosenPath(outputPath, imageExtensions, { signal }));
 	const format = getImageFormatFromPath(chosenPath);
 	const requestedDrawnSize = calculateDrawnSize(size, imageModel.drawingLimits);
 	const requestedSteps = input.steps ?? findPinnedImageModel(routes.imageSettings, toModelRef(imageModel))?.steps;
@@ -179,7 +179,7 @@ export async function generateImage(input, { routes, homeDir, findApiKey, fetch,
 	});
 	const { bytes, size: savedSize, drawnSize, note } = await fitOrKeepImage(image, { format, size, requestedDrawnSize });
 	const { seconds, steps = requestedSteps } = image;
-	const path = await saveNewFile(chosenPath, bytes);
+	const path = await saveNewFile(chosenPath, bytes, { signal, isOutside: outputPath !== undefined });
 	if (dirname(path) === getImagesDir(homeDir)) {
 		const photoPaths = isEdit ? photos.map((photo) => photo.path) : undefined;
 		await recordImageDetails(path, { prompt, providerId: provider.id, model, size: savedSize, drawnSize, seed, steps, seconds, photoPaths });
