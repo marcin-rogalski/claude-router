@@ -334,6 +334,8 @@ npm run test:node      # the tests that do not need Orca
 - The panel tests drive a real Chromium through `playwright-core`. Install the browser once:
   `npx playwright-core install chromium`.
 - No test reaches the network: providers, the router's upstreams and the launch agent are stubbed or run on local ports.
+- `runtime/fixtures/providers-0.11.0.mjs` is the code of a released version, unchanged. The tests save and read the routes file with
+  it, so that going back one version costs nothing. When you release a version that people go back to, add its copy.
 - `orca plugin check` runs the real worker on your machine, so it is not part of the tests.
 - CI runs on Linux without the Orca CLI, so it runs `npm run test:node` and not the tests that import `orca/testing`
   (the plugin worker and the panel). Run `npm test` locally before you open a pull request.
