@@ -9,7 +9,8 @@ import { findFreePort, startTestRouter } from "./router-harness.mjs";
 const omlxApiKey = "omlx-test-key";
 const imageBytes = readFileSync(new URL("../assets/icon.png", import.meta.url));
 const finishedAnswer = { status: 200, body: { data: [{ b64_json: imageBytes.toString("base64"), size: "1024x1024", steps: 12 }] } };
-const createImageModel = (id) => ({ id, model_type: "image" });
+const createImageModel = (id, tasks) => ({ id, model_type: "image", tasks });
+const photo = { path: "/somewhere/fox.png", base64: imageBytes.toString("base64") };
 const provider = { waiting: [], imageRequests: [], closedCount: 0 };
 let router;
 
@@ -18,8 +19,9 @@ before(async () => {
 		const chunks = [];
 		request.on("data", (chunk) => chunks.push(chunk));
 		request.on("end", () => {
-			if (request.url === "/v1/images/generations") {
-				provider.imageRequests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+			if (request.url === "/v1/images/generations" || request.url === "/v1/images/edits") {
+				const bytes = Buffer.concat(chunks);
+				provider.imageRequests.push(request.url.endsWith("edits") ? { bytes } : JSON.parse(bytes.toString("utf8")));
 				provider.waiting.push(response);
 				response.on("close", () => (provider.closedCount += 1));
 				return;
@@ -142,6 +144,10 @@ test("every failure carries a code and the values that a dictionary needs", asyn
 		[{ models: twoModels }, "noDefaultImageModel", {}],
 		[{ routes: { ...provider.routes, imageDefaults: { providerId: "omlx", model: "gone" } } }, "defaultImageModelGone", { model: "gone" }],
 		[{ request: { prompt: "x", providerId: "omlx", model: "gone" } }, "imageModelGone", { model: "gone" }],
+		[{ request: { prompt: "x", photos: [photo] } }, "noEditingModel", {}],
+		[{ models: [createImageModel("editor", ["edit"])] }, "noGeneratingModel", {}],
+		[{ models: [createImageModel("painter"), createImageModel("editor", ["edit"])], request: { prompt: "x", photos: [photo], model: "painter" } }, "modelCannotEdit", { model: "painter" }],
+		[{ models: [createImageModel("painter"), createImageModel("editor", ["edit"])], request: { prompt: "x", model: "editor" } }, "modelCannotGenerate", { model: "editor" }],
 		[refuse(507, "Waited"), "outOfMemory", { provider: "oMLX", seconds: 0, detail: "Waited" }],
 		[refuse(422, `no ${omlxApiKey}`), "requestRefused", { provider: "oMLX", detail: "no ***" }],
 		[refuse(403, "no"), "apiKeyRefused", { provider: "oMLX", status: 403 }],
@@ -173,6 +179,33 @@ test("the model chosen in the panel makes the image, and the job tells which one
 	await answerImage(finishedAnswer);
 	const job = await waitForPhase("finished");
 	assert.deepEqual([job.providerId, job.model, job.image.model, provider.imageRequests[0].model, provider.imageRequests[0].steps], ["omlx", "sketcher", "sketcher", "sketcher", undefined]);
+});
+
+test("an edit gets the photos themselves, and the job tells only their paths", async () => {
+	provider.models = [createImageModel("painter", ["edit"])];
+	const started = await askJob("POST", { prompt: "winter", size: "512x512", photos: [photo] });
+	assert.deepEqual([started.status, started.body.photoPaths, started.body.photos], [202, [photo.path], undefined]);
+	await answerImage(finishedAnswer);
+	const job = await waitForPhase("finished");
+	assert.deepEqual([job.photoPaths, JSON.stringify(job).includes(photo.base64.slice(0, 40))], [[photo.path], false]);
+	assert.ok(provider.imageRequests[0].bytes.includes(imageBytes));
+});
+
+test("photos that are not images, or not photos at all, are refused before a job starts", async () => {
+	provider.models = [createImageModel("painter", ["edit"])];
+	const cases = [
+		[[{ path: "/etc/hosts", base64: Buffer.from("127.0.0.1").toString("base64") }], /hosts is not a PNG/],
+		[[{ path: "/somewhere/fox.png" }], /needs a path and base64/],
+		[[null], /needs a path and base64/],
+		["/somewhere/fox.png", /not a list/],
+		[Array(17).fill(photo), /at most 16/],
+	];
+	for (const [photos, message] of cases) {
+		const { status, body } = await askJob("POST", { prompt: "x", photos });
+		assert.equal(status, 400);
+		assert.match(body.error, message);
+	}
+	assert.equal(provider.imageRequests.length, 0);
 });
 
 test("the caller cannot choose where the image is saved", async () => {

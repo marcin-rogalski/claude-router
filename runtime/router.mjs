@@ -329,13 +329,13 @@ const homeDir = homedir();
 const createImageOptions = () => ({ routes: getProviderRoutes(), homeDir, findApiKey: (provider) => findProviderApiKey(provider, homeDir), fetch });
 
 const handleImageJobRequest = createImageJobEndpoint({
-	imageJob: createImageJob({ generate: ({ providerId, ...input }, { signal }) => generateImage(input, { ...createImageOptions(), providerId, signal }) }),
+	imageJob: createImageJob({ generate: ({ providerId, photoPaths, ...input }, { photos, signal }) => generateImage(input, { ...createImageOptions(), providerId, photos, signal }) }),
 	isFromThisMac,
 });
 
 const handleMcpRequest = createMcpEndpoint({
 	serverInfo: { name: "claude-router", title: "Claude Router", version: "1.0.0" },
-	instructions: "Generates images with a model on the user's own machine.",
+	instructions: "Generates and edits images with a model on the user's own machine.",
 	tools: createImageTools({ homeDir, createOptions: createImageOptions }),
 	isFromThisMac,
 });

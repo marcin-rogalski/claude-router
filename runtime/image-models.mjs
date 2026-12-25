@@ -13,6 +13,11 @@ export function canGenerateImages(reportedModel) {
 	return !Array.isArray(tasks) || tasks.length === 0 || tasks.includes("generation");
 }
 
+/** Only a model that says so can edit: without the word a provider would get photos it has no use for. */
+export function canEditImages(reportedModel) {
+	return isImageModel(reportedModel) && Array.isArray(reportedModel.tasks) && reportedModel.tasks.includes("edit");
+}
+
 async function fetchProviderImageModels(provider, { findApiKey, fetch, signal }) {
 	const apiKey = findApiKey(provider);
 	const response = await fetch(`${provider.baseUrl.replace(/\/$/, "")}/v1/models`, {
@@ -22,7 +27,10 @@ async function fetchProviderImageModels(provider, { findApiKey, fetch, signal })
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
 	const reportedModels = (await response.json())?.data;
 	if (!Array.isArray(reportedModels)) throw new Error("no model list");
-	return reportedModels.filter((model) => typeof model?.id === "string" && canGenerateImages(model)).map((model) => ({ model: model.id, provider, drawingLimits: findDrawingLimits(model.image_limits) }));
+	return reportedModels
+		.filter((model) => typeof model?.id === "string")
+		.map((model) => ({ model: model.id, provider, drawingLimits: findDrawingLimits(model.image_limits), canGenerate: canGenerateImages(model), canEdit: canEditImages(model) }))
+		.filter(({ canGenerate, canEdit }) => canGenerate || canEdit);
 }
 
 /** Asks every provider. One that fails is listed in `failures`, so its models are not reported as missing. */
@@ -39,8 +47,16 @@ export async function fetchImageCatalog(routes, { findApiKey, fetch, signal }) {
 	return { imageModels, failures };
 }
 
-/** The model the owner chose or, when nothing is chosen, the only one there is. */
-export function findDefaultImageModel(imageModels, { defaultModel }) {
-	if (defaultModel === undefined) return imageModels.length === 1 ? imageModels[0] : undefined;
-	return imageModels.find(({ model, provider }) => model === defaultModel.model && provider.id === defaultModel.providerId);
+/**
+ * The model for a task when nobody names one: the owner's default. When that one cannot do the task it is the
+ * first pinned model that can, and then the only one that can. A default that is not offered now has no substitute.
+ */
+export function findDefaultImageModel(imageModels, { defaultModel, pinnedModels }, canDoTask) {
+	const ableModels = imageModels.filter(canDoTask);
+	const onlyAbleModel = ableModels.length === 1 ? ableModels[0] : undefined;
+	if (defaultModel === undefined) return onlyAbleModel;
+	const findModel = (models, { providerId, model }) => models.find((candidate) => candidate.model === model && candidate.provider.id === providerId);
+	if (!findModel(imageModels, defaultModel)) return undefined;
+	const chosenModels = [defaultModel, ...pinnedModels].map((chosen) => findModel(ableModels, chosen));
+	return chosenModels.find((imageModel) => imageModel !== undefined) ?? onlyAbleModel;
 }

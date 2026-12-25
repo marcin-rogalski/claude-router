@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -118,6 +118,10 @@ for (const [path, options] of [
 	["/images/job", { method: "POST", body: "null" }],
 	["/images/job", { method: "POST", body: "{" }],
 	["/images/job", { method: "PUT" }],
+	["/images/job", { method: "POST", body: '{"prompt":"x","photos":{"length":-1}}' }],
+	["/images/job", { method: "POST", body: '{"prompt":"x","photos":[{"path":{},"base64":[]}]}' }],
+	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_image","arguments":"x"}}' }],
+	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_image","arguments":{"prompt":"x","image_paths":["/dev/zero"]}}}' }],
 	["/mcp", { method: "POST", body: "[]" }],
 	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":null}' }],
 	["/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"generate_image","arguments":"x"}}' }],
@@ -172,18 +176,46 @@ test("a chat answer of 600 MB on one line does not end the router", async () => 
 	assert.equal((await sendMessage("local")).status, 200);
 });
 
-test("an image answer of 600 MB is refused", async () => {
-	const { providers } = createRoutes();
-	router.saveRoutes(createRoutes({ providers: [providers[0]] }));
-	const models = JSON.stringify({ data: [{ id: "painter", model_type: "image" }] });
-	const sendHugeImage = writeEndlessly('HTTP/1.1 200 OK\r\n\r\n{"data":[{"b64_json":"');
+const editingModel = JSON.stringify({ data: [{ id: "painter", model_type: "image", tasks: ["generation", "edit"] }] });
+
+/** One provider that lists an image model and answers every image request with `answerImage`. */
+function offerImageModel(answerImage) {
+	router.saveRoutes(createRoutes({ providers: [createRoutes().providers[0]] }));
 	provider.answer = (socket, request) => {
-		if (request.startsWith("POST")) sendHugeImage(socket);
-		else socket.end(`HTTP/1.1 200 OK\r\ncontent-length: ${models.length}\r\n\r\n${models}`);
+		if (request.startsWith("POST")) return typeof answerImage === "function" ? answerImage(socket) : socket.end(answerImage);
+		socket.end(`HTTP/1.1 200 OK\r\ncontent-length: ${editingModel.length}\r\n\r\n${editingModel}`);
 	};
-	const outputPath = join(mkdtempSync(join(tmpdir(), "router-hostile-")), "fox.png");
-	assert.match(await callTool("generate_image", { prompt: "a fox", output_path: outputPath, size: "512x512" }), /over 256 MB/);
-});
+}
+
+function createImageCalls() {
+	const folder = mkdtempSync(join(tmpdir(), "router-hostile-"));
+	const photoPath = join(folder, "photo.png");
+	copyFileSync(new URL("../assets/icon.png", import.meta.url), photoPath);
+	const input = { prompt: "a fox", size: "512x512", output_path: join(folder, "fox.png") };
+	return { folder, calls: { generate_image: input, edit_image: { ...input, image_paths: [photoPath] } } };
+}
+
+for (const toolName of ["generate_image", "edit_image"]) {
+	test(`an answer of 600 MB to ${toolName} is refused`, async () => {
+		offerImageModel(writeEndlessly('HTTP/1.1 200 OK\r\n\r\n{"data":[{"b64_json":"'));
+		assert.match(await callTool(toolName, createImageCalls().calls[toolName]), /over 256 MB/);
+	});
+
+	test(`${toolName} follows no redirect, repeats no key and saves nothing`, async () => {
+		const { folder, calls } = createImageCalls();
+		const previousNames = readdirSync(folder);
+		const refusal = JSON.stringify({ error: { message: `bad key ${omlxApiKey}` } });
+		for (const [answer, message] of [
+			["HTTP/1.1 307 Moved\r\nlocation: http://elsewhere.invalid/\r\ncontent-length: 0\r\n\r\n", /answered HTTP 307/],
+			[`HTTP/1.1 500 Broken\r\ncontent-length: ${refusal.length}\r\n\r\n${refusal}`, /bad key \*\*\*/],
+			["hello\r\n\r\n", /stopped answering/],
+		]) {
+			offerImageModel(answer);
+			assert.match(await callTool(toolName, calls[toolName]), message);
+		}
+		assert.deepEqual(readdirSync(folder), previousNames);
+	});
+}
 
 for (const status of [301, 302, 303, 307, 308]) {
 	test(`a provider that redirects with ${status} gives 502, and its address does not reach the client`, async () => {

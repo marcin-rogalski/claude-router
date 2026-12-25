@@ -12,13 +12,13 @@ export function createLocalRequestCheck(port) {
 	return { hasNoForeignOrigin, isFromThisMac: (request) => hasOwnHost(request) && hasNoForeignOrigin(request) };
 }
 
-export function readBody(request) {
+export function readBody(request, { maxBytes = maxBodyBytes } = {}) {
 	return new Promise((resolve, reject) => {
 		const chunks = [];
 		let length = 0;
 		request.on("data", (chunk) => {
 			length += chunk.length;
-			if (length > maxBodyBytes) reject(new Error("the request is too large"));
+			if (length > maxBytes) reject(new Error("the request is too large"));
 			else chunks.push(chunk);
 		});
 		request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
