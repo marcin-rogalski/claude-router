@@ -202,6 +202,7 @@ export const pl = {
 	"dialog.addDescription": "Serwer z API zgodnym z Anthropic.",
 	"dialog.name": "Nazwa",
 	"dialog.address": "Adres",
+	"dialog.addressReadable": "Ten adres używa http, więc rozmowy i klucz API idą przez sieć bez szyfrowania. Użyj https, jeśli serwer go obsługuje.",
 	"dialog.apiKey": "Klucz API",
 	"dialog.apiKeyHintSettings": "Klucz z ustawień oMLX zostaje na tym komputerze. Pod inny adres wpisz klucz tego serwera.",
 	"dialog.apiKeyHintNew": "Klucz trafi do pliku tras routera z prawami tylko dla Ciebie.",

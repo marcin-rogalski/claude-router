@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDefaultImageSettings, findImageDefaults, findValidImageSettings, unpinProviderImageModels } from "./image-settings.mjs";
 import { parseJsonFile } from "./json-file.mjs";
+import { isLoopbackBaseUrl } from "./provider-address.mjs";
 import { ProviderError } from "./provider-error.mjs";
 
 export const providerRoutesFileName = "provider-routes.json";
@@ -157,10 +158,6 @@ function createProviderId(routes, kind) {
 	while (takenIds.has(`${kind}-${suffix}`)) suffix += 1;
 	return `${kind}-${suffix}`;
 }
-
-const loopbackHostnames = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
-const isLoopbackBaseUrl = (baseUrl) => loopbackHostnames.has(new URL(baseUrl).hostname);
 
 // The oMLX settings key is sent to the address as it is, so a new oMLX provider away from this Mac needs its own key.
 export function assertNewProviderKeyIsTyped({ kind, baseUrl, apiKey }) {

@@ -1,5 +1,6 @@
-import { createButton, createDialog, createField, createInput, createStatus, createTabs } from "orca-plugin-ui";
+import { createButton, createDialog, createField, createHint, createInput, createStatus, createTabs } from "orca-plugin-ui";
 import type { Translate } from "../runtime/i18n/translator.mjs";
+import { isReadableOnNetwork } from "../runtime/provider-address.mjs";
 import { formatModelCount, getErrorMessage } from "./format.ts";
 import { createNote } from "./panel-elements.ts";
 import type { NewProvider, Provider, ProviderCheck, ProviderKind, RouterConfig, UpdatedProvider } from "./protocol.ts";
@@ -61,6 +62,7 @@ export function openProviderDialog(
 			if (!isNameEdited) nameInput.value = getSuggestedName(config, providerKind, translate);
 			if (!isAddressEdited) addressInput.value = providerKind.baseUrl;
 			showApiKeyField();
+			showAddressWarning();
 			showStatus(undefined);
 		},
 	});
@@ -72,8 +74,19 @@ export function openProviderDialog(
 		onInput: () => {
 			isAddressEdited = true;
 			showApiKeyField();
+			showAddressWarning();
 		},
 	});
+	const addressWarning = document.createElement("div");
+	addressWarning.setAttribute("aria-live", "polite");
+	function showAddressWarning() {
+		const isWarned = isReadableOnNetwork(addressInput.value.trim());
+		addressWarning.hidden = !isWarned;
+		// A live region reads its text again whenever it is replaced, so typing on must not touch it.
+		if (isWarned === addressWarning.hasChildNodes()) return;
+		addressWarning.replaceChildren(...(isWarned ? [createHint({ text: translate("dialog.addressReadable") })] : []));
+	}
+	showAddressWarning();
 	const hasStoredKey = editedProvider?.apiKeySource === "own";
 	const apiKeyInput = createInput({ type: "password" });
 	// An oMLX provider reads its key from the oMLX settings, so its key field opens only when the address moves.
@@ -155,6 +168,7 @@ export function openProviderDialog(
 			...(editedProvider ? [] : [createField({ label: translate("dialog.kind"), control: kindTabs.element })]),
 			createField({ label: translate("dialog.name"), control: nameInput }),
 			createField({ label: translate("dialog.address"), control: addressInput }),
+			addressWarning,
 			apiKeyField,
 			status,
 		],

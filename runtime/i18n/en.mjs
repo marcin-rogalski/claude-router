@@ -203,6 +203,7 @@ export const en = {
 	"dialog.addDescription": "A server with an Anthropic-compatible API.",
 	"dialog.name": "Name",
 	"dialog.address": "Address",
+	"dialog.addressReadable": "This address uses http, so conversations and the API key cross the network unencrypted. Use https if the server offers it.",
 	"dialog.apiKey": "API key",
 	"dialog.apiKeyHintSettings": "The key from the oMLX settings stays on this computer. For another address, type that server's key.",
 	"dialog.apiKeyHintNew": "The key goes to the router's routes file, readable only by you.",
