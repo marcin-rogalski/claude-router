@@ -36,6 +36,8 @@ export const runtimeFileNames = [
 	"image-tools.mjs",
 	"audio-files.mjs",
 	"wav.mjs",
+	"svg-css.mjs",
+	"svg-cost.mjs",
 	"svg-cleaner.mjs",
 	"media-makers.mjs",
 	"media-details.mjs",

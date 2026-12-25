@@ -58,14 +58,42 @@ const transcriptMaker = {
 	getTitle: ({ audioFile }) => basename(audioFile.path, extname(audioFile.path)),
 };
 
-/** A model may think aloud before the drawing, or write a draft first, so the last whole drawing counts. */
-function findSvgText(answerText) {
+// In a drawing a tag follows, and in a sentence about one a word does.
+const svgTagPattern = /<svg(?:\s(?:"[^"<]*"|'[^'<]*'|[^"'<>])*)?>(?=\s*<)|<\/svg\s*>/g;
+const maxTriedDrawings = 5;
+
+/**
+ * The whole drawings in the answer, the last one first: a model may think aloud, write a draft first, or go on to talk
+ * about the tags. `unfinished` is a drawing that breaks off.
+ */
+function listSvgTexts(answerText) {
 	const text = answerText.replace(/<think>[\s\S]*?<\/think>/g, "");
-	const endIndex = text.lastIndexOf("</svg>");
-	if (endIndex === -1) return undefined;
-	const previousEndIndex = text.lastIndexOf("</svg>", endIndex - 1);
-	const startOffset = text.slice(previousEndIndex + 1, endIndex).search(/<svg[\s>]/);
-	return startOffset === -1 ? undefined : text.slice(previousEndIndex + 1 + startOffset, endIndex + "</svg>".length);
+	const openStarts = [];
+	const drawings = [];
+	for (const { 0: tag, index } of text.matchAll(svgTagPattern)) {
+		if (!tag.startsWith("</")) {
+			openStarts.push(index);
+			continue;
+		}
+		const start = openStarts.pop();
+		if (start !== undefined && openStarts.length === 0) drawings.push(text.slice(start, index + tag.length));
+	}
+	return { drawings: drawings.reverse().slice(0, maxTriedDrawings), unfinished: openStarts.length > 0 ? text.slice(openStarts[0]) : undefined };
+}
+
+/** Cleans the last drawing that is valid. Undefined when there is none at all, and the last damaged one tells what is wrong. */
+function cleanLastDrawing(svgTexts) {
+	let lastDrawingError;
+	for (const svgText of svgTexts) {
+		try {
+			return cleanSvg(svgText);
+		} catch (error) {
+			if (error.code !== "vectorDamaged") throw error;
+			lastDrawingError ??= error;
+		}
+	}
+	if (lastDrawingError) throw lastDrawingError;
+	return undefined;
 }
 
 const vectorMaker = {
@@ -78,12 +106,14 @@ const vectorMaker = {
 	readResult(bytes, { provider }) {
 		const answer = findJson(bytes);
 		const parts = Array.isArray(answer?.content) ? answer.content : [];
-		const svgText = findSvgText(parts.map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : "")).join(""));
-		if (svgText === undefined) {
-			if (answer?.stop_reason === "max_tokens") throw new MediaError("vectorCutOff", { max: maxVectorTokens }, `the model wrote ${maxVectorTokens} tokens without finishing the drawing: ask for a simpler one`);
-			throw new MediaError("noVectorInAnswer", { provider: provider.name }, `the model of ${provider.name} answered without an SVG drawing`);
+		const answerText = parts.map((part) => (part?.type === "text" && typeof part.text === "string" ? part.text : "")).join("");
+		const { drawings, unfinished } = listSvgTexts(answerText);
+		if (drawings.length === 0 && answer?.stop_reason === "max_tokens") {
+			throw new MediaError("vectorCutOff", { max: maxVectorTokens }, `the model wrote ${maxVectorTokens} tokens without finishing the drawing: ask for a simpler one`);
 		}
-		const { svg, note } = cleanSvg(svgText);
+		const cleaned = cleanLastDrawing(unfinished === undefined ? drawings : [...drawings, unfinished]);
+		if (!cleaned) throw new MediaError("noVectorInAnswer", { provider: provider.name }, `the model of ${provider.name} answered without an SVG drawing`);
+		const { svg, note } = cleaned;
 		return { bytes: Buffer.from(svg), note };
 	},
 	getTitle: ({ text }) => text,

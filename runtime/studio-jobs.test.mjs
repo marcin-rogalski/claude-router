@@ -114,6 +114,23 @@ test("a cancel ends a running job and a waiting one, and saves nothing", async (
 	}
 });
 
+test("the drawing is found inside another one, before talk about its tags and after a draft", async () => {
+	const nested = '<svg viewBox="0 0 9 9"><svg x="1"><circle r="3"/></svg><rect width="3"/></svg>';
+	const draft = '<svg><line x1="1"/></svg>';
+	const cases = [
+		[nested, nested],
+		[`${drawing}\nThe closing </svg> tag ends it.`, drawing],
+		[`An <svg> element:\n${drawing}\nIt has no nested <svg> </svg> inside.`, drawing],
+		[`${draft} Better:\n${nested}\nDone </svg>.`, nested],
+		[`<think>${draft}</think>${drawing}`, drawing],
+	];
+	for (const [text, expected] of cases) {
+		provider.answers["/v1/messages"] = (response, sendJson) => sendJson(response, { content: [{ type: "text", text }], stop_reason: "end_turn" });
+		const { file } = await make("vector", { text: "x" });
+		assert.equal(readFileSync(file.path, "utf8"), `${expected.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"')}\n`, text);
+	}
+});
+
 test("every failure carries a code that each dictionary has, with the values it needs", async () => {
 	const downUrl = `http://127.0.0.1:${await findFreePort()}`;
 	const withDefault = { studioSettings: { defaultModels: { speech: { providerId: "omlx", model: "gone" } } } };
@@ -138,6 +155,9 @@ test("every failure carries a code that each dictionary has, with the values it 
 		["transcript", { request: { audioFile: recording }, answers: { "/v1/audio/transcriptions": sendAnswer({ text: " " }) } }, "noSpeechHeard", {}],
 		["vector", { answers: sendText("I cannot draw.") }, "noVectorInAnswer", { provider: "oMLX" }],
 		["vector", { answers: sendText("<svg><rect", "max_tokens") }, "vectorCutOff", { max: 16_000 }],
+		["vector", { answers: sendText('<svg><g/><svg x="1"><rect/></svg><path', "max_tokens") }, "vectorCutOff", { max: 16_000 }],
+		["vector", { answers: sendText('<svg><g/><svg x="1"><rect/></svg>') }, "vectorDamaged", {}],
+		["vector", { answers: sendText(`<svg>${'<path stroke-dasharray="0.0001" d="M0 0L100 100"/>'.repeat(2000)}</svg>`) }, "vectorTooComplex", {}],
 		["vector", { answers: sendText("<svg><g></svg>") }, "vectorDamaged", {}],
 	];
 	for (const [kind, { request = { text: "x" }, routes, models, answers }, code, params] of cases) {

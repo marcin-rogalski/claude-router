@@ -92,6 +92,88 @@ test("a drawing that costs too much to show is refused quickly", () => {
 	assert.ok(Date.now() - startedAtMs < 3000);
 });
 
+const zigzag = (pointCount) => Array.from({ length: pointCount }, (_, index) => `${index % 100} ${(index * 7) % 100}`).join(" ");
+const stripes = (count) => `<path d="M0 0L5 5"/>`.repeat(count);
+
+test("a cost hidden in what repeats a part of the drawing is counted, so the drawing is refused", () => {
+	const marker = `<marker id="m">${stripes(200)}</marker>`;
+	const blur = '<filter id="f"><feGaussianBlur stdDeviation="9"/></filter>';
+	const cases = {
+		"a marker at every point": `<marker id="m">${stripes(2000)}</marker><polyline marker-mid="url(#m)" points="${zigzag(60_000)}"/>`,
+		"a marker in a style": `${marker}<path style="marker:url(#m)" d="M${zigzag(3000)}"/>`,
+		"a marker set around the lines": `${marker}<g marker-mid="url(#m)">${stripes(3000)}</g>`,
+		"a marker set where the line is used": `${marker}<defs><path id="line" d="M${zigzag(3000)}"/></defs><use href="#line" marker-mid="url(#m)"/>`,
+		"a pattern set around the shapes": `<pattern id="p">${stripes(300)}</pattern><g fill="url(#p)">${stripes(1000)}</g>`,
+		"a pattern a marker takes from its line": `<pattern id="p">${stripes(300)}</pattern><marker id="m"><rect fill="context-fill"/></marker><path fill="url(#p)" marker-mid="url(#m)" d="M${zigzag(500)}"/>`,
+		"filter functions in a style sheet": `<style>rect{filter:blur(40px) blur(41px) blur(42px) blur(43px) blur(44px)}</style>${shape.repeat(5000)}`,
+		"filter functions in styles": '<rect style="filter:blur(40px) blur(41px)"/>'.repeat(2000),
+		"filter functions in attributes": '<rect filter="blur(40px) blur(41px)"/>'.repeat(2000),
+		"a filter on every shape": `${blur}${'<rect filter="url(#f)"/>'.repeat(3000)}`,
+		"a long line used many times": `<path id="a" d="M${zigzag(10_000)}"/>${'<use href="#a"/>'.repeat(300)}`,
+		"a long text used many times": `<text id="a">${"x".repeat(40_000)}</text>${'<use href="#a"/>'.repeat(300)}`,
+		"dashes too fine to see": '<path stroke-dasharray="0.0001" d="M0 0L100 100"/>'.repeat(2000),
+		"fine dashes set around the lines": `<g style="stroke-dasharray:0.0001 0.0001">${'<path d="M0 0L100 100"/>'.repeat(2000)}</g>`,
+		"fine dashes in a style sheet": `<style>path{stroke-dasharray:0.0001}</style>${'<path d="M0 0L100 100"/>'.repeat(2000)}`,
+		"a long style sheet for many shapes": `<style>${"* * * *{fill:red}".repeat(3000)}</style>${shape.repeat(5000)}`,
+	};
+	for (const [name, content] of Object.entries(cases)) assert.throws(() => cleanSvg(wrap(content)), { code: "vectorTooComplex" }, name);
+});
+
+test("CSS that would hide a cost, or keep the picture moving, is removed", () => {
+	const cases = [
+		['<g filter="blur(3px)"><rect filter="inherit"/></g>', "filter"],
+		['<rect style="mask:inherit"/>', "style"],
+		['<rect style="--blur:blur(9px)"/>', "style"],
+		['<rect style="animation:spin 1s infinite"/>', "style"],
+		['<path style="d:path(\'M0 0\')"/>', "style"],
+		["<style>@keyframes spin{to{opacity:0}} rect{animation:spin 1s}</style>", "style"],
+		["<style>:root{--a:#fff;--b:var(--a) var(--a)}</style>", "style"],
+		["<style>rect ~ rect ~ rect{fill:red}</style>", "style"],
+		["<style>g:has(rect){fill:red}</style>", "style"],
+		["<style>*{filter/**/:inherit}</style>", "style"],
+	];
+	for (const [content, removedName] of cases) assert.ok(cleanSvg(wrap(content + shape)).note?.includes(removedName), content);
+});
+
+test("an ordinary drawing passes as it is", () => {
+	const arrow = '<marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>';
+	const shadow = '<filter id="shadow"><feGaussianBlur in="SourceAlpha" stdDeviation="2"/><feOffset dy="2"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
+	const cases = {
+		arrows: `<defs>${arrow}</defs>${'<path d="M10 10C20 20 30 30 40 40" stroke="#000" fill="none" marker-end="url(#arrow)"/>'.repeat(100)}`,
+		"a line with dots": `<marker id="dot"><circle r="2"/></marker><polyline points="${zigzag(1000)}" marker-start="url(#dot)" marker-mid="url(#dot)" marker-end="url(#dot)"/>`,
+		shadows: `<defs>${shadow}</defs>${'<g filter="url(#shadow)"><rect width="9" height="9"/><text>Fox (red)</text></g>'.repeat(100)}`,
+		"a shadow from CSS": '<g style="filter:drop-shadow(0 2px 4px rgba(0,0,0,.4))"><rect width="9" height="9"/></g>'.repeat(50),
+		"dashed lines": '<path d="M0 10C200 40 300 60 800 10" stroke="#000" stroke-dasharray="6 4"/>'.repeat(300),
+		"a style sheet": `<style>:root{--ink:#123}.a{fill:var(--ink);transform:rotate(3deg)}@media (prefers-color-scheme:dark){.a:not(.b){fill:hsl(9 9% 9%)}}</style>${'<path class="a" d="M0 0L9 9L0 9z"/>'.repeat(1000)}`,
+		"a sky defined inside what it fills": `<g fill="url(#sky)"><defs><pattern id="sky" width="4" height="4"><circle r="1"/></pattern></defs>${stripes(200)}</g>`,
+		"thousands of shapes": shape.repeat(8000),
+	};
+	for (const [name, content] of Object.entries(cases)) {
+		const { svg, note } = cleanSvg(wrap(content));
+		assert.equal(note, undefined, name);
+		assert.ok(svg.includes(content.slice(0, 200)), name);
+	}
+});
+
+test("a long chain of uses is too complex, and never overflows the stack", () => {
+	const links = Array.from({ length: 14_000 }, (_, index) => `<use id="u${index}" href="#u${index + 1}"/>`).join("");
+	assert.throws(() => cleanSvg(wrap(`${links}<rect id="u14000"/>`)), { code: "vectorTooComplex" });
+	assert.ok(cleanSvg(wrap(`<use id="a" href="#b"/><use id="b" href="#c"/><rect id="c"/>`)).svg.includes("#c"));
+});
+
+test("a drawing inside a drawing stays, cleaned like the rest", () => {
+	const { svg, note } = cleanSvg('<svg><svg x="1" onload="alert(1)"><circle r="3"/><script>1</script></svg><rect width="3"/></svg>');
+	assert.equal(svg, '<svg xmlns="http://www.w3.org/2000/svg"><svg x="1"><circle r="3"/></svg><rect width="3"/></svg>\n');
+	assert.match(note, /onload, script/);
+});
+
+test("the names of attributes are compared without letter case", () => {
+	const { svg, note } = cleanSvg(wrap(`<use HREF="https://evil.example/x.svg#a"/><use XLINK:Href="//evil.example/x"/><g STYLE="fill:url(//evil.example)" OnLoad="alert(1)" SRC="//evil.example"/>${shape}`));
+	assert.doesNotMatch(svg, /evil|alert/);
+	for (const name of ["HREF", "XLINK:Href", "STYLE", "OnLoad", "SRC"]) assert.ok(note.includes(name), note);
+	assert.ok(cleanSvg(wrap('<use HREF="#b" href="#a"/><rect id="a"/>')).svg.includes('<use href="#a"/>'));
+});
+
 test("a style sheet may point at a gradient and at nothing else", () => {
 	const defs = '<linearGradient id="sky"/><filter id="blur"><feGaussianBlur stdDeviation="3"/></filter>';
 	assert.ok(cleanSvg(wrap(`${defs}<style>rect{fill:url(#sky)}</style>${shape}`)).svg.includes("url(#sky)"));

@@ -1,15 +1,18 @@
 import { MediaError } from "./media-error.mjs";
+import { assertDrawingIsAffordable, createTooComplexError } from "./svg-cost.mjs";
+import { areDeclarationsSafe, isCssAttributeSafe, isCssLocal, isStyleSheetSafe, listLocalUrls, removeCssComments } from "./svg-css.mjs";
 
 const maxSvgKilobytes = 512;
 const maxDepth = 64;
-// What the elements cost to draw, with everything they refer to counted at every use.
-const maxDrawingCost = 100_000;
-const filterStepCost = 50;
 const maxNoiseLayers = 8;
 const maxNamedRemovals = 5;
 
 const drawingNames = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "use"];
 const gradientNames = ["linearGradient", "radialGradient"];
+const cssAttributeNames = new Set([
+	...["fill", "stroke", "color", "stop-color", "flood-color", "lighting-color", "opacity", "stroke-dasharray"],
+	...["filter", "mask", "clip-path", "marker", "marker-start", "marker-mid", "marker-end"],
+]);
 const allowedNames = new Set([
 	...drawingNames,
 	...gradientNames,
@@ -22,13 +25,11 @@ const tagPattern = /<([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_:][\w:.-]*\s*=\s*(?:"[^"<
 const endTagPattern = /<\/([A-Za-z_][\w:.-]*)\s*>/y;
 const attributePattern = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
 const localReferencePattern = /^#[\w:.-]+$/;
-const localUrlPattern = /url\(\s*(["']?)#([\w:.-]+)\1\s*\)/gi;
 const entityPattern = /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos));/gi;
 const forbiddenCharacterPattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 const charactersByEntity = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 const createDamagedError = (reason) => new MediaError("vectorDamaged", {}, `the model wrote a drawing that is not valid SVG (${reason}), so nothing was saved`);
-const createTooComplexError = () => new MediaError("vectorTooComplex", {}, "the drawing would take too long to show, so nothing was saved");
 
 function decodeText(text) {
 	const decoded = text.replace(entityPattern, (entity, hexCode, code, name) => {
@@ -42,33 +43,36 @@ function decodeText(text) {
 const encodeText = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 const encodeAttribute = (text) => encodeText(text).replaceAll('"', "&quot;").replace(/[\t\n\r]/g, " ");
 
-/** CSS can load a file with url(), src(), image() and @import, and an escape can hide each of them. */
-function isCssSafe(css) {
-	const withoutLocalUrls = css.replace(localUrlPattern, "");
-	return !/\\|(url|src|image|image-set|cross-fade|element|expression)\s*\(|@(import|font-face|charset|namespace)|-moz-binding|behavior\s*:|javascript:/i.test(withoutLocalUrls);
-}
-
-const listLocalUrls = (css) => [...css.matchAll(localUrlPattern)].map((match) => match[2]);
-
 function parseAttributes(text) {
 	const attributes = new Map();
 	for (const [, name, doubleQuoted, singleQuoted] of text.matchAll(attributePattern)) if (!attributes.has(name)) attributes.set(name, decodeText(doubleQuoted ?? singleQuoted));
 	return attributes;
 }
 
-/** Keeps only attributes that neither run nor load anything. A link may lead only to a part of the same drawing. */
+function isAttributeSafe(name, value) {
+	if (/^on/.test(name) || name === "src" || (name.includes(":") && name !== "xml:space")) return false;
+	if (name === "numoctaves") return Number(value) <= maxNoiseLayers;
+	if (name === "style") return areDeclarationsSafe(value);
+	return cssAttributeNames.has(name) ? isCssAttributeSafe(name, value) : isCssLocal(value);
+}
+
+/**
+ * Keeps only attributes that neither run nor load anything. A link may lead only to a part of the same drawing. Names
+ * are compared without letter case, because HTML reads them so when the file is pasted into a page.
+ */
 function listSafeAttributes(attributes, recordRemoval) {
 	const safe = new Map();
 	for (const [name, value] of attributes) {
-		if (name === "xmlns" || name.startsWith("xmlns:")) continue;
-		if (name === "href" || name === "xlink:href") {
-			if (localReferencePattern.test(value.trim())) safe.set("href", value.trim());
-			else recordRemoval(name);
+		const comparedName = name.toLowerCase();
+		if (comparedName === "xmlns" || comparedName.startsWith("xmlns:")) continue;
+		if (comparedName === "href" || comparedName === "xlink:href") {
+			if (!localReferencePattern.test(value.trim())) recordRemoval(name);
+			else if (name === "href" || !safe.has("href")) safe.set("href", value.trim());
 			continue;
 		}
-		const isNoiseTooFine = name === "numOctaves" && !(Number(value) <= maxNoiseLayers);
-		if (/^on/i.test(name) || /^src$/i.test(name) || (name.includes(":") && name !== "xml:space") || isNoiseTooFine || !isCssSafe(value)) recordRemoval(name);
-		else safe.set(name, value);
+		const keptValue = comparedName === "style" ? removeCssComments(value) : value;
+		if (isAttributeSafe(comparedName, keptValue)) safe.set(name, keptValue);
+		else recordRemoval(name);
 	}
 	return safe;
 }
@@ -118,7 +122,7 @@ function parseTree(text, recordRemoval) {
 			if (element.isRemoved) removedDepth -= 1;
 			continue;
 		}
-		const isRemoved = !allowedNames.has(name) || (name === "svg" && getParent() !== root) || (getParent() === root && name !== "svg");
+		const isRemoved = !allowedNames.has(name) || (getParent() === root && name !== "svg");
 		if (isRemoved && removedDepth === 0) recordRemoval(name);
 		const isKept = !isRemoved && removedDepth === 0;
 		const element = { name, isRemoved, attributes: isKept ? listSafeAttributes(parseAttributes(match[2]), recordRemoval) : new Map(), children: [] };
@@ -136,39 +140,22 @@ function parseTree(text, recordRemoval) {
 
 const listElements = (element) => [element, ...element.children.filter((child) => typeof child !== "string").flatMap(listElements)];
 
-/** A style sheet reaches elements by rules this does not follow, so what it refers to may only be a gradient, which costs nothing. */
+/** Returns the style sheets that stay. One may refer only to gradients: which elements it reaches is not followed. */
 function removeUnsafeStyles(drawing, elementsById, recordRemoval) {
+	const keptStyles = [];
+	const isGradient = (id) => !elementsById.has(id) || gradientNames.includes(elementsById.get(id).name);
 	for (const element of listElements(drawing)) {
 		element.children = element.children.filter((child) => {
 			if (child.name !== "style") return true;
-			child.children = child.children.filter((content) => typeof content === "string");
-			const css = child.children.join("");
-			const isSafe = isCssSafe(css) && listLocalUrls(css).every((id) => gradientNames.includes(elementsById.get(id)?.name ?? gradientNames[0]));
-			if (!isSafe) recordRemoval("style");
+			const css = removeCssComments(child.children.filter((content) => typeof content === "string").join(""));
+			child.children = [css];
+			const isSafe = isStyleSheetSafe(css) && listLocalUrls(css).every(isGradient);
+			if (isSafe) keptStyles.push(css);
+			else recordRemoval("style");
 			return isSafe;
 		});
 	}
-}
-
-/** A few elements that use each other can stand for billions, which would stop every program that shows the file. */
-function assertDrawingIsAffordable(drawing, elementsById) {
-	const costs = new Map();
-	const calculateCost = (element) => {
-		if (costs.get(element) === "counting") throw createTooComplexError();
-		if (costs.has(element)) return costs.get(element);
-		costs.set(element, "counting");
-		const urls = [...element.attributes.values()].flatMap(listLocalUrls);
-		const href = element.attributes.get("href");
-		const referred = [...urls, ...(href ? [href.slice(1)] : [])].map((id) => elementsById.get(id)).filter(Boolean);
-		let cost = element.name.startsWith("fe") ? filterStepCost : 1;
-		for (const next of [...element.children.filter((child) => typeof child !== "string"), ...referred]) {
-			cost += calculateCost(next);
-			if (cost > maxDrawingCost) throw createTooComplexError();
-		}
-		costs.set(element, cost);
-		return cost;
-	};
-	calculateCost(drawing);
+	return keptStyles.join("\n");
 }
 
 function writeElement({ name, attributes, children }) {
@@ -199,9 +186,9 @@ export function cleanSvg(text) {
 		const id = element.attributes.get("id");
 		if (id !== undefined && !elementsById.has(id)) elementsById.set(id, element);
 	}
-	removeUnsafeStyles(drawing, elementsById, recordRemoval);
+	const styleText = removeUnsafeStyles(drawing, elementsById, recordRemoval);
 	if (!listElements(drawing).some(({ name }) => drawingNames.includes(name))) throw createDamagedError("nothing is drawn in it");
-	assertDrawingIsAffordable(drawing, elementsById);
+	assertDrawingIsAffordable(drawing, { elementsById, styleText });
 	drawing.attributes = new Map([["xmlns", "http://www.w3.org/2000/svg"], ...drawing.attributes]);
 	const svg = `${writeElement(drawing)}\n`;
 	if (Buffer.byteLength(svg) > maxSvgKilobytes * 1024) throw createTooLargeError();
