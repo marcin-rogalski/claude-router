@@ -47,10 +47,12 @@ export async function startTestRouter({ omlxApiKey, routes, anthropicPort }) {
 	for (const fileName of routerFileNames) copyFileSync(join(sourceDir, fileName), join(runtimeDir, fileName));
 	const providerRoutesPath = join(runtimeDir, "provider-routes.json");
 	const imageSettingsPath = join(runtimeDir, "image-settings.json");
-	const saveRoutes = ({ imageSettings, ...nextRoutes }) => {
+	const studioSettingsPath = join(runtimeDir, "studio-settings.json");
+	const saveOptionalSettings = (path, settings) => (settings ? writeFileSync(path, JSON.stringify(settings)) : rmSync(path, { force: true }));
+	const saveRoutes = ({ imageSettings, studioSettings, ...nextRoutes }) => {
 		writeFileSync(providerRoutesPath, JSON.stringify(nextRoutes));
-		if (imageSettings) writeFileSync(imageSettingsPath, JSON.stringify(imageSettings));
-		else rmSync(imageSettingsPath, { force: true });
+		saveOptionalSettings(imageSettingsPath, imageSettings);
+		saveOptionalSettings(studioSettingsPath, studioSettings);
 	};
 	saveRoutes(routes);
 	const port = await findFreePort();

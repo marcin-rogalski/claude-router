@@ -123,7 +123,7 @@ test("the handshake names the server and lists its tools", async () => {
 	assert.deepEqual([result.protocolVersion, result.serverInfo.name, result.capabilities], ["2025-06-18", "claude-router", { tools: {} }]);
 	assert.equal((await postMessage({ method: "notifications/initialized" })).status, 202);
 	const { tools } = (await (await postMessage({ id: 1, method: "tools/list" })).json()).result;
-	assert.deepEqual(tools.map((tool) => tool.name), ["generate_image", "edit_image", "list_image_models"]);
+	assert.deepEqual(tools.map((tool) => tool.name), ["generate_image", "edit_image", "list_image_models", "generate_speech", "transcribe_audio", "generate_vector", "list_media_models"]);
 	for (const { description } of tools.slice(0, 2).map((tool) => tool.inputSchema.properties.prompt)) {
 		assert.match(description, /in English/);
 		assert.match(description, /text .*visible in the image .*original language/i);

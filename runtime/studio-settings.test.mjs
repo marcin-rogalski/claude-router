@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDefaultStudioSettings, findValidStudioSettings, removeProviderStudioSettings, setModelTasks } from "./studio-settings.mjs";
+import { createDefaultStudioSettings, findValidStudioSettings, removeProviderStudioSettings, setDefaultMediaModel, setModelTasks } from "./studio-settings.mjs";
 
 const providers = [{ id: "lan" }];
 const speaker = { providerId: "lan", model: "speaker", tasks: ["textToSpeech"] };
@@ -25,5 +25,13 @@ test("damaged entries and those of a provider that is gone are left out", () => 
 });
 
 test("removing a provider removes what was chosen for its models", () => {
-	assert.deepEqual(removeProviderStudioSettings({ chosenModelTasks: [speaker, { ...speaker, providerId: "lan-2" }] }, "lan").chosenModelTasks, [{ ...speaker, providerId: "lan-2" }]);
+	assert.deepEqual(removeProviderStudioSettings({ ...createDefaultStudioSettings(), chosenModelTasks: [speaker, { ...speaker, providerId: "lan-2" }] }, "lan").chosenModelTasks, [{ ...speaker, providerId: "lan-2" }]);
+});
+
+test("a default model is kept for each kind, and goes with its provider", () => {
+	const chosen = { providerId: "lan", model: "speaker" };
+	const settings = setDefaultMediaModel(setDefaultMediaModel(createDefaultStudioSettings(), { kindId: "speech", ...chosen }), { kindId: "vector", providerId: "gone", model: "writer" });
+	assert.deepEqual(findValidStudioSettings(settings, providers).defaultModels, { speech: chosen });
+	assert.deepEqual(removeProviderStudioSettings(settings, "lan").defaultModels, { vector: { providerId: "gone", model: "writer" } });
+	assert.deepEqual(findValidStudioSettings({ defaultModels: { speech: { providerId: "lan", model: 5 }, transcript: null, dance: chosen } }, providers).defaultModels, {});
 });
