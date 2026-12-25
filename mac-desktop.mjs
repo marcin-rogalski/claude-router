@@ -9,14 +9,14 @@ export async function copyText(text, { runFile }) {
 	await copying;
 }
 
-const chooseImageFilesScript = `
-function run([prompt]) {
+const chooseFilesScript = `
+function run([prompt, multiple, ...ofType]) {
 	const app = Application.currentApplication();
 	app.includeStandardAdditions = true;
 	app.activate();
 	try {
-		const ofType = ["public.png", "public.jpeg", "org.webmproject.webp"];
-		return JSON.stringify(app.chooseFile({ withPrompt: prompt, ofType, multipleSelectionsAllowed: true }).map(String));
+		const chosen = app.chooseFile({ withPrompt: prompt, ofType, multipleSelectionsAllowed: multiple === "multiple" });
+		return JSON.stringify([].concat(chosen).map(String));
 	} catch (error) {
 		const isCancelled = error.errorNumber === -128;
 		if (isCancelled) return "[]";
@@ -24,11 +24,16 @@ function run([prompt]) {
 	}
 }`;
 
-/** Opens the macOS window for choosing files and waits until the owner is done. Answers with no paths when they cancel. */
-export async function chooseImageFiles(prompt, { runFile }) {
-	const { stdout } = await runFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", chooseImageFilesScript, prompt]);
+async function chooseFiles(prompt, { types, isMultiple, runFile }) {
+	const { stdout } = await runFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", chooseFilesScript, prompt, isMultiple ? "multiple" : "single", ...types]);
 	return JSON.parse(stdout);
 }
+
+/** Opens the macOS window for choosing files and waits until the owner is done. Answers with no paths when they cancel. */
+export const chooseImageFiles = (prompt, { runFile }) => chooseFiles(prompt, { types: ["public.png", "public.jpeg", "org.webmproject.webp"], isMultiple: true, runFile });
+
+/** Like `chooseImageFiles`, for one recording. */
+export const chooseAudioFile = (prompt, { runFile }) => chooseFiles(prompt, { types: ["public.audio", "public.mpeg-4", "org.webmproject.webm"], isMultiple: false, runFile });
 
 const moveToTrashScript = `
 ObjC.import("Foundation");

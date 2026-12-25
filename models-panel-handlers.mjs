@@ -12,6 +12,7 @@ import {
 	unpinImageModel,
 	updateImageSize,
 } from "./runtime/image-settings.mjs";
+import { getMediaKind } from "./runtime/media-kinds.mjs";
 import { canChat } from "./runtime/model-tasks.mjs";
 import { ProviderError } from "./runtime/provider-error.mjs";
 import {
@@ -30,7 +31,7 @@ import {
 	setHaikuRoute,
 	updateProvider,
 } from "./runtime/providers.mjs";
-import { setModelTasks } from "./runtime/studio-settings.mjs";
+import { setDefaultMediaModel, setModelTasks } from "./runtime/studio-settings.mjs";
 import { getMessageFromError } from "./worker-language.mjs";
 
 function getApiKeySource(provider) {
@@ -56,6 +57,7 @@ async function getModelsConfig(orca, paths, router) {
 		haikuRoute: routes.haikuRoute ?? null,
 		imageSettings: routes.imageSettings,
 		chosenModelTasks: routes.studioSettings.chosenModelTasks,
+		defaultMediaModels: routes.studioSettings.defaultModels,
 		isRestartPending: router.isRestartPending(),
 	};
 }
@@ -106,6 +108,14 @@ export function registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNo
 		const routes = getProviderRoutes(paths);
 		getProvider(routes, providerId);
 		saveProviderRoutes(paths, { ...routes, studioSettings: setModelTasks(routes.studioSettings, { providerId, model, tasks }) });
+		return getConfig();
+	});
+
+	handle("studio.setDefaultModel", async ({ kindId, providerId, model }) => {
+		const routes = getProviderRoutes(paths);
+		getMediaKind(kindId);
+		getProvider(routes, providerId);
+		saveProviderRoutes(paths, { ...routes, studioSettings: setDefaultMediaModel(routes.studioSettings, { kindId, providerId, model }) });
 		return getConfig();
 	});
 

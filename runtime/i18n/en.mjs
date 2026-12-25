@@ -189,6 +189,12 @@ export const en = {
 	"imageModels.stepsHint": "Empty means as many as the provider sets.",
 	"imageModels.saveFailed": "Could not save: {error}",
 
+	"studio.routerBusy": "another job of this kind is running",
+	"studio.outsideFolder": "the file is not in a folder of the Studio",
+	"studio.audioWindowPrompt": "Choose a recording",
+	"studio.recordingNotChosen": "{path} was not chosen here. Choose it again",
+	"studio.drawingNotSafe": "the drawing is damaged, too large or not safe to show",
+
 	"library.title": "Library",
 	"library.search": "Search the descriptions",
 	"library.searchPlaceholder": "Search the descriptions",

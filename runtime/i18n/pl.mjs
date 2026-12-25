@@ -188,6 +188,12 @@ export const pl = {
 	"imageModels.stepsHint": "Puste pole oznacza tyle, ile ustala provider.",
 	"imageModels.saveFailed": "Nie udało się zapisać: {error}",
 
+	"studio.routerBusy": "trwa już inne zadanie tego rodzaju",
+	"studio.outsideFolder": "pliku nie ma w folderach Studia",
+	"studio.audioWindowPrompt": "Wybierz nagranie",
+	"studio.recordingNotChosen": "{path} nie jest wybrane w tym miejscu. Wybierz je ponownie",
+	"studio.drawingNotSafe": "rysunek jest uszkodzony, za duży albo niebezpieczny do pokazania",
+
 	"library.title": "Biblioteka",
 	"library.search": "Szukaj w opisach",
 	"library.searchPlaceholder": "Szukaj w opisach",

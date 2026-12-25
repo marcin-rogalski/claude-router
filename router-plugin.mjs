@@ -11,6 +11,7 @@ import { routerFileNames, saveChangedRuntimeFiles } from "./runtime-files.mjs";
 import { approvalHookTimeoutSeconds } from "./runtime/local-model-approval.mjs";
 import { routerUrl } from "./runtime/router-port.mjs";
 import { createStatusBarItem } from "./usage-bar.mjs";
+import { registerStudioPanelHandlers } from "./studio-panel-handlers.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
 
 const refreshIntervalMs = 30 * 1000;
@@ -202,6 +203,7 @@ export async function startRouterPlugin(orca, { homeDir, sourceDir, execPath, us
 	const router = { isRestartPending: () => deployment.isRestartPending === true, restart: restartRouterNow };
 	registerModelsPanelHandlers(orca, { paths, homeDir, fetch, getNowMs, router, language });
 	registerImagesPanelHandlers(orca, { homeDir, fetch, runFile, router, translate: language.translate });
+	registerStudioPanelHandlers(orca, { paths, homeDir, fetch, runFile, router, translate: language.translate });
 
 	orca.commands.register("restart-router", async () => {
 		try {
