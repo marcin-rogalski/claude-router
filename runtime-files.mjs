@@ -27,7 +27,7 @@ export const runtimeFileNames = [
 	"image-details.mjs",
 	"bounded-answer.mjs",
 	"provider-request.mjs",
-	"file-consent.mjs",
+	"photo-consent.mjs",
 	"image-generation.mjs",
 	"local-requests.mjs",
 	"media-queue.mjs",

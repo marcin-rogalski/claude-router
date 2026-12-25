@@ -12,7 +12,7 @@ export async function fetchModelCatalog(routes, { findApiKey, fetch, signal, fin
 	const failures = [];
 	answers.forEach((answer, index) => {
 		const provider = providers[index];
-		if (answer.status === "fulfilled") models.push(...answer.value.map(({ id, tasks, drawingLimits }) => ({ model: id, provider, tasks, drawingLimits })));
+		if (answer.status === "fulfilled") models.push(...answer.value.map(({ id, tasks, drawingLimits, isRemote }) => ({ model: id, provider, tasks, drawingLimits, isRemote })));
 		else failures.push({ provider, reason: answer.reason?.message ?? String(answer.reason), isTooSlow: answer.reason?.isTooSlow === true });
 	});
 	return { models, failures };

@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { dirname } from "node:path";
-import { assertAgentsCanSendFiles, canAgentsSendFiles } from "./file-consent.mjs";
+import { assertAgentsCanSendPhotos, canAgentsSendPhotos } from "./photo-consent.mjs";
 import { recordImageDetails } from "./image-details.mjs";
 import { findImageFormat, fitImage, getImageFormatFromPath, getImagesDir, imageExtensions } from "./image-files.mjs";
 import { assertProviderWasInTime, fetchImageCatalog, findDefaultEditingModel, findDefaultGeneratingModel } from "./image-models.mjs";
@@ -131,7 +131,7 @@ export async function listImageModels({ routes, findApiKey, fetch }) {
 			canEdit: imageModel.canEdit,
 			isDefaultForEditing: imageModel === defaultEditingModel,
 			isOnThisComputer: isLoopbackBaseUrl(imageModel.provider.baseUrl),
-			canAgentsSendPhotos: canAgentsSendFiles(imageModel.provider),
+			canAgentsSendPhotos: canAgentsSendPhotos(imageModel.provider),
 			defaultSteps: findPinnedImageModel(imageSettings, toModelRef(imageModel))?.steps,
 		}))
 		.sort((left, right) => Number(right.isDefault) - Number(left.isDefault));
@@ -168,7 +168,7 @@ export async function generateImage(input, { routes, homeDir, findApiKey, fetch,
 	const isEdit = photos.length > 0;
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch, signal });
 	const imageModel = getImageModel(catalog, routes, { model: input.model, providerId, isEdit });
-	if (isEdit && !isOwnerRequest) assertAgentsCanSendFiles(imageModel.provider);
+	if (isEdit && !isOwnerRequest) assertAgentsCanSendPhotos(imageModel.provider);
 	const size = input.size ?? (isEdit ? calculateEditedSize(await getPhotoSize(photos[0]), imageModel.drawingLimits) : routes.imageSettings.defaultSize);
 	const chosenPath = await (outputPath === undefined ? prepareDefaultPath({ folder: getImagesDir(homeDir), text: prompt, fallbackName: "image", extension: ".png", at: new Date(getNowMs()), signal }) : prepareChosenPath(outputPath, imageExtensions, { signal }));
 	const format = getImageFormatFromPath(chosenPath);

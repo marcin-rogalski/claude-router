@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { startMediaProvider, waitFor } from "./fixtures/media-provider.mjs";
 import { createWav } from "./fixtures/wav.mjs";
-import { en } from "./i18n/en.mjs";
 import { listMediaDetails } from "./media-details.mjs";
 import { startTestRouter } from "./router-harness.mjs";
 
@@ -83,7 +82,7 @@ test("the list tells the models of each kind, their voices and the default", asy
 	router.saveRoutes(provider.createRoutes({ studioSettings: { defaultModels: { speech: { providerId: "omlx", model: "speaker-2" } } } }));
 	const { speech, transcript, vector, notAnswering } = getValue(await call("list_media_models"));
 	assert.deepEqual(speech.map(({ model, isDefault, voices }) => [model, isDefault, voices]), [["speaker", false, ["anna", "marek"]], ["speaker-2", true, ["anna", "marek"]]]);
-	assert.deepEqual(transcript, [{ model: "listener", provider: "oMLX", isDefault: true, isOnThisComputer: true, canAgentsSendFiles: true }]);
+	assert.deepEqual(transcript, [{ model: "listener", provider: "oMLX", isDefault: true, isOnThisComputer: true }]);
 	assert.deepEqual([vector.map(({ model }) => model), vector.some(({ isDefault }) => isDefault), notAnswering], [["writer", "nameless"], false, []]);
 	await call("generate_speech", { text: "x" });
 	assert.equal(provider.listRequests("/v1/audio/speech")[0].body.model, "speaker-2");
@@ -100,22 +99,54 @@ test("an oMLX model that only helps another one is not offered and does not coun
 	assert.equal(provider.listRequests("/v1/models/status")[0].headers.authorization, "Bearer omlx-test-key");
 });
 
-test("an agent sends no recording to another computer until the owner allows it for that provider", async () => {
-	// Not a loopback name, so it counts as another computer, yet the system connects it to this one.
-	const baseUrl = `http://0.0.0.0:${provider.port}`;
-	const createRemoteRoutes = (changes) => provider.createRoutes({ providers: [{ id: "lan", name: "Studio", kind: "compatible", baseUrl, ...changes }], defaultProviderId: "lan" });
-	for (const changes of [{}, { photoConsentBaseUrl: "http://192.0.2.10:8000" }]) {
-		router.saveRoutes(createRemoteRoutes(changes));
-		const message = await getError("transcribe_audio", { audio_path: recordingPath });
-		assert.ok(message.includes(`Studio at ${baseUrl} is not on this computer`), message);
-		for (const label of ["panel.tab.providers", "dialog.agentPhotos", "dialog.agentPhotosAllowed"]) assert.ok(message.includes(`"${en[label]}"`), message);
-		assert.equal(getValue(await call("list_media_models")).transcript[0].canAgentsSendFiles, false);
+// Not a loopback name, so it counts as another computer, yet the system connects it to this one.
+const createLanProvider = (changes) => ({ id: "lan", name: "Studio", kind: "compatible", baseUrl: `http://0.0.0.0:${provider.port}`, photoConsentBaseUrl: `http://0.0.0.0:${provider.port}`, ...changes });
+const missingPath = "/no such folder/recording.wav";
+const listTranscriptModels = async () => getValue(await call("list_media_models")).transcript.map(({ model, provider: name, isDefault }) => [model, name, isDefault]);
+
+test("a provider on another computer gets no recording from an agent, also with the consent for photos", async () => {
+	for (const changes of [{}, { photoConsentBaseUrl: undefined }]) {
+		router.saveRoutes(provider.createRoutes({ providers: [createLanProvider(changes)], defaultProviderId: "lan" }));
+		for (const input of [{}, { model: "listener" }, { model: "unknown" }]) {
+			const message = await getError("transcribe_audio", { audio_path: missingPath, ...input });
+			assert.match(message, /agents cannot send recordings off this Mac.*the file was not read/);
+			assert.doesNotMatch(message, /setting|allow|panel|owner/i);
+		}
+		assert.deepEqual(await listTranscriptModels(), []);
 	}
+	assert.equal((await call("generate_speech", { text: "a text alone may go there" })).isError, undefined);
 	assert.equal(provider.listRequests("/v1/audio/transcriptions").length, 0);
-	assert.equal((await call("generate_speech", { text: "a text alone needs no consent" })).isError, undefined);
-	router.saveRoutes(createRemoteRoutes({ photoConsentBaseUrl: baseUrl }));
-	assert.equal((await call("transcribe_audio", { audio_path: recordingPath })).isError, undefined);
-	assert.equal(provider.listRequests("/v1/audio/transcriptions").length, 1);
+});
+
+test("a recording of an agent takes the model on this Mac when the owner chose one elsewhere", async () => {
+	const { providers } = provider.createRoutes();
+	const studioSettings = { defaultModels: { transcript: { providerId: "lan", model: "listener" } } };
+	router.saveRoutes(provider.createRoutes({ providers: [createLanProvider(), ...providers], defaultProviderId: "lan", studioSettings }));
+	assert.deepEqual(await listTranscriptModels(), [["listener", "oMLX", true]]);
+	for (const input of [{}, { model: "listener" }]) assert.equal(getValue(await call("transcribe_audio", { audio_path: recordingPath, ...input })).provider, "oMLX");
+	assert.deepEqual(provider.listRequests("/v1/audio/transcriptions").map(({ headers }) => headers.host), Array(2).fill(`127.0.0.1:${provider.port}`));
+});
+
+test("a model that an Ollama on this Mac passes on to its cloud gets no recording from an agent", async () => {
+	const capabilities = ["completion", "audio"];
+	provider.answers["/api/tags"] = (response, sendJson) =>
+		sendJson(response, { models: [{ model: "far", capabilities, remote_host: "https://ollama.com:443", remote_model: "far" }, { model: "near", capabilities }] });
+	const ollama = { id: "ollama", name: "Ollama", kind: "ollama", baseUrl: `http://127.0.0.1:${provider.port}` };
+	const studioSettings = { defaultModels: { transcript: { providerId: "ollama", model: "far" } } };
+	router.saveRoutes(provider.createRoutes({ providers: [ollama], defaultProviderId: "ollama", studioSettings }));
+	assert.deepEqual(await listTranscriptModels(), [["near", "Ollama", true]]);
+	assert.match(await getError("transcribe_audio", { audio_path: missingPath, model: "far" }), /far is not a model on this Mac.*that can: near/);
+	assert.equal(getValue(await call("transcribe_audio", { audio_path: recordingPath })).model, "near");
+	assert.deepEqual(getValue(await call("list_media_models")).vector.map(({ model, isOnThisComputer }) => [model, isOnThisComputer]), [["far", false], ["near", true]]);
+});
+
+test("a recording that cannot be sent is refused at once, also while another job runs", async () => {
+	provider.waitingPaths = ["/v1/audio/speech"];
+	const running = call("generate_speech", { text: "long" });
+	await waitFor(() => provider.held.length === 1);
+	assert.match(await getError("transcribe_audio", { audio_path: missingPath }), /there is no file/);
+	provider.held[0]();
+	assert.equal((await running).isError, undefined);
 });
 
 test("a file that is not a recording never leaves this Mac", async () => {
@@ -123,7 +154,7 @@ test("a file that is not a recording never leaves this Mac", async () => {
 	writeFileSync(keyPath, "sk-secret");
 	assert.match(await getError("transcribe_audio", { audio_path: keyPath }), /not a sound recording/);
 	assert.match(await getError("transcribe_audio", { audio_path: "key.wav" }), /must be an absolute path/);
-	assert.equal(provider.requests.length, 0);
+	assert.deepEqual(provider.requests.filter(({ path }) => path !== "/v1/models"), []);
 });
 
 test("a wrong input is refused at once, also while another job runs", async () => {

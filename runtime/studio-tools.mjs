@@ -1,6 +1,5 @@
 import { isAbsolute } from "node:path";
-import { readAudioFile } from "./audio-files.mjs";
-import { assertMediaInputIsValid, getLibraryDir, listMediaModels, makeMedia } from "./media-generation.mjs";
+import { assertMediaInputIsValid, getLibraryDir, listMediaModels, makeMedia, prepareMedia } from "./media-generation.mjs";
 import { getMediaKind, maxMediaTextLength } from "./media-kinds.mjs";
 
 const maxReturnedTextLength = 50_000;
@@ -32,16 +31,18 @@ export function createStudioTools({ homeDir, createOptions, queue }) {
 		};
 	};
 
-	/** `toInput` turns what an agent sends into the input of the kind, and runs before the wait in the queue as well as in it. */
+	/** `toInput` turns what an agent sends into the input of the kind. */
 	function createMakingTool(kindId, { name, title, description, properties, required, toInput }) {
 		const allProperties = { ...properties, model: createModelInput(kindId), output_path: createOutputPathInput(kindId) };
 		return {
 			definition: { name, title, description, inputSchema: { type: "object", properties: allProperties, required, additionalProperties: false }, annotations },
 			async call(input, { signal }) {
 				assertInputNamesAreKnown(input, allProperties);
-				const readInput = async () => ({ ...(await toInput(input, { signal })), model: input.model, outputPath: input.output_path });
-				assertMediaInputIsValid(kindId, await readInput());
-				return createResultContent(await queue.runInTurn(async () => makeMedia(kindId, await readInput(), { ...createOptions(), signal }), { signal }));
+				const kindInput = { ...toInput(input), model: input.model, outputPath: input.output_path };
+				assertMediaInputIsValid(kindId, kindInput);
+				// A file that cannot be sent is refused now, not after a long wait in the queue.
+				if (kindInput.audioPath !== undefined) await prepareMedia(kindId, kindInput, { ...createOptions(), signal });
+				return createResultContent(await queue.runInTurn(() => makeMedia(kindId, kindInput, { ...createOptions(), signal }), { signal }));
 			},
 		};
 	}
@@ -63,12 +64,12 @@ export function createStudioTools({ homeDir, createOptions, queue }) {
 			name: "transcribe_audio",
 			title: "Transcribe a recording",
 			description:
-				"Writes down what is said in a sound recording with a model on the user's own machine. Returns the text, and saves it as a new text file. The recording stays as it is. It takes WAV, MP3, M4A, MP4, AAC, FLAC, OGG, WebM, AIFF and CAF files up to 100 MB, and waits in the same queue as images. The recording is sent to the provider of the model. When list_media_models says that a model is not on this computer, the recording leaves it. Such a call is refused until the owner allows files from agents for that provider in the Claude Router panel, and list_media_models says so in canAgentsSendFiles. Ask the user before you send a recording to another computer, also when it is allowed.",
+				"Writes down what is said in a sound recording with a model on the user's own machine. Returns the text, and saves it as a new text file. The recording stays as it is. It takes WAV, MP3, M4A, MP4, AAC, FLAC, OGG, WebM, AIFF and CAF files up to 100 MB, and waits in the same queue as images. Only a model on this Mac can do it: agents cannot send recordings to another computer, and no setting changes that. A model that is not on this Mac is refused before the file is read.",
 			properties: { audio_path: { type: "string", description: "Absolute path of the recording." } },
 			required: ["audio_path"],
-			async toInput({ audio_path: audioPath }, { signal }) {
+			toInput({ audio_path: audioPath }) {
 				if (typeof audioPath !== "string" || !isAbsolute(audioPath)) throw new Error("audio_path must be an absolute path");
-				return { audioFile: await readAudioFile(audioPath, { signal }) };
+				return { audioPath };
 			},
 		}),
 		createMakingTool("vector", {
@@ -85,7 +86,7 @@ export function createStudioTools({ homeDir, createOptions, queue }) {
 				name: "list_media_models",
 				title: "List models for speech, transcripts and vectors",
 				description:
-					"Lists the models for generate_speech (speech), transcribe_audio (transcript) and generate_vector (vector): which one is the default, whether it runs on this computer, the voices of each speech model, and whether the owner lets agents send recordings to it. Also lists the providers that do not answer. For images use list_image_models.",
+					"Lists the models for generate_speech (speech), transcribe_audio (transcript) and generate_vector (vector): which one is the default, whether it runs on this computer, and the voices of each speech model. The models for transcribe_audio are only those on this Mac, because agents cannot send recordings off it. Also lists the providers that do not answer. For images use list_image_models.",
 				inputSchema: { type: "object", properties: {}, additionalProperties: false },
 				annotations: { readOnlyHint: true, openWorldHint: false },
 			},

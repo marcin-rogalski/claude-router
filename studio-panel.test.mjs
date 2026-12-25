@@ -125,6 +125,7 @@ test("the form says which other computer gets the recording", async () => {
 		await chooseTranscript(page);
 		await buttonOf(page, "Wybierz nagranie").click();
 		await page.getByText("Nagranie opuści ten komputer: Serwer pod adresem 192.0.2.10:11434 dostanie cały plik. Połączenie nie jest szyfrowane, więc inni w sieci mogą je odsłuchać.").waitFor();
+		await page.getByText("Gdy wybierzesz model na tym komputerze, będą go używać także agenci. Na inny komputer nie mogą wysyłać nagrań.").waitFor();
 	});
 });
 

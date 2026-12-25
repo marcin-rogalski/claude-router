@@ -183,7 +183,8 @@ for 30 seconds fails the job.
 - **A drawing from a model is not trusted.** The router removes scripts, event handlers, animations and every reference to something outside the file, and
   says when it removed something. It refuses a drawing over 512 KB, a damaged one, and one that would take too long to draw. The panel shows a
   drawing only as an image, never as part of the page.
-- **Models.** The list holds every model that can do the job. **A model you choose here becomes the default for agents too.** A chosen
+- **Models.** The list holds every model that can do the job. **A model you choose here becomes the default for agents too**, except
+  a transcript model on another computer. A chosen
   model that is not available stays chosen, and the start waits until you start its provider or choose another. So a recording never
   goes to another provider by itself.
 - **Libraries.** Sounds and transcripts are in `~/Music/claude-router`, drawings in `~/Pictures/claude-router/vectors`. Search, Use
@@ -276,10 +277,10 @@ model draws when that image is larger. It answers like `generate_image` and wait
   WebP image, so a path cannot send a text file or a key.
 - An agent can edit any image your account can read, and the provider of the model gets it.
 - **A provider on another computer gets no photo from an agent until you allow it.** Edit the provider on the Providers tab and
-  set "Files from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
+  set "Photos from agents" to "Allow". The setting shows only for an address away from this computer and starts at "Refuse". The
   refusal tells the agent what to ask you for. Changing the address of the provider brings "Refuse" back.
-- The setting covers `edit_image` and `transcribe_audio`, so it is for photos and recordings alike. A consent given before version 0.14.0
-  covers recordings too. In the Studio you choose the files yourself, so the form just tells you where they go.
+- The setting covers `edit_image` only. In the Studio you choose the files yourself, so the form just tells you where they go.
+  For recordings there is no such setting: see `transcribe_audio` below.
 
 **`list_image_models`** lists the image models, your sizes, and the providers that do not answer. For each model it says whether it
 generates (`canGenerate`), edits (`canEdit`), is the default for either (`isDefault`, `isDefaultForEditing`), runs on this
@@ -325,8 +326,10 @@ The same MCP server has four more tools. They wait in the same queue as images, 
 Only `text`, `audio_path` and `prompt` are required. Without `output_path` a file goes to its library. Without `model` an agent gets the
 one you chose in the Studio, or the only one there is. With several models and no choice, it must name one.
 
-`transcribe_audio` checks the bytes and sends only files that start like a sound recording. A provider on another computer gets a recording only
-after you set "Files from agents" to "Allow".
+**Agents cannot send recordings off this Mac, and no setting changes that.** `transcribe_audio` works only with a model on this Mac and
+refuses any other before it reads the file. `list_media_models` leaves such models out, and a default you chose on another computer does not count
+for agents. A model that an Ollama on this Mac passes on to its cloud is refused too. The router cannot see whether another server on this Mac
+passes a recording on. `transcribe_audio` also checks the bytes and sends only files that start like a sound recording.
 
 ## What the plugin touches on disk
 
@@ -375,7 +378,8 @@ The router listens on `127.0.0.1:8098` only.
 - **The MCP address has no password.** Every program that runs on this Mac can call it. Web pages cannot: the router
   refuses a request whose `Host` is not its own address or that carries another site's `Origin`, which also stops DNS
   rebinding. Through it a caller can only create new image, sound, text and SVG files, with your account's rights, and never overwrite one,
-  and send image files and recordings it names to a provider you added. A provider on another computer gets them only after you allow it.
+  and send image files and recordings it names to a provider you added. A provider on another computer gets images only after you allow it, and
+  recordings never.
   This limits the tool, not an agent that can run commands: such an agent can send files and change settings without it.
   Provider keys are never returned, and the headers an agent sends never reach a provider.
 - **The job addresses, `/images/job` and `/studio/jobs/<kind>`, follow the same rules.** Any program on this Mac can read the last prompt or

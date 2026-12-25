@@ -64,7 +64,7 @@ export function createMediaView(kind: MediaKind, store: MediaStore, admin: Route
 		...(hasText ? [createField({ label: translate(`studio.${kind.id}.text` as MessageKey), control: textInput })] : []),
 		...(hasRecording ? [recordingField.element] : []),
 		createElement("router-field-pair", modelField, ...(hasVoice ? [createField({ label: translate("studio.voice"), control: voiceSelect })] : [])),
-		createNote(translate("studio.modelHint")),
+		createNote(translate(hasRecording ? "studio.recordingModelHint" : "studio.modelHint")),
 		recordingNote,
 		formError,
 		createElement("router-image-start", createElement("router-image-estimate"), ...startControls.buttons),

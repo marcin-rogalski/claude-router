@@ -118,7 +118,7 @@ async function fetchOllamaModels(provider, options) {
 		return fetchOmlxModels(provider, options);
 	}
 	return models
-		.map(({ model, name, capabilities }) => ({ id: model || name, tasks: listOllamaTasks(capabilities) }))
+		.map(({ model, name, capabilities, remote_host: remoteHost }) => ({ id: model || name, tasks: listOllamaTasks(capabilities), ...(remoteHost && { isRemote: true }) }))
 		.filter(({ id }) => typeof id === "string" && id !== "");
 }
 

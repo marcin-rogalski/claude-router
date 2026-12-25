@@ -1110,7 +1110,7 @@ test("a pin takes its picker label from the model's chosen name, and a rename an
 	});
 });
 
-const getPhotoChoice = (dialog) => dialog.getByRole("radiogroup", { name: "Pliki od agentów" });
+const getPhotoChoice = (dialog) => dialog.getByRole("radiogroup", { name: "Zdjęcia od agentów" });
 const getChosenPhotoChoice = (dialog) => getPhotoChoice(dialog).getByRole("radio", { checked: true }).textContent();
 
 test("the owner allows photos from agents for one provider with the keyboard, and a changed address takes that back", async () => {

@@ -40,8 +40,8 @@ const speechMaker = {
 };
 
 const transcriptMaker = {
-	assertInputIsValid({ audioFile }) {
-		if (audioFile === undefined) throw new MediaError("noAudioFile", {}, "a sound recording is needed");
+	assertInputIsValid({ audioFile, audioPath }) {
+		if (audioFile === undefined && audioPath === undefined) throw new MediaError("noAudioFile", {}, "a sound recording is needed");
 	},
 	createRequest({ audioFile }, { model }) {
 		const { extension, contentType } = findAudioFormat(audioFile.bytes);

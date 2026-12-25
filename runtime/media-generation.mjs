@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { assertAgentsCanSendFiles, canAgentsSendFiles } from "./file-consent.mjs";
+import { readAudioFile } from "./audio-files.mjs";
 import { assertProviderWasInTime, fetchModelCatalog } from "./image-models.mjs";
 import { recordMediaDetails } from "./media-details.mjs";
 import { MediaError } from "./media-error.mjs";
@@ -21,14 +21,42 @@ function findDefaultModel(models, chosen) {
 	return models.find(({ model, provider }) => model === chosen.model && provider.id === chosen.providerId);
 }
 
-function getModel(kind, { models: allModels, failures }, routes, { model: requestedModel, providerId }) {
-	if (routes.providers.length === 0) throw new MediaError("noProvider", {}, "no provider is configured: add one in the Claude Router panel");
+/** Whether what a model gets stays on this computer. An Ollama on it can pass a model on to its cloud. */
+const isOnThisComputer = ({ provider, isRemote }) => isLoopbackBaseUrl(provider.baseUrl) && !isRemote;
+
+/** What is left for a recording an agent names, because the owner lets none of them leave this computer. */
+function keepOnThisComputer({ models, failures }) {
+	return { models: models.filter(isOnThisComputer), failures: failures.filter(({ provider }) => isLoopbackBaseUrl(provider.baseUrl)) };
+}
+
+function assertRecordingCanStay(kind, catalog, requestedModel) {
+	const { models, failures } = keepOnThisComputer(catalog);
+	const isWanted = (model) => (requestedModel === undefined ? canModelMake(kind, model) : model.model === requestedModel);
+	const leftOutCount = catalog.models.length + catalog.failures.length - models.length - failures.length;
+	if (models.some(isWanted) || leftOutCount === 0) return;
+	assertProviderWasInTime(failures);
+	const names = models.filter((model) => canModelMake(kind, model)).map(({ model }) => model);
+	const missing = requestedModel === undefined ? "no model on this Mac can transcribe now" : `${requestedModel} is not a model on this Mac`;
+	const downNote = failures.length > 0 ? `. Not answering: ${describeFailures(failures)}` : "";
+	throw new Error(`agents cannot send recordings off this Mac, and ${missing}, so the file was not read. Models on this Mac that can: ${names.join(", ") || "none"}${downNote}`);
+}
+
+/** The model the owner chose for a kind. For a recording of an agent, one that is not on this computer counts as no choice. */
+function findChosenModel(kind, routes, { models }, { isForAgentRecording }) {
+	const chosen = routes.studioSettings.defaultModels[kind.id];
+	if (!chosen || !isForAgentRecording) return chosen;
+	const provider = routes.providers.find(({ id }) => id === chosen.providerId);
+	const isRemote = models.some((model) => model.isRemote && model.model === chosen.model && model.provider.id === chosen.providerId);
+	return provider && !isOnThisComputer({ provider, isRemote }) ? undefined : chosen;
+}
+
+function getModel(kind, { models: allModels, failures }, chosen, { model: requestedModel, providerId }) {
 	const models = allModels.filter((model) => canModelMake(kind, model));
 	const downNote = failures.length > 0 ? `. Not answering: ${describeFailures(failures)}` : "";
 	const advice = `available for ${kind.id}: ${models.map(({ model }) => model).join(", ")}${downNote}`;
 	if (requestedModel !== undefined) {
 		const isRequested = ({ model, provider }) => model === requestedModel && (providerId === undefined || provider.id === providerId);
-		const requested = [findDefaultModel(models, routes.studioSettings.defaultModels[kind.id]), ...models].find((model) => model && isRequested(model));
+		const requested = [findDefaultModel(models, chosen), ...models].find((model) => model && isRequested(model));
 		if (requested) return requested;
 		if (allModels.some(isRequested)) throw new MediaError("modelCannotDoThis", { model: requestedModel }, `${requestedModel} cannot do this; ${advice}`);
 		assertProviderWasInTime(failures, providerId);
@@ -39,7 +67,6 @@ function getModel(kind, { models: allModels, failures }, routes, { model: reques
 		if (failures.length > 0) throw new MediaError("noMediaModelAvailable", { failures: describeFailures(failures) }, `no model for ${kind.id} is available${downNote}`);
 		throw new MediaError("noMediaModelOffered", {}, `no provider offers a model for ${kind.id}`);
 	}
-	const chosen = routes.studioSettings.defaultModels[kind.id];
 	const model = findDefaultModel(models, chosen);
 	if (model) return model;
 	if (chosen) assertProviderWasInTime(failures, chosen.providerId);
@@ -57,18 +84,29 @@ export function assertMediaInputIsValid(kindId, input) {
 }
 
 /**
- * Makes one file of a kind and saves it as a new file. An `audioFile` is `{ path, bytes }`. One the owner did not
- * pick themselves needs consent before it leaves this computer: see `isOwnerRequest`.
+ * Chooses the model and reads the recording at `audioPath`. A recording the owner did not pick themselves is read only
+ * for a model on this computer: see `isOwnerRequest`.
  */
-export async function makeMedia(kindId, input, { routes, homeDir, findApiKey, fetch, isOwnerRequest = false, signal, getNowMs = Date.now }) {
+export async function prepareMedia(kindId, input, { routes, findApiKey, fetch, isOwnerRequest = false, signal }) {
 	assertMediaInputIsValid(kindId, input);
+	if (routes.providers.length === 0) throw new MediaError("noProvider", {}, "no provider is configured: add one in the Claude Router panel");
+	const kind = getMediaKind(kindId);
+	const isForAgentRecording = kind.fields.includes("audioFile") && !isOwnerRequest;
+	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers: kind.task === "chat" });
+	if (isForAgentRecording) assertRecordingCanStay(kind, catalog, input.model);
+	const chosen = findChosenModel(kind, routes, catalog, { isForAgentRecording });
+	const { model, provider } = getModel(kind, isForAgentRecording ? keepOnThisComputer(catalog) : catalog, chosen, input);
+	const audioFile = input.audioPath === undefined ? input.audioFile : await readAudioFile(input.audioPath, { signal });
+	return { model, provider, kindInput: Object.fromEntries(kindInputNames.map((name) => [name, { ...input, audioFile }[name]])) };
+}
+
+/** Makes one file of a kind and saves it as a new file. An `audioFile` is `{ path, bytes }`. */
+export async function makeMedia(kindId, input, options) {
+	const { homeDir, findApiKey, signal, getNowMs = Date.now } = options;
+	const { model, provider, kindInput } = await prepareMedia(kindId, input, options);
 	const kind = getMediaKind(kindId);
 	const maker = makersByKind[kind.id];
-	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers: kind.task === "chat" });
-	const { model, provider } = getModel(kind, catalog, routes, input);
-	const { audioFile, outputPath } = input;
-	if (audioFile && !isOwnerRequest) assertAgentsCanSendFiles(provider);
-	const kindInput = Object.fromEntries(kindInputNames.map((name) => [name, input[name]]));
+	const { outputPath } = input;
 	const request = maker.createRequest(kindInput, { model, provider });
 	const libraryDir = getLibraryDir(homeDir, kind.libraryId);
 	const title = maker.getTitle(kindInput);
@@ -80,25 +118,26 @@ export async function makeMedia(kindId, input, { routes, homeDir, findApiKey, fe
 	const path = await saveNewFile(chosenPath, bytes, { signal, isOutside: outputPath !== undefined });
 	const { seconds } = answer;
 	if (dirname(path) === libraryDir) {
-		await recordMediaDetails(path, { kindId: kind.id, text: text ?? title, providerId: provider.id, model, seconds, voice: input.voice, soundSeconds, sourcePath: audioFile?.path });
+		await recordMediaDetails(path, { kindId: kind.id, text: text ?? title, providerId: provider.id, model, seconds, voice: input.voice, soundSeconds, sourcePath: kindInput.audioFile?.path });
 	}
 	return { path, text, model, provider: provider.name, voice: input.voice, soundSeconds, seconds, note };
 }
 
-/** Lists the models for every kind, with what an agent needs to choose one. */
+/** Lists the models an agent can use for every kind, with what it needs to choose one. */
 export async function listMediaModels({ routes, findApiKey, fetch, signal }) {
 	const catalog = await fetchModelCatalog(routes, { findApiKey, fetch, signal, findsHelpers: true });
-	const describeModel = async (kind, { model, provider }, isDefault) => ({
+	const describeModel = async (kind, { model, provider, isRemote }, isDefault) => ({
 		model,
 		provider: provider.name,
 		isDefault,
-		isOnThisComputer: isLoopbackBaseUrl(provider.baseUrl),
-		...(kind.fields.includes("audioFile") && { canAgentsSendFiles: canAgentsSendFiles(provider) }),
+		isOnThisComputer: isOnThisComputer({ provider, isRemote }),
 		...(kind.fields.includes("voice") && { voices: await listVoices(provider, { model, apiKey: findApiKey(provider), fetch, signal }) }),
 	});
 	const describeKind = async (kind) => {
-		const models = catalog.models.filter((model) => canModelMake(kind, model));
-		const defaultModel = findDefaultModel(models, routes.studioSettings.defaultModels[kind.id]);
+		const isForAgentRecording = kind.fields.includes("audioFile");
+		const { models: usableModels } = isForAgentRecording ? keepOnThisComputer(catalog) : catalog;
+		const models = usableModels.filter((model) => canModelMake(kind, model));
+		const defaultModel = findDefaultModel(models, findChosenModel(kind, routes, catalog, { isForAgentRecording }));
 		return [kind.id, await Promise.all(models.map((model) => describeModel(kind, model, model === defaultModel)))];
 	};
 	return { ...Object.fromEntries(await Promise.all(mediaKinds.map(describeKind))), notAnswering: catalog.failures.map(({ provider, reason }) => ({ provider: provider.name, reason })) };

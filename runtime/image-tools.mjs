@@ -61,7 +61,7 @@ export function createImageTools({ homeDir, createOptions, queue }) {
 				name: "edit_image",
 				title: "Edit an image",
 				description:
-					"Makes a new image from one or more existing PNG, JPEG or WebP files and a text that says what to change. The files stay as they are. Returns the same as generate_image, takes about as long, and waits in the same queue. The files are sent to the provider of the model. When list_image_models says that a model is not on this computer, the images leave it, with everything stored in the files, such as the place a photo was taken. Such a call is refused until the owner allows files from agents for that provider in the Claude Router panel, and list_image_models says so in canAgentsSendPhotos. Ask the user before you send a photo to another computer, also when it is allowed.",
+					"Makes a new image from one or more existing PNG, JPEG or WebP files and a text that says what to change. The files stay as they are. Returns the same as generate_image, takes about as long, and waits in the same queue. The files are sent to the provider of the model. When list_image_models says that a model is not on this computer, the images leave it, with everything stored in the files, such as the place a photo was taken. Such a call is refused until the owner allows photos from agents for that provider in the Claude Router panel, and list_image_models says so in canAgentsSendPhotos. Ask the user before you send a photo to another computer, also when it is allowed.",
 				inputSchema: {
 					type: "object",
 					properties: {
