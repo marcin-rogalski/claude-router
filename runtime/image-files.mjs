@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, normalize, parse } from "node:path";
 import { promisify } from "node:util";
 import { ImageError } from "./image-error.mjs";
+import { calculateEnlargement, parseImageSize } from "./image-size.mjs";
 
 const runFile = promisify(execFile);
 const imageFormatsByExtension = { ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp" };
@@ -12,6 +13,8 @@ const maxSlugLength = 48;
 const agentPreviewSidePx = 512;
 const previewQualityPercent = 70;
 const previewTimeoutMs = 10 * 1000;
+const fittedJpegQualityPercent = 92;
+const fitTimeoutMs = 60 * 1000;
 
 export function getImagesDir(homeDir) {
 	return join(homeDir, "Pictures", "claude-router");
@@ -49,13 +52,23 @@ async function prepareFolder(folder) {
 	}
 }
 
+async function hasAnyEntry(path) {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if (error.code === "ENOENT") return false;
+		throw error;
+	}
+}
+
 /** Checks a path the agent chose before the long wait, so a path that cannot be written costs no image. */
 export async function prepareChosenPath(outputPath) {
 	if (!isAbsolute(outputPath)) throw new Error(`output_path must be absolute: ${outputPath}`);
 	const path = normalize(outputPath);
 	getImageFormatFromPath(path);
 	await prepareFolder(dirname(path));
-	if (await findImageFile(path)) throw new Error(`${path} already exists, and an existing file is never overwritten: choose another path`);
+	if (await hasAnyEntry(path)) throw new Error(`${path} already exists, and an existing file is never overwritten: choose another path`);
 	return path;
 }
 
@@ -92,27 +105,64 @@ export async function listImageFiles(folder) {
 	}
 	const paths = entries.filter((entry) => entry.isFile() && !entry.name.startsWith(".") && isImagePath(entry.name)).map((entry) => join(folder, entry.name));
 	const files = await Promise.all(paths.map(findImageFile));
-	return files.filter((file) => file !== undefined).sort((left, right) => right.savedAtMs - left.savedAtMs);
+	return files.filter((file) => file !== undefined).sort((left, right) => right.savedAtMs - left.savedAtMs || (left.path < right.path ? 1 : -1));
 }
 
+/** A link is not an image of the folder: what it points at may be anywhere. */
 export async function findImageFile(path) {
 	try {
-		return { path, savedAtMs: (await stat(path)).mtimeMs };
+		const stats = await lstat(path);
+		return stats.isFile() ? { path, savedAtMs: stats.mtimeMs, changedAtMs: stats.ctimeMs } : undefined;
 	} catch (error) {
 		if (error.code === "ENOENT") return undefined;
 		throw error;
 	}
 }
 
-/** A small JPEG of an image, made with the macOS tool sips. By default small enough for an agent's context. */
-export async function createPreview(imagePath, { sidePx = agentPreviewSidePx } = {}) {
-	const previewDir = await mkdtemp(join(tmpdir(), "claude-router-preview-"));
+async function runInTemporaryDir(run) {
+	const temporaryDir = await mkdtemp(join(tmpdir(), "claude-router-"));
 	try {
-		const previewPath = join(previewDir, "preview.jpg");
+		return await run(temporaryDir);
+	} finally {
+		await rm(temporaryDir, { recursive: true, force: true });
+	}
+}
+
+/** The size of an image as `1920x1080`, read with the macOS tool sips. */
+export async function getImageSize(imagePath) {
+	const { stdout } = await runFile("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", imagePath], { timeout: previewTimeoutMs });
+	const [widthPx, heightPx] = ["pixelWidth", "pixelHeight"].map((name) => stdout.match(new RegExp(`${name}: (\\d+)`))?.[1]);
+	if (!widthPx || !heightPx) throw new Error(`sips gave no size for ${imagePath}`);
+	return `${widthPx}x${heightPx}`;
+}
+
+/** Cuts the image around its centre to exactly `size`, enlarging or shrinking it first when it has to cover it. */
+export function fitImage(bytes, { format, size }) {
+	return runInTemporaryDir(async (temporaryDir) => {
+		const drawnPath = join(temporaryDir, `drawn.${format}`);
+		await writeFile(drawnPath, bytes);
+		const drawnSize = await getImageSize(drawnPath);
+		if (drawnSize === size) return { bytes, drawnSize };
+		// sips reads WebP and cannot write it.
+		if (format === "webp") throw new Error("macOS cannot write WebP files");
+		const drawn = parseImageSize(drawnSize);
+		const wanted = parseImageSize(size);
+		const enlargement = calculateEnlargement(drawnSize, size);
+		const coveringSides = [drawn.heightPx, drawn.widthPx].map((sidePx) => String(Math.ceil(sidePx * enlargement - 1e-6)));
+		const resizeArgs = enlargement === 1 ? [] : ["--resampleHeightWidth", ...coveringSides];
+		const qualityArgs = format === "jpeg" ? ["-s", "formatOptions", String(fittedJpegQualityPercent)] : [];
+		const fittedPath = join(temporaryDir, `fitted.${format}`);
+		await runFile("/usr/bin/sips", [...resizeArgs, "--cropToHeightWidth", String(wanted.heightPx), String(wanted.widthPx), ...qualityArgs, drawnPath, "--out", fittedPath], { timeout: fitTimeoutMs });
+		return { bytes: await readFile(fittedPath), drawnSize };
+	});
+}
+
+/** A small JPEG of an image, made with the macOS tool sips. By default small enough for an agent's context. */
+export function createPreview(imagePath, { sidePx = agentPreviewSidePx } = {}) {
+	return runInTemporaryDir(async (temporaryDir) => {
+		const previewPath = join(temporaryDir, "preview.jpg");
 		const args = ["-Z", String(sidePx), "-s", "format", "jpeg", "-s", "formatOptions", String(previewQualityPercent), imagePath, "--out", previewPath];
 		await runFile("/usr/bin/sips", args, { timeout: previewTimeoutMs });
 		return { data: (await readFile(previewPath)).toString("base64"), mimeType: "image/jpeg" };
-	} finally {
-		await rm(previewDir, { recursive: true, force: true });
-	}
+	});
 }

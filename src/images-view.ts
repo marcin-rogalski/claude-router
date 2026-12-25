@@ -1,32 +1,38 @@
-import { createButton, createField, createHint, createInput } from "orca-plugin-ui";
+import { createButton, createField, createHint, createIconButton, createInput } from "orca-plugin-ui";
 import { en } from "../runtime/i18n/en.mjs";
 import type { MessageKey, Translator } from "../runtime/i18n/translator.mjs";
 import { getModelName } from "../model-names.mjs";
-import { createTextArea, setSelectOptions } from "./form-controls.ts";
+import { createSelect, createTextArea, setSelectOptions, type SelectOption } from "./form-controls.ts";
 import { formatImageName } from "./format.ts";
-import { findImageModelChoice, type ImageModelChoice } from "./image-model-choice.ts";
-import { createImageSizeSelect, listImageSizeOptions } from "./image-size-select.ts";
+import { findDrawingLimitsOfModel, findImageModelChoice, isSameImageModel, type ImageModelChoice } from "./image-model-choice.ts";
+import { findSizeBeforeEnlarging, findUsualSeconds, formatImageSize, listImageSizeOptions } from "./image-sizes.ts";
 import type { ImagesState, ImagesStore } from "./images-store.ts";
-import { createNote, createNoteWithButton, getFocusedKey, restoreFocus, setFocusKey } from "./panel-elements.ts";
+import { createElement, createNote, createNoteWithButton, getFocusedKey, restoreFocus, setFocusKey } from "./panel-elements.ts";
 import type { PanelState } from "./panel-store.ts";
-import type { ImageJob, ImageRequest, RecentImage, RouterConfig } from "./protocol.ts";
-import { createRememberedSection, type SectionMemory } from "./section-memory.ts";
+import { calculateEnlargement, type DrawingLimits } from "../runtime/image-size.mjs";
+import type { GeneratedImage, ImageDetails, ImageJob, ImageModelRef, ImageRequest, ImageTiming, RouterConfig } from "./protocol.ts";
+import { doubleClickMs } from "./row-lock.ts";
 
 // A request from the panel to its worker holds at most 64 KiB, and a character takes up to 3 bytes.
 const maxPromptLength = 10_000;
 const maxSeed = 2 ** 31 - 1;
-const usualDurationMs = 60 * 1000;
-const doubleClickMs = 500;
+// An image queues behind other answers for a few seconds without that being worth a word.
+const longWaitRatio = 1.5;
+const longWaitMarginSeconds = 10;
 const resultRowKey = "image-result";
-const recentRowKey = "recent-images";
 
-export type ImagesViewActions = { openProviders(): void; openAddProviderDialog(): void };
+export type ImagesViewActions = {
+	openModels(): void;
+	openProviders(): void;
+	openImageSizes(limits: DrawingLimits | undefined, onClose: () => void): void;
+	listTimings(): ImageTiming[];
+};
 
-function createElement(className: string, ...children: Node[]): HTMLDivElement {
-	const element = document.createElement("div");
-	element.className = className;
-	element.append(...children);
-	return element;
+const createModelValue = ({ providerId, model }: ImageModelRef) => JSON.stringify([providerId, model]);
+
+function parseModelValue(value: string): ImageModelRef {
+	const [providerId, model] = JSON.parse(value) as [string, string];
+	return { providerId, model };
 }
 
 const createCard = (...children: Node[]) => createElement("ds-section router-card", ...children);
@@ -48,11 +54,14 @@ function createRedraw(container: HTMLElement, createContent: () => Node[]) {
  * Draws the Images tab once and then updates it in place: a prompt being typed must survive the
  * seconds ticking and every refresh.
  */
-export function createImagesView(store: ImagesStore, actions: ImagesViewActions, sections: SectionMemory, { translate, locale }: Translator) {
+export function createImagesView(store: ImagesStore, actions: ImagesViewActions, library: HTMLElement, { translate, locale }: Translator) {
 	let panelState: PanelState | undefined;
 	let choice: ImageModelChoice = { status: "loading" };
 	let hasLoadedJob = false;
-	let isSizeChosen = false;
+	let chosenModel: ImageModelRef | undefined;
+	/** Undefined follows the default. */
+	let chosenSize: string | undefined;
+	let isChosenSizeListed = false;
 	let announcedPhase: string | undefined;
 	let wasRunning = false;
 	let unlockTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,32 +71,59 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 	const promptInput = createTextArea({ placeholder: translate("images.promptPlaceholder"), rows: 3, onInput: syncForm });
 	const promptField = createField({ label: translate("images.prompt"), control: promptInput, hint: translate("images.promptHint") });
 	const promptHintId = promptInput.getAttribute("aria-describedby")!;
-	const sizeSelect = createImageSizeSelect(undefined, translate, () => (isSizeChosen = true));
+	const modelSelect = createSelect({
+		value: "",
+		options: [],
+		onChange: (value) => {
+			chosenModel = parseModelValue(value);
+			sync();
+		},
+	});
+	const sizeSelect = createSelect({
+		value: "",
+		options: [],
+		onChange: (size) => {
+			chosenSize = size;
+			sync();
+		},
+	});
+	const editSizesButton = createIconButton({ label: translate("sizes.title"), icon: "edit", onClick: () => actions.openImageSizes(findChosenLimits(), () => editSizesButton.focus()) });
+	const sizeField = createField({ label: translate("images.size"), control: sizeSelect });
+	const sizeControls = createElement("router-size-controls");
+	sizeSelect.replaceWith(sizeControls);
+	sizeControls.append(sizeSelect, editSizesButton);
+	const enlargedNote = createNote("");
+	const modelNote = createNote("");
+	modelNote.setAttribute("role", "status");
+	modelNote.hidden = true;
 	const seedInput = createInput({ placeholder: translate("images.seedRandom"), onInput: syncForm });
 	seedInput.inputMode = "numeric";
 	const seedField = createField({ label: translate("images.seed"), control: seedInput });
 	const formError = createNote("", "danger");
 	formError.id = "images-form-error";
-	const modelName = createElement("router-image-model ds-meta ds-ellipsis");
+	const estimate = createElement("router-image-estimate ds-meta");
 	const generateButton = createButton({ label: translate("images.generate"), variant: "primary", onClick: () => isLocked(generateButton) || generate() });
 	const cancelButton = createButton({ label: translate("common.cancel"), onClick: () => isLocked(cancelButton) || void store.cancel() });
 	const form = createCard(
 		promptField,
-		createElement("router-field-pair", createField({ label: translate("images.size"), control: sizeSelect }), seedField),
+		createElement("router-field-pair", createField({ label: translate("images.model"), control: modelSelect }), seedField),
+		sizeField,
+		enlargedNote,
+		modelNote,
 		formError,
-		createElement("router-image-start", modelName, generateButton, cancelButton),
+		createElement("router-image-start", estimate, generateButton, cancelButton),
 	);
 	const blocker = createElement("router-image-blocker");
 	const result = createElement("router-image-result");
-	const recent = createElement("router-image-recent");
 	const announcer = createElement("router-visually-hidden");
 	announcer.setAttribute("role", "status");
-	const element = createElement("router-images", blocker, form, result, recent, announcer);
+	const element = createElement("router-images", blocker, form, result, library, announcer);
 
 	const syncBlocker = createRedraw(blocker, createBlockerContent);
 	const syncResult = createRedraw(result, createResultContent);
-	const syncRecent = createRedraw(recent, createRecentContent);
 
+	const findLimits = (imageModel: Partial<ImageModelRef>) => findDrawingLimitsOfModel(panelState?.catalogs ?? null, imageModel);
+	const findChosenLimits = () => (choice.status === "ready" ? findLimits(choice) : undefined);
 	const isRunning = () => store.getState().job?.phase === "running";
 
 	function findSeed(): number | undefined {
@@ -126,10 +162,14 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 			error.control.focus();
 			return;
 		}
-		startImage({ prompt: promptInput.value.trim(), size: sizeSelect.value || undefined, seed: findSeed() });
+		if (choice.status !== "ready") return;
+		const { providerId, model } = choice;
+		startImage({ prompt: promptInput.value.trim(), size: sizeSelect.value, seed: findSeed(), providerId, model });
 	}
 
 	function startImage(request: ImageRequest) {
+		modelNote.textContent = "";
+		modelNote.hidden = true;
 		void store.start(request);
 		cancelButton.focus();
 	}
@@ -158,30 +198,59 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		if (hasCancelFocus && !isBusy) generateButton.focus();
 	}
 
-	function syncModel(config: RouterConfig | null) {
-		form.hidden = choice.status === "noProvider";
-		modelName.textContent = choice.status === "ready" && config ? getModelName(config.modelNames, choice.providerId, choice.model) : "";
-		modelName.title = choice.status === "ready" ? choice.model : "";
-		const defaultSize = config?.imageDefaults?.size;
-		if (!isSizeChosen && sizeSelect.value !== (defaultSize ?? "")) showSize(defaultSize, defaultSize);
+	const syncModelOptions = createSelectSync(modelSelect);
+	const syncSizeOptions = createSelectSync(sizeSelect);
+
+	/** Leaves the options alone while they are the same: replacing them would close an open list. */
+	function createSelectSync(select: HTMLSelectElement) {
+		let drawnKey = "";
+		return (options: SelectOption[], value: string) => {
+			const nextKey = JSON.stringify(options);
+			if (nextKey !== drawnKey) setSelectOptions(select, options, value);
+			drawnKey = nextKey;
+			if (select.value !== value) select.value = value;
+		};
 	}
 
-	function showSize(size: string | undefined, defaultSize: string | undefined) {
-		// The router fills in the default size for a request without one, so "automatic" would not be true.
-		const options = listImageSizeOptions([size, defaultSize], translate).filter(({ value }) => value !== "" || defaultSize === undefined);
-		setSelectOptions(sizeSelect, options, size ?? "");
+	function syncChoices({ imageSettings, modelNames }: RouterConfig) {
+		const { pinnedModels, defaultModel, sizes, defaultSize } = imageSettings;
+		form.hidden = choice.status === "nothingPinned";
+		const imageModel = pinnedModels.find((pinned) => isSameImageModel(pinned, chosenModel)) ?? defaultModel;
+		const modelOptions = pinnedModels.map((pinned) => ({ value: createModelValue(pinned), label: getModelName(modelNames, pinned.providerId, pinned.model) }));
+		syncModelOptions(modelOptions, imageModel ? createModelValue(imageModel) : "");
+		modelSelect.title = imageModel?.model ?? "";
+		// A size the owner has just removed from the list goes, while one brought by an older image stays.
+		const isListed = sizes.some(({ size }) => size === chosenSize);
+		if (isChosenSizeListed && !isListed) chosenSize = undefined;
+		isChosenSizeListed = isListed;
+		const size = chosenSize ?? defaultSize;
+		syncSizeOptions(listImageSizeOptions(sizes, [size], translate), size);
+		const drawnSize = findSizeBeforeEnlarging(size, findChosenLimits());
+		enlargedNote.hidden = drawnSize === undefined;
+		enlargedNote.textContent = drawnSize === undefined ? "" : translate("images.willEnlarge", { size: formatImageSize(size), drawnSize: formatImageSize(drawnSize) });
+	}
+
+	function findEstimate(request: Partial<ImageModelRef> & { size?: string }): number | undefined {
+		const { imageSettings } = panelState?.config ?? {};
+		const { providerId, model, size = imageSettings?.defaultSize } = request;
+		if (!imageSettings || providerId === undefined || model === undefined || size === undefined) return undefined;
+		const steps = imageSettings.pinnedModels.find((pinned) => isSameImageModel(pinned, request))?.steps;
+		return findUsualSeconds(actions.listTimings(), { providerId, model, size, steps, limits: findLimits(request) });
+	}
+
+	function syncEstimate() {
+		const seconds = choice.status === "ready" ? findEstimate({ ...choice, size: sizeSelect.value }) : undefined;
+		estimate.textContent = seconds === undefined ? "" : translate("images.estimate", { seconds });
+		syncElapsed();
 	}
 
 	function createBlockerContent(): Node[] {
-		const openProviders = (text: string) => [createNoteWithButton(text, translate("images.openProviders"), actions.openProviders)];
 		if (choice.status === "loading") return [createNote(translate("images.loadingModels"))];
-		if (choice.status === "noProvider") return [createNoteWithButton(translate("images.noProvider"), translate("providers.add"), actions.openAddProviderDialog)];
-		if (choice.status === "noDefault") return openProviders(translate("images.noDefault"));
-		if (choice.status === "providerDown") return openProviders(translate("images.providerDown", { providers: choice.providers.map(({ name }) => name).join(", ") }));
-		if (choice.status === "defaultGone") {
-			return openProviders(translate("images.defaultGone", { model: getModelName(panelState?.config?.modelNames ?? {}, choice.providerId, choice.model) }));
-		}
-		return [];
+		if (choice.status === "nothingPinned") return [createNoteWithButton(translate("images.nothingPinned"), translate("images.openModels"), actions.openModels)];
+		if (choice.status === "ready") return [];
+		const { providerId, model, providerName } = choice;
+		const name = getModelName(panelState?.config?.modelNames ?? {}, providerId, model);
+		return [createNoteWithButton(translate("images.modelUnavailable", { model: name, provider: providerName }), translate("images.openProviders"), actions.openProviders)];
 	}
 
 	function createProgressCard({ isCancelling }: ImagesState): HTMLElement {
@@ -197,13 +266,18 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 
 	function syncElapsed() {
 		const title = result.querySelector(".router-image-progress__title");
-		const { startedAtMs, isCancelling } = store.getState();
-		if (!title) return;
+		const { job, startedAtMs, isCancelling } = store.getState();
+		if (!title || job?.phase !== "running") return;
 		const elapsedMs = Math.max(0, Date.now() - startedAtMs);
 		const seconds = Math.floor(elapsedMs / 1000);
-		const isLong = elapsedMs >= usualDurationMs;
+		const usualSeconds = findEstimate(job);
+		const isLong = usualSeconds !== undefined && seconds > usualSeconds * longWaitRatio + longWaitMarginSeconds;
 		title.textContent = isCancelling ? translate("images.cancelling") : translate(isLong ? "images.waiting" : "images.running", { seconds });
-		title.nextElementSibling!.textContent = translate(isLong ? "images.waitingNote" : "images.runningNote");
+		title.nextElementSibling!.textContent = isLong
+			? translate("images.waitingNote")
+			: usualSeconds === undefined
+				? translate("images.runningNote")
+				: translate("images.runningEstimate", { seconds: usualSeconds });
 	}
 
 	function describeFailedJob({ error, errorCode, errorParams }: Extract<ImageJob, { phase: "failed" }>): string {
@@ -232,6 +306,14 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		return picture;
 	}
 
+	/** What the file is, when it is not simply what was asked for. */
+	function describeFit({ size, drawnSize }: GeneratedImage, requestedSize: string | undefined): string | undefined {
+		if (size === undefined) return undefined;
+		if (requestedSize !== undefined && size !== requestedSize) return translate("images.keptDrawnSize", { size: formatImageSize(size), requestedSize: formatImageSize(requestedSize) });
+		if (drawnSize === undefined || calculateEnlargement(drawnSize, size) <= 1) return undefined;
+		return translate("images.wasEnlarged", { size: formatImageSize(size), drawnSize: formatImageSize(drawnSize) });
+	}
+
 	function createImageCard(state: ImagesState, path: string): HTMLElement {
 		const name = formatImageName(path.slice(path.lastIndexOf("/") + 1));
 		const finishedJob = store.findFinishedJob(path);
@@ -246,9 +328,11 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		}
 		if (finishedJob && choice.status === "ready" && !isRunning()) {
 			const { prompt, size } = finishedJob;
-			buttons.push(setFocusKey(createButton({ label: translate("images.newVersion"), onClick: () => startImage({ prompt, size }) }), resultRowKey, "version"));
+			const { providerId, model } = finishedJob.providerId === undefined ? choice : finishedJob;
+			buttons.push(setFocusKey(createButton({ label: translate("images.newVersion"), onClick: () => startImage({ prompt, size, providerId, model }) }), resultRowKey, "version"));
 		}
-		const card = createCard(createPicture(state, name), caption, createElement("router-image-actions", ...buttons));
+		const fitText = finishedJob && describeFit(finishedJob.image, finishedJob.size);
+		const card = createCard(createPicture(state, name), caption, ...(fitText === undefined ? [] : [createNote(fitText)]), createElement("router-image-actions", ...buttons));
 		if (state.actionResult) {
 			const note = createNote(state.actionResult.text, state.actionResult.isFailure ? "danger" : "muted");
 			if (!state.actionResult.isFailure) note.setAttribute("role", "status");
@@ -263,40 +347,6 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		if (isRunning()) content.push(createProgressCard(state));
 		if (state.selectedPath !== null) content.push(createImageCard(state, state.selectedPath));
 		return content;
-	}
-
-	function createThumbnailButton({ path, name, thumbnailUrl }: RecentImage, isSelected: boolean): HTMLElement {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "router-thumbnail";
-		const imageName = formatImageName(name);
-		button.setAttribute("aria-label", translate("images.show", { name: imageName }));
-		button.setAttribute("aria-pressed", String(isSelected));
-		button.title = imageName;
-		if (thumbnailUrl === null) button.append(createElement("ds-meta router-thumbnail__name", document.createTextNode(imageName)));
-		else {
-			const picture = document.createElement("img");
-			picture.src = thumbnailUrl;
-			picture.alt = "";
-			button.append(picture);
-		}
-		button.addEventListener("click", () => {
-			void store.select(path);
-			result.scrollIntoView({ block: "nearest" });
-		});
-		return setFocusKey(button, recentRowKey, path);
-	}
-
-	function createRecentContent(): Node[] {
-		const { recentImages, recentError, selectedPath } = store.getState();
-		const content: HTMLElement[] = [];
-		if (recentError !== null) content.push(createNote(translate("images.recentFailed", { error: recentError }), "danger"));
-		else if (recentImages === null) content.push(createNote(translate("images.loadingRecent")));
-		else if (recentImages.length === 0) content.push(createHint({ text: translate("images.none") }));
-		if (recentImages !== null && recentImages.length > 0) {
-			content.push(createElement("router-thumbnails", ...recentImages.map((image) => createThumbnailButton(image, image.path === selectedPath))));
-		}
-		return [createRememberedSection(sections, { sectionId: recentRowKey, title: translate("images.recent"), content })];
 	}
 
 	function announcePhase(phase: string | undefined) {
@@ -314,27 +364,42 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		if (job.phase === "idle" || promptInput.value !== "") return;
 		promptInput.value = job.prompt;
 		if (seedInput.value === "" && job.seed !== undefined) seedInput.value = String(job.seed);
-		const defaultSize = config.imageDefaults?.size;
-		if (isSizeChosen || job.size === undefined || job.size === defaultSize) return;
-		isSizeChosen = true;
-		showSize(job.size, defaultSize);
+		const { pinnedModels, defaultSize } = config.imageSettings;
+		chosenModel ??= pinnedModels.find((pinned) => isSameImageModel(pinned, job));
+		if (job.size !== defaultSize) chosenSize ??= job.size;
+	}
+
+	/** Fills the form with what an image was made from, so it can be made again or changed first. */
+	function fillForm(details: ImageDetails) {
+		const { config } = panelState ?? {};
+		if (!config) return;
+		promptInput.value = details.prompt;
+		seedInput.value = details.seed === undefined ? "" : String(details.seed);
+		chosenSize = details.size;
+		isChosenSizeListed = false;
+		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameImageModel(candidate, details));
+		if (pinned) chosenModel = pinned;
+		modelNote.hidden = pinned !== undefined;
+		modelNote.textContent = pinned ? "" : translate("images.reusedModelNotPinned", { model: getModelName(config.modelNames, details.providerId, details.model) });
+		sync();
+		promptInput.focus({ preventScroll: true });
+		element.scrollIntoView({ block: "start" });
 	}
 
 	function sync() {
 		if (!panelState) return;
 		const state = store.getState();
 		const { config, catalogs } = panelState;
-		choice = findImageModelChoice(config, catalogs);
-		const { job, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling, recentImages, recentError } = state;
+		const { job, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling } = state;
 		restoreForm(state, config);
-		syncModel(config);
+		choice = findImageModelChoice(config, catalogs, chosenModel);
+		if (config) syncChoices(config);
 		syncBlocker([choice, config?.modelNames]);
 		syncForm();
 		// Without the elapsed time, which only changes the text of the card that is already drawn.
 		const jobKey = job?.phase === "running" ? { ...job, elapsedMs: 0 } : job;
 		syncResult([jobKey, preview, selectedPath, actionResult, jobError, startError, isImageLost, isCancelling, choice.status]);
-		syncElapsed();
-		syncRecent([recentImages, recentError, selectedPath]);
+		syncEstimate();
 		announcePhase(startError === null ? job?.phase : "failed");
 	}
 
@@ -346,5 +411,7 @@ export function createImagesView(store: ImagesStore, actions: ImagesViewActions,
 		},
 		sync,
 		syncElapsed,
+		syncEstimate,
+		fillForm,
 	};
 }

@@ -51,7 +51,7 @@ test("the models tab reads in English, with English plurals and decimal marks", 
 	await runWithPanel({ locale: "en-US" }, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
 		assert.equal(await page.locator("html").getAttribute("lang"), "en");
-		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Pinned3 models", "oMLX2 models", "Ollama1 model", "LM Studionot responding"]);
+		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Pinned3 models", "Image models", "oMLX2 models", "Ollama1 model", "LM Studionot responding"]);
 		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Models", "Images", "Providers"]);
 		assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).count(), 1);
 		const subtitleOf = (title) => rowOf(page, title).locator(".ds-list-row__text .ds-meta").innerText();
@@ -86,7 +86,7 @@ test("the images tab, its image settings and its failure read in English", async
 	const generateImage = async () => {
 		throw new Error("out of memory");
 	};
-	const scenario = { locale: "en-US", imageModelIds: [imageModel], imageDefaults: { providerId: "omlx", model: imageModel, steps: 12 }, generateImage };
+	const scenario = { locale: "en-US", imageModelIds: [imageModel], imageSettings: { pinnedModels: [{ providerId: "omlx", model: imageModel, steps: 12 }], defaultModel: { providerId: "omlx", model: imageModel } }, generateImage };
 	await runWithPanel(scenario, {}, async ({ page }) => {
 		await page.getByRole("tab", { name: "Images" }).click();
 		await page.getByText("No images yet.").waitFor();
@@ -97,9 +97,16 @@ test("the images tab, its image settings and its failure read in English", async
 		await page.getByRole("button", { name: "Generate image" }).click();
 		await page.getByText(/out of memory/).waitFor();
 		await assertPageHasNoPolish(page, "the images tab after a failure");
-		await page.getByRole("tab", { name: "Providers" }).click();
-		await page.getByLabel("Steps").waitFor();
-		await assertPageHasNoPolish(page, "the image settings");
+		await page.getByRole("button", { name: "Image sizes" }).click();
+		await page.getByRole("dialog", { name: "Image sizes" }).waitFor();
+		await assertPageHasNoPolish(page, "the image sizes");
+		await page.getByRole("button", { name: "Add a size" }).click();
+		await assertPageHasNoPolish(page, "the dialog of a new size");
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("Escape");
+		await page.getByRole("tab", { name: "Models" }).click();
+		await page.getByText("12 steps").waitFor();
+		await assertPageHasNoPolish(page, "the image models");
 	});
 });
 

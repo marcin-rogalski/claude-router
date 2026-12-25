@@ -1,26 +1,30 @@
-import { findDefaultImageModel } from "../runtime/image-models.mjs";
-import type { Provider, ProviderCatalog, RouterConfig } from "./protocol.ts";
+import type { DrawingLimits } from "../runtime/image-size.mjs";
+import type { ImageModelRef, ProviderCatalog, RouterConfig } from "./protocol.ts";
 
 export type ImageModelChoice =
 	| { status: "loading" }
-	| { status: "ready"; providerId: string; model: string }
-	| { status: "noProvider" }
-	| { status: "providerDown"; providers: Provider[] }
-	| { status: "noDefault" }
-	| { status: "defaultGone"; providerId: string; model: string };
+	| { status: "nothingPinned" }
+	| ({ status: "ready" } & ImageModelRef)
+	| ({ status: "unavailable"; providerName: string } & ImageModelRef);
 
-/** The model the router will use when a request names none, or why there is none. */
-export function findImageModelChoice(config: RouterConfig | null, catalogs: ProviderCatalog[] | null): ImageModelChoice {
-	if (!config || !catalogs) return { status: "loading" };
-	const imageModels = catalogs.flatMap((catalog) =>
-		catalog.isReachable ? catalog.imageModels.map(({ id }) => ({ model: id, provider: { id: catalog.providerId } })) : [],
-	);
-	const defaultImageModel: (typeof imageModels)[number] | undefined = findDefaultImageModel(imageModels, config.imageDefaults ?? undefined);
-	if (defaultImageModel) return { status: "ready", providerId: defaultImageModel.provider.id, model: defaultImageModel.model };
-	const { providerId, model } = config.imageDefaults ?? {};
-	if (providerId !== undefined && model !== undefined) return { status: "defaultGone", providerId, model };
-	if (imageModels.length > 0) return { status: "noDefault" };
-	const downIds = new Set(catalogs.filter((catalog) => !catalog.isReachable).map((catalog) => catalog.providerId));
-	const providers = config.providers.filter((provider) => downIds.has(provider.id));
-	return providers.length > 0 ? { status: "providerDown", providers } : { status: "noProvider" };
+export const isSameImageModel = (left: Partial<ImageModelRef> | undefined, right: Partial<ImageModelRef> | undefined) =>
+	left?.providerId === right?.providerId && left?.model === right?.model;
+
+export function findDrawingLimitsOfModel(catalogs: ProviderCatalog[] | null, { providerId, model }: Partial<ImageModelRef>): DrawingLimits | undefined {
+	const catalog = catalogs?.find((candidate) => candidate.providerId === providerId);
+	return catalog?.isReachable ? catalog.imageModels.find(({ id }) => id === model)?.drawingLimits : undefined;
+}
+
+/** The model the next image is asked of: `chosen` while it is pinned, else the default. */
+export function findImageModelChoice(config: RouterConfig | null, catalogs: ProviderCatalog[] | null, chosen: ImageModelRef | undefined): ImageModelChoice {
+	if (!config) return { status: "loading" };
+	const { pinnedModels, defaultModel } = config.imageSettings;
+	const imageModel = pinnedModels.find((pinned) => isSameImageModel(pinned, chosen)) ?? defaultModel;
+	if (!imageModel) return { status: "nothingPinned" };
+	if (!catalogs) return { status: "loading" };
+	const { providerId, model } = imageModel;
+	const catalog = catalogs.find((candidate) => candidate.providerId === providerId);
+	if (catalog?.isReachable && catalog.imageModels.some(({ id }) => id === model)) return { status: "ready", providerId, model };
+	const providerName = config.providers.find((provider) => provider.id === providerId)?.name ?? providerId;
+	return { status: "unavailable", providerId, model, providerName };
 }

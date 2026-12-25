@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mountWorker } from "orca/testing";
 import { registerImagesPanelHandlers } from "./images-panel-handlers.mjs";
@@ -12,8 +12,9 @@ import { calculateDefaultModelName } from "./model-names.mjs";
 import { pinModel, saveProviderRoutes } from "./model-pins.mjs";
 import { getRouterPaths } from "./router-plugin.mjs";
 import { getImagesDir } from "./runtime/image-files.mjs";
+import { saveImageDetails } from "./runtime/image-details.mjs";
 import { createImageJob } from "./runtime/image-job.mjs";
-import { addProvider, createDefaultProviderRoutes, setHaikuRoute, setImageDefaults } from "./runtime/providers.mjs";
+import { addProvider, createDefaultProviderRoutes, setHaikuRoute } from "./runtime/providers.mjs";
 import { createTranslator } from "./runtime/i18n/translator.mjs";
 import { startWorkerLanguage } from "./worker-language.mjs";
 
@@ -76,7 +77,7 @@ const omlxModels = [
 
 const getOmlxModels = (scenario) => omlxModels.filter(({ id }) => scenario.omlxModelIds === undefined || scenario.omlxModelIds.includes(id));
 
-const listImageModels = (ids) => ids.map((id) => ({ id, model_type: "image", engine_type: "image", tasks: ["generation"] }));
+const listImageModels = ({ imageModelIds, imageLimits }) => imageModelIds.map((id) => ({ id, model_type: "image", engine_type: "image", tasks: ["generation"], image_limits: imageLimits }));
 
 async function answerImageJob(imageJob, { method, body }) {
 	if (method === "DELETE") return Response.json(await imageJob.cancel());
@@ -96,7 +97,7 @@ function createFixtureFetch(scenario, fetched, imageJob) {
 		}
 		if (origin === "http://127.0.0.1:8099") {
 			if (!scenario.isOmlxUp) throw connectionRefused();
-			if (pathname === "/v1/models") return Response.json({ data: [...getOmlxModels(scenario).map(({ id }) => ({ id })), ...listImageModels(scenario.imageModelIds)] });
+			if (pathname === "/v1/models") return Response.json({ data: [...getOmlxModels(scenario).map(({ id }) => ({ id })), ...listImageModels(scenario)] });
 			if (pathname.startsWith("/admin/") && !scenario.isOmlxAdminUp) return new Response("", { status: 500 });
 			if (pathname === "/admin/api/login") return new Response("{}", { headers: { "set-cookie": "session=1; Path=/" } });
 			if (pathname === "/admin/api/models" && options.headers?.cookie === "session=1") return Response.json({ models: getOmlxModels(scenario) });
@@ -113,7 +114,7 @@ function createFixtureFetch(scenario, fetched, imageJob) {
 	};
 }
 
-function createHome(scenario) {
+async function createHome(scenario) {
 	const homeDir = mkdtempSync(join(tmpdir(), "models-panel-home-"));
 	const paths = getRouterPaths(homeDir);
 	if (scenario.hasOmlx) {
@@ -126,11 +127,12 @@ function createHome(scenario) {
 	let routes = createDefaultProviderRoutes(homeDir);
 	for (const provider of scenario.providers) routes = addProvider(routes, provider);
 	if (scenario.haikuModel) routes = setHaikuRoute(routes, { providerId: "omlx", model: scenario.haikuModel });
-	if (scenario.imageDefaults) routes = setImageDefaults(routes, scenario.imageDefaults);
+	if (scenario.imageSettings) routes = { ...routes, imageSettings: { ...routes.imageSettings, ...scenario.imageSettings } };
 	saveProviderRoutes(paths, routes);
-	for (const [name, { bytes, savedAt }] of Object.entries(scenario.imageFiles)) {
+	for (const [name, { bytes, savedAt, details }] of Object.entries(scenario.imageFiles)) {
 		mkdirSync(getImagesDir(homeDir), { recursive: true });
 		writeFileSync(join(getImagesDir(homeDir), name), bytes);
+		if (details) await saveImageDetails(join(getImagesDir(homeDir), name), details);
 		utimesSync(join(getImagesDir(homeDir), name), savedAt, savedAt);
 	}
 	for (const { providerId, model } of scenario.pinned) pinModel(paths, { providerId, model, modelName: calculateDefaultModelName(model), translate: createTranslator("pl").translate });
@@ -152,11 +154,16 @@ export const defaultScenario = {
 	modelNames: {},
 	omlxModelIds: undefined,
 	imageModelIds: [],
-	imageDefaults: undefined,
+	/** The `image_limits` oMLX reports, undefined for a version that reports none. */
+	imageLimits: undefined,
+	/** Merged into the settings of a fresh install. */
+	imageSettings: undefined,
 	imageFiles: {},
 	generateImage: async () => {
 		throw new Error("the test has no image");
 	},
+	/** Names of files the stubbed Trash refuses. */
+	lockedImageNames: [],
 	isRouterUp: true,
 	isOmlxUp: true,
 	isOllamaUp: true,
@@ -194,9 +201,20 @@ function installFrameStub() {
  * Opens the built panel in Chromium under Orca's content security policy. Its requests go to the real
  * worker handlers on a temporary home, with every outside address answered from fixtures.
  */
+/** A double click on one spot of the screen, whatever lies under the pointer at the second click. */
+export async function pressTwice(page, button) {
+	await button.hover({ force: true });
+	const { x, y, width, height } = await button.boundingBox();
+	const centre = [x + width / 2, y + height / 2];
+	await page.mouse.click(...centre);
+	await page.waitForTimeout(120);
+	await page.mouse.click(...centre, { clickCount: 2 });
+	await page.waitForTimeout(600);
+}
+
 export async function openPanel(overrides = {}, { theme = "dark", clock = false, width = 340, height = 560 } = {}) {
 	const scenario = { ...defaultScenario, ...overrides };
-	const { homeDir, paths } = createHome(scenario);
+	const { homeDir, paths } = await createHome(scenario);
 	const router = {
 		isRestartPending: () => scenario.isRestartPending,
 		async restart() {
@@ -204,6 +222,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 			scenario.isRestartPending = false;
 		},
 	};
+	const trashDir = join(homeDir, "trash");
 	const fetched = [];
 	const commands = [];
 	const imageJob = createImageJob({ generate: (request, { signal }) => scenario.generateImage(request, { signal, imagesDir: getImagesDir(homeDir) }) });
@@ -211,6 +230,13 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 	const runFile = (file, args, options) => {
 		const command = { file, args, options };
 		commands.push(command);
+		// Stands in for the macOS Trash: the files move to a folder of this test's own home.
+		if (file.endsWith("osascript") && command.args.some((arg) => arg.startsWith(getImagesDir(homeDir)))) {
+			mkdirSync(trashDir, { recursive: true });
+			for (const path of command.args.filter((arg) => arg.startsWith(getImagesDir(homeDir)))) {
+				if (existsSync(path) && !scenario.lockedImageNames.includes(basename(path))) renameSync(path, join(trashDir, basename(path)));
+			}
+		}
 		return Object.assign(Promise.resolve(), { child: { stdin: { end: (text) => (command.input = text) } } });
 	};
 	const worker = await mountWorker({
@@ -284,6 +310,7 @@ export async function openPanel(overrides = {}, { theme = "dark", clock = false,
 		commands,
 		imageJob,
 		imagesDir: getImagesDir(homeDir),
+		trashDir,
 		namesOf: () => requests.map((request) => request.name),
 		async close() {
 			await context.close();

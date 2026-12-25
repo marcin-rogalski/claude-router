@@ -117,3 +117,10 @@ test("an image model that only edits is in neither list, and a name alone makes 
 	const catalog = await fetchProviderCatalog(ollama, { fetch: async () => Response.json({ data: reported }), translate });
 	assert.deepEqual(catalog, { capabilities: { canChat: true, canGenerateImages: false }, models: [{ id: "my-image-model" }], imageModels: [] });
 });
+
+test("the sizes a provider reports for an image model reach the panel, and damaged ones do not", async () => {
+	const image_limits = { min_side: 256, max_side: 4096, max_pixels: 4_435_968, multiple_of: 16 };
+	const reported = [{ id: "a-painter", model_type: "image", image_limits }, { id: "b-sketcher", model_type: "image", image_limits: { max_side: 4096 } }];
+	const { imageModels } = await fetchProviderCatalog(ollama, { fetch: async () => Response.json({ data: reported }), translate });
+	assert.deepEqual(imageModels, [{ id: "a-painter", drawingLimits: { minSidePx: 256, maxSidePx: 4096, maxAreaPx: 4_435_968, stepPx: 16 } }, { id: "b-sketcher" }]);
+});

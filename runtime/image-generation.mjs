@@ -1,10 +1,13 @@
 import { randomInt } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { dirname } from "node:path";
 import { ImageError } from "./image-error.mjs";
-import { getImageFormatFromPath, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
+import { saveImageDetails } from "./image-details.mjs";
+import { fitImage, getImageFormatFromPath, getImagesDir, prepareChosenPath, prepareDefaultPath, saveNewImage } from "./image-files.mjs";
 import { fetchImageCatalog, findDefaultImageModel } from "./image-models.mjs";
-import { assertImageSizeIsValid, assertImageStepsAreValid } from "./providers.mjs";
+import { assertImageStepsAreValid, findPinnedImageModel } from "./image-settings.mjs";
+import { assertImageSizeIsValid, calculateDrawnSize, calculateEnlargement, isImageSize } from "./image-size.mjs";
 
 // A provider can queue for minutes and then load the model; this only ends a request that will never answer.
 const generationTimeoutMs = 15 * 60 * 1000;
@@ -39,20 +42,21 @@ function assertCatalogHasImageModels({ imageModels, failures }, routes) {
 	throw new ImageError("noImageModelAvailable", { failures: failureList }, `no image model is available: ${describeFailures(failures)}`);
 }
 
-function getImageModel(catalog, routes, requestedModel) {
+function getImageModel(catalog, routes, { model: requestedModel, providerId }) {
 	assertCatalogHasImageModels(catalog, routes);
 	const { imageModels, failures } = catalog;
-	const defaultImageModel = findDefaultImageModel(imageModels, routes.imageDefaults);
+	const defaultImageModel = findDefaultImageModel(imageModels, routes.imageSettings);
 	const downNote = failures.length > 0 ? `. ${describeFailures(failures)}` : "";
 	const modelNames = imageModels.map(({ model }) => model).join(", ");
 	if (requestedModel !== undefined) {
-		if (defaultImageModel?.model === requestedModel) return defaultImageModel;
-		const requested = imageModels.find(({ model }) => model === requestedModel);
-		if (!requested) throw new Error(`there is no image model ${requestedModel}; available: ${modelNames}${downNote}`);
+		const isRequested = ({ model, provider }) => model === requestedModel && (providerId === undefined || provider.id === providerId);
+		if (defaultImageModel && isRequested(defaultImageModel)) return defaultImageModel;
+		const requested = imageModels.find(isRequested);
+		if (!requested) throw new ImageError("imageModelGone", { model: requestedModel }, `there is no image model ${requestedModel}; available: ${modelNames}${downNote}`);
 		return requested;
 	}
 	if (defaultImageModel) return defaultImageModel;
-	const chosenModel = routes.imageDefaults?.model;
+	const chosenModel = routes.imageSettings.defaultModel?.model;
 	const advice = `pass model, one of ${modelNames}${downNote}`;
 	if (chosenModel) throw new ImageError("defaultImageModelGone", { model: chosenModel }, `the default image model ${chosenModel} is not available: ${advice}`);
 	throw new ImageError("noDefaultImageModel", {}, `there are several image models and no default: ${advice}`);
@@ -123,45 +127,77 @@ async function requestImage(provider, { apiKey, body, signal, getNowMs }) {
 	return { bytes: Buffer.from(image.b64_json, "base64"), size: image.size, steps: image.steps, seconds };
 }
 
-/** Lists every image model, the default first, and the providers that did not answer. */
+const toModelRef = ({ model, provider }) => ({ providerId: provider.id, model });
+
+/** Lists every image model, the default first, the sizes the owner keeps, and the providers that did not answer. */
 export async function listImageModels({ routes, findApiKey, fetch }) {
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch });
 	assertCatalogHasImageModels(catalog, routes);
-	const defaultImageModel = findDefaultImageModel(catalog.imageModels, routes.imageDefaults);
-	const { size, steps } = routes.imageDefaults ?? {};
+	const { imageSettings } = routes;
+	const defaultImageModel = findDefaultImageModel(catalog.imageModels, imageSettings);
 	const models = catalog.imageModels
-		.map((imageModel) => {
-			const isDefault = imageModel === defaultImageModel;
-			return { model: imageModel.model, provider: imageModel.provider.name, isDefault, ...(isDefault && { defaultSize: size, defaultSteps: steps }) };
-		})
+		.map((imageModel) => ({
+			model: imageModel.model,
+			provider: imageModel.provider.name,
+			isDefault: imageModel === defaultImageModel,
+			defaultSteps: findPinnedImageModel(imageSettings, toModelRef(imageModel))?.steps,
+		}))
 		.sort((left, right) => Number(right.isDefault) - Number(left.isDefault));
-	return { models, notAnswering: catalog.failures.map(({ provider, reason }) => ({ provider: provider.name, reason })) };
+	return {
+		models,
+		defaultSize: imageSettings.defaultSize,
+		sizes: imageSettings.sizes,
+		notAnswering: catalog.failures.map(({ provider, reason }) => ({ provider: provider.name, reason })),
+	};
 }
 
-/** Makes one image and saves it as a new file. The seed is always known, so the same image can be made again. */
-export async function generateImage(input, { routes, homeDir, findApiKey, fetch, signal, getNowMs = Date.now }) {
+/** An image that took minutes is kept in the size the model drew when it cannot be fitted. */
+async function fitOrKeepImage(image, { format, size, requestedDrawnSize }) {
+	try {
+		const { bytes, drawnSize } = await fitImage(image.bytes, { format, size });
+		if (drawnSize === size) return { bytes, size };
+		const note = calculateEnlargement(drawnSize, size) > 1 ? `The model drew ${drawnSize}. The file was enlarged to ${size}, so it holds no more detail than ${drawnSize}.` : undefined;
+		return { bytes, size, drawnSize, note };
+	} catch (error) {
+		const keptSize = isImageSize(image.size) ? image.size : requestedDrawnSize;
+		if (keptSize === size) return { bytes: image.bytes, size };
+		return { bytes: image.bytes, size: keptSize, note: `The file has the size the model drew, not ${size}: ${error.message}` };
+	}
+}
+
+async function recordImageDetails(path, details) {
+	try {
+		await saveImageDetails(path, details);
+	} catch (error) {
+		console.error(`cannot save the details of ${path}: ${error.message}`);
+	}
+}
+
+/**
+ * Makes one image in exactly the wanted size and saves it as a new file. The seed is always known, so the
+ * same image can be made again. `providerId` tells apart two providers with a model of the same name.
+ */
+export async function generateImage(input, { routes, homeDir, findApiKey, fetch, providerId, signal, getNowMs = Date.now }) {
 	assertInputIsValid(input);
-	const { prompt, seed = randomInt(maxSeed), output_path: outputPath } = input;
+	const { prompt, seed = randomInt(maxSeed), output_path: outputPath, size = routes.imageSettings.defaultSize } = input;
 	const catalog = await fetchImageCatalog(routes, { findApiKey, fetch, signal });
-	const imageModel = getImageModel(catalog, routes, input.model);
-	const defaults = imageModel === findDefaultImageModel(catalog.imageModels, routes.imageDefaults) ? routes.imageDefaults : undefined;
-	const path = await (outputPath === undefined ? prepareDefaultPath({ homeDir, prompt, at: new Date(getNowMs()) }) : prepareChosenPath(outputPath));
+	const imageModel = getImageModel(catalog, routes, { model: input.model, providerId });
+	const chosenPath = await (outputPath === undefined ? prepareDefaultPath({ homeDir, prompt, at: new Date(getNowMs()) }) : prepareChosenPath(outputPath));
+	const format = getImageFormatFromPath(chosenPath);
+	const requestedDrawnSize = calculateDrawnSize(size, imageModel.drawingLimits);
+	const requestedSteps = input.steps ?? findPinnedImageModel(routes.imageSettings, toModelRef(imageModel))?.steps;
 	const { provider, model } = imageModel;
 	const image = await requestImage(provider, {
 		apiKey: findApiKey(provider),
-		body: {
-			model,
-			prompt,
-			n: 1,
-			seed,
-			size: input.size ?? defaults?.size ?? "auto",
-			steps: input.steps ?? defaults?.steps,
-			output_format: getImageFormatFromPath(path),
-			response_format: "b64_json",
-		},
+		body: { model, prompt, n: 1, seed, size: requestedDrawnSize, steps: requestedSteps, output_format: format, response_format: "b64_json" },
 		signal,
 		getNowMs,
 	});
-	const { bytes, ...details } = image;
-	return { path: await saveNewImage(path, bytes), seed, model, provider: provider.name, ...details };
+	const { bytes, size: savedSize, drawnSize, note } = await fitOrKeepImage(image, { format, size, requestedDrawnSize });
+	const { seconds, steps = requestedSteps } = image;
+	const path = await saveNewImage(chosenPath, bytes);
+	if (dirname(path) === getImagesDir(homeDir)) {
+		await recordImageDetails(path, { prompt, providerId: provider.id, model, size: savedSize, drawnSize, seed, steps, seconds });
+	}
+	return { path, seed, model, provider: provider.name, size: savedSize, drawnSize, steps, seconds, note };
 }

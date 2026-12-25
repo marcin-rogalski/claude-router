@@ -170,6 +170,11 @@ body {
 	margin-top: 0;
 }
 
+.router-field-pair + .ds-field,
+.ds-dialog__form > .ds-title + :is(.ds-field, .router-image-dialog__picture) {
+	margin-top: var(--ds-space-3);
+}
+
 .router-card > .router-note {
 	margin-top: var(--ds-space-2);
 }
@@ -181,7 +186,7 @@ body {
 	margin-top: var(--ds-space-3);
 }
 
-.router-image-model {
+.router-image-estimate {
 	flex: 1;
 	min-width: 0;
 }
@@ -264,8 +269,81 @@ body {
 	display: none;
 }
 
-.router-image-recent .ds-section__content > .router-note {
+.router-size-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--ds-space-2);
+}
+
+.router-size-controls > .router-select {
+	flex: 1;
+	min-width: 0;
+}
+
+.router-library__tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ds-space-2);
+	padding: var(--ds-space-3) var(--ds-space-3) 0;
+}
+
+.router-library__tools > input,
+.router-library__count {
+	flex: 1 1 8rem;
+	min-width: 0;
+}
+
+.router-library__tools > .router-library__count {
+	flex-basis: 100%;
+}
+
+.router-library__notes > * {
 	margin: var(--ds-space-3);
+}
+
+.router-library__more {
+	padding: 0 var(--ds-space-3) var(--ds-space-3);
+}
+
+.ds-dialog__footer {
+	flex-wrap: wrap;
+}
+
+@media (max-width: 360px) {
+	.router-name-dialog .ds-dialog__footer-start {
+		flex-basis: 100%;
+	}
+}
+
+.router-image-dialog__picture {
+	display: grid;
+	place-items: center;
+	min-height: 6rem;
+}
+
+.router-image-dialog__picture img {
+	max-width: 100%;
+	max-height: 45vh;
+	border-radius: var(--ds-radius-md);
+}
+
+.router-image-dialog__facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: var(--ds-space-1) var(--ds-space-3);
+	margin: var(--ds-space-3) 0 0;
+}
+
+.router-image-dialog__facts > dt {
+	color: var(--ds-color-foreground-muted);
+}
+
+.router-image-dialog__facts > dd {
+	max-height: 6lh;
+	margin: 0;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
 }
 
 .router-thumbnails {
@@ -311,24 +389,12 @@ body {
 	overflow-wrap: anywhere;
 }
 
-/* Lines the details up with the provider's name, past its status icon. */
-.router-provider-details {
-	padding: 0 var(--ds-space-2) var(--ds-space-3) calc(var(--ds-space-2) * 2 + var(--ds-size-icon-md));
-}
-
-.router-provider-details__badges {
+/* Lines the badges up with the provider's name, past its status icon. */
+.router-provider-badges {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--ds-space-1);
-}
-
-.router-provider-details .router-note {
-	margin: var(--ds-space-2) 0 0;
-	padding: 0;
-}
-
-.router-provider-details__badges + .ds-field {
-	margin-top: var(--ds-space-3);
+	padding: 0 var(--ds-space-2) var(--ds-space-3) calc(var(--ds-space-2) * 2 + var(--ds-size-icon-md));
 }
 
 .router-visually-hidden {

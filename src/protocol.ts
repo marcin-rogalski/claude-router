@@ -1,3 +1,5 @@
+import type { DrawingLimits } from "../runtime/image-size.mjs";
+
 export type ProviderKind = {
 	kind: string;
 	name: string;
@@ -26,8 +28,18 @@ export type ModelNames = Record<string, Record<string, string>>;
 
 export type HaikuRoute = { providerId: string; model: string };
 
-/** Without a model the only image model is the default. Size and steps apply to the default model alone. */
-export type ImageDefaults = { providerId?: string; model?: string; size?: string; steps?: number };
+export type ImageModelRef = { providerId: string; model: string };
+
+/** `size` is written `1920x1080`. A starting size has no name until the owner gives it one. */
+export type NamedImageSize = { size: string; name?: string };
+
+/** `defaultModel` and `defaultSize` also serve agents that name none. `sizes` is never empty. */
+export type ImageSettings = {
+	pinnedModels: (ImageModelRef & { steps?: number })[];
+	defaultModel?: ImageModelRef;
+	sizes: NamedImageSize[];
+	defaultSize: string;
+};
 
 export type RouterConfig = {
 	providers: Provider[];
@@ -35,7 +47,7 @@ export type RouterConfig = {
 	pinnedModels: PinnedModel[];
 	modelNames: ModelNames;
 	haikuRoute: HaikuRoute | null;
-	imageDefaults: ImageDefaults | null;
+	imageSettings: ImageSettings;
 	isRestartPending: boolean;
 };
 
@@ -45,6 +57,9 @@ export type CatalogModel = {
 	isLoaded?: boolean;
 };
 
+/** Without `drawingLimits` the provider did not report what sizes the model draws. */
+export type CatalogImageModel = { id: string; drawingLimits?: DrawingLimits };
+
 export type ProviderCapabilities = { canChat: boolean; canGenerateImages: boolean };
 
 export type ProviderCatalog =
@@ -53,7 +68,7 @@ export type ProviderCatalog =
 			isReachable: true;
 			capabilities: ProviderCapabilities;
 			models: CatalogModel[];
-			imageModels: { id: string }[];
+			imageModels: CatalogImageModel[];
 			/** Why the chat models are missing while the image models are there. */
 			chatModelsError?: string;
 	  }
@@ -69,9 +84,10 @@ export type ProviderCheck = { providerId?: string; kind: string; baseUrl: string
 /** An empty `apiKey` keeps the stored key. */
 export type UpdatedProvider = { providerId: string; name: string; baseUrl: string; apiKey: string };
 
-export type ImageRequest = { prompt: string; size?: string; seed?: number };
+export type ImageRequest = { prompt: string; size?: string; seed?: number } & Partial<ImageModelRef>;
 
-export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; steps?: number; seconds: number };
+/** `drawnSize` is there when the model drew another size than the file has. */
+export type GeneratedImage = { path: string; seed: number; model: string; provider: string; size?: string; drawnSize?: string; steps?: number; seconds: number };
 
 /** The router runs one image at a time and remembers the last one until it restarts. */
 export type ImageJob =
@@ -81,4 +97,27 @@ export type ImageJob =
 	| ({ phase: "failed"; error: string; /** Names a dictionary text for `error`, which is written for agents. */ errorCode?: string; errorParams?: Record<string, string | number> } & ImageRequest)
 	| ({ phase: "cancelled" } & ImageRequest);
 
-export type RecentImage = { path: string; name: string; savedAtMs: number; thumbnailUrl: string | null };
+/** How an image was made, kept on its file. */
+export type ImageDetails = ImageModelRef & { prompt: string; size: string; drawnSize?: string; seed?: number; steps?: number; seconds?: number };
+
+/** `details` is null for an image made elsewhere, or before the router kept them. */
+export type LibraryImage = { path: string; name: string; savedAtMs: number; details: ImageDetails | null };
+
+export type ImageTiming = ImageModelRef & { drawnSize: string; steps?: number; seconds: number };
+
+/** One page holds the images after `after`, the newest first. Without `after` it is the first page. */
+export type ImagePageRequest = { query: string; after?: { path: string; savedAtMs: number }; limit: number };
+
+export type ImagePage = {
+	images: LibraryImage[];
+	/** How many images fit the query, and how many there are. */
+	matchCount: number;
+	totalCount: number;
+	hasMore: boolean;
+	/** How long the latest images took, the newest first. */
+	timings: ImageTiming[];
+};
+
+export type ImageThumbnail = { path: string; thumbnailUrl: string | null };
+
+export type ImagePreview = { previewUrl: string; /** The pixels of the file, null when it cannot be read. */ size: string | null };

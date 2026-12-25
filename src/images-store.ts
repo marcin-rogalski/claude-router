@@ -1,6 +1,6 @@
 import type { Translate } from "../runtime/i18n/translator.mjs";
 import { getErrorMessage } from "./format.ts";
-import type { ImageJob, ImageRequest, RecentImage } from "./protocol.ts";
+import type { ImageJob, ImageRequest } from "./protocol.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
 
 export type ImagePreview = { status: "loading" } | { status: "shown"; previewUrl: string } | { status: "missing" } | { status: "failed"; error: string };
@@ -15,8 +15,7 @@ export type ImagesState = {
 	jobError: string | null;
 	/** Why the last start failed. It is not part of `job`, which every refresh replaces with the router's state. */
 	startError: string | null;
-	recentImages: RecentImage[] | null;
-	recentError: string | null;
+	/** The image the job made. */
 	selectedPath: string | null;
 	preview: ImagePreview;
 	actionResult: { text: string; isFailure: boolean } | null;
@@ -24,7 +23,11 @@ export type ImagesState = {
 
 export type ImagesStore = ReturnType<typeof createImagesStore>;
 
-export function createImagesStore(admin: RouterAdminPort, translate: Translate, { getNowMs = Date.now } = {}) {
+export function createImagesStore(
+	admin: RouterAdminPort,
+	translate: Translate,
+	{ getNowMs = Date.now, onImageMade = () => {} }: { getNowMs?: () => number; onImageMade?: () => void } = {},
+) {
 	let state: ImagesState = {
 		job: null,
 		startedAtMs: 0,
@@ -32,8 +35,6 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 		isImageLost: false,
 		jobError: null,
 		startError: null,
-		recentImages: null,
-		recentError: null,
 		selectedPath: null,
 		preview: { status: "loading" },
 		actionResult: null,
@@ -68,14 +69,6 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 		return refreshPreview(path);
 	}
 
-	async function refreshRecent(): Promise<void> {
-		try {
-			change({ recentImages: await admin.listRecentImages(), recentError: null });
-		} catch (error) {
-			change({ recentError: getErrorMessage(error) });
-		}
-	}
-
 	function applyJob(job: ImageJob) {
 		const previous = state.job;
 		const wasRunning = previous?.phase === "running";
@@ -85,8 +78,12 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 		if (job.phase !== "finished") return;
 		finishedJobsByPath.set(job.image.path, job);
 		if (previous !== null && previous.phase === "finished" && previous.image.path === job.image.path) return;
-		void select(job.image.path);
-		if (previous !== null) void refreshRecent();
+		const { path } = job.image;
+		if (previous !== null) onImageMade();
+		void select(path).then(() => {
+			// A panel opened after the image was deleted has nothing to say about it.
+			if (previous === null && state.selectedPath === path && state.preview.status === "missing") change({ selectedPath: null });
+		});
 	}
 
 	async function refreshJob(): Promise<void> {
@@ -125,7 +122,7 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 
 	async function refresh(): Promise<void> {
 		const shownPath = state.selectedPath;
-		await Promise.all([refreshJob(), refreshRecent(), shownPath === null ? undefined : refreshPreview(shownPath)]);
+		await Promise.all([refreshJob(), shownPath === null ? undefined : refreshPreview(shownPath)]);
 	}
 
 	async function runAction(path: string, action: (path: string) => Promise<void>, successText?: string): Promise<void> {
@@ -174,6 +171,10 @@ export function createImagesStore(admin: RouterAdminPort, translate: Translate, 
 			isStartingOrCancelling = false;
 		},
 		select,
+		/** Stops showing an image that is no longer there. */
+		forget(paths: string[]) {
+			if (state.selectedPath !== null && paths.includes(state.selectedPath)) change({ selectedPath: null, actionResult: null });
+		},
 		showInFinder: (path: string) => runAction(path, admin.showImageInFinder),
 		copyPath: (path: string) => runAction(path, admin.copyImagePath, translate("images.pathCopied")),
 	};

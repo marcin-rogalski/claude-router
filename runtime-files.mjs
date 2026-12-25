@@ -5,9 +5,13 @@ import { findFileText, saveFileAtomically } from "./file-store.mjs";
 // What router.mjs imports goes before it: launchd may restart the router between two writes.
 export const runtimeFileNames = [
 	"router-port.mjs",
+	"provider-error.mjs",
+	"image-size.mjs",
+	"image-settings.mjs",
 	"providers.mjs",
 	"image-models.mjs",
 	"image-error.mjs",
+	"image-details.mjs",
 	"image-files.mjs",
 	"image-generation.mjs",
 	"local-requests.mjs",

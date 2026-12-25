@@ -1,5 +1,5 @@
 import { createTranslator } from "./runtime/i18n/translator.mjs";
-import { ProviderError } from "./runtime/providers.mjs";
+import { ProviderError } from "./runtime/provider-error.mjs";
 
 const localeKey = "locale";
 

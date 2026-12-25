@@ -12,7 +12,10 @@ const painterId = "Tiny-Painter-1.0-4bit";
 const sketcherId = "Big-Sketcher-2-8bit";
 const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const foxFile = "2026-01-02-120000-rudy-lis.png";
-const oneModel = { imageModelIds: [painterId], imageDefaults: { providerId: "omlx", model: painterId, size: "1024x1024", steps: 12 } };
+const painter = { providerId: "omlx", model: painterId };
+const sketcher = { providerId: "omlx", model: sketcherId };
+const oneModel = { imageModelIds: [painterId], imageSettings: { pinnedModels: [{ ...painter, steps: 12 }], defaultModel: painter } };
+const twoModels = { imageModelIds: [painterId, sketcherId], imageSettings: { pinnedModels: [{ ...painter, steps: 12 }, sketcher], defaultModel: painter } };
 
 function saveImage(imagesDir, name) {
 	mkdirSync(imagesDir, { recursive: true });
@@ -27,7 +30,7 @@ function createGenerator() {
 		async generateImage(request, { imagesDir }) {
 			requests.push(request);
 			const path = saveImage(imagesDir, `2026-01-03-12000${requests.length}-pies.png`);
-			return { path, seed: request.seed ?? 40 + requests.length, model: painterId, provider: "oMLX", seconds: 33 };
+			return { path, seed: request.seed ?? 40 + requests.length, model: request.model, provider: "oMLX", size: request.size, seconds: 33 };
 		},
 	};
 }
@@ -36,6 +39,8 @@ const generateUntilAborted = (_request, { signal }) => new Promise((_resolve, re
 
 const promptOf = (page) => page.getByLabel("Opis obrazu");
 const seedOf = (page) => page.getByLabel("Ziarno");
+const modelOf = (page) => page.getByLabel("Model", { exact: true });
+const sizeOf = (page) => page.getByLabel("Rozmiar", { exact: true });
 const buttonOf = (page, name) => page.getByRole("button", { name, exact: true });
 const thumbnailOf = (page, name) => page.getByRole("button", { name: `Pokaż obraz: ${name}` });
 const listPosts = (panel) => panel.requests.filter(({ name }) => name === "images.startJob").map(({ input }) => input);
@@ -62,20 +67,19 @@ const runOnImagesTab = (overrides, options, body) =>
 		await body(panel);
 	});
 
-test("an image shows its seed and time, joins the recent images, and is asked for with the form's values", async () => {
+test("an image shows its seed and time, joins the library, and is asked for with the form's values", async () => {
 	const { requests, generateImage } = createGenerator();
 	await runOnImagesTab({ generateImage, imageFiles: { [foxFile]: { bytes: pixel, savedAt: new Date(2026, 0, 2) } } }, {}, async ({ page }) => {
 		assert.deepEqual(await page.getByRole("tab").allTextContents(), ["Modele", "Obrazy", "Providerzy"]);
 		await thumbnailOf(page, "rudy lis").waitFor();
-		assert.equal(await page.locator(".router-image-model").innerText(), "Tiny Painter 1.0", "the friendly name, without the quantisation");
+		assert.equal(await modelOf(page).locator("option:checked").textContent(), "Tiny Painter 1.0", "the friendly name, without the quantisation");
 		await seedOf(page).fill("7");
-		await page.getByLabel("Rozmiar").selectOption("1536x1024");
+		await sizeOf(page).selectOption("2560x1440");
 		await generate(page);
 		await page.getByText("Ziarno 7, 33 s").waitFor();
-		assert.deepEqual(requests, [{ prompt: "Pies na unicyklu", size: "1536x1024", seed: 7 }]);
+		assert.deepEqual(requests, [{ prompt: "Pies na unicyklu", size: "2560x1440", seed: 7, ...painter }]);
 		await page.getByRole("img", { name: "pies" }).waitFor();
 		await eventually(async () => assert.deepEqual(await page.locator(".router-thumbnail").evaluateAll((all) => all.map((one) => one.title)), ["pies", "rudy lis"]));
-		assert.equal(await thumbnailOf(page, "pies").getAttribute("aria-pressed"), "true");
 	});
 });
 
@@ -93,27 +97,45 @@ test("an empty seed is left to the router, and New version repeats the prompt wi
 	});
 });
 
-test("a running image counts seconds and says it survives closing the panel, and after a minute that it waits longer", async () => {
-	await runOnImagesTab({ generateImage: generateUntilAborted }, { clock: true }, async ({ page, imageJob }) => {
-		await generate(page);
-		await page.getByText("Generuję obraz, 0 s").waitFor();
-		await page.getByText("Możesz zamknąć panel. Obraz i tak się zapisze.").waitFor();
-		assert.equal(await buttonOf(page, "Generuj obraz").isVisible(), false);
-		const runningJob = imageJob.getState();
-		for (const [seconds, text] of [[5, "Generuję obraz, 5 s"], [65, "Czekam na obraz, 65 s"]]) {
-			imageJob.getState = () => ({ ...runningJob, elapsedMs: seconds * 1000 });
-			await page.clock.runFor(1000);
-			await page.getByText(text).waitFor();
-		}
-		await page.getByText("Trwa dłużej niż zwykle.").waitFor();
+const createTimedImages = (count, { seconds = 90, ...details } = {}) =>
+	Object.fromEntries(Array.from({ length: count }, (_, index) => [`2026-01-0${index + 1}-120000-obraz-${index}.png`, { bytes: pixel, savedAt: new Date(2026, 0, index + 1), details: { ...painter, prompt: `Obraz ${index}`, size: "1920x1080", drawnSize: "1920x1088", steps: 12, seconds, ...details } }]));
+
+test("the usual time comes from earlier images of this model and size, and without them there is no number", async () => {
+	await runOnImagesTab({ ...twoModels, imageFiles: createTimedImages(3) }, {}, async ({ page }) => {
+		const estimate = page.locator(".router-image-estimate");
+		await page.getByText("Ostatnio około 90 s").waitFor();
+		await sizeOf(page).selectOption("1024x1024");
+		assert.equal(await estimate.textContent(), "");
+		await sizeOf(page).selectOption("1920x1080");
+		assert.equal(await estimate.textContent(), "Ostatnio około 90 s");
+		await modelOf(page).selectOption({ label: "Big Sketcher 2" });
+		assert.equal(await estimate.textContent(), "");
 	});
+});
+
+test("a running image counts seconds and says it survives closing the panel, and tells a long wait only against earlier images", async () => {
+	for (const [imageFiles, lateText, note] of [[createTimedImages(1), "Czekam na obraz, 200 s", "Trwa dłużej niż zwykle."], [{}, "Generuję obraz, 200 s", "Większy obraz trwa dłużej."]]) {
+		await runOnImagesTab({ generateImage: generateUntilAborted, imageFiles }, { clock: true }, async ({ page, imageJob }) => {
+			await generate(page);
+			await page.getByText("Generuję obraz, 0 s").waitFor();
+			await page.getByText("Możesz zamknąć panel. Obraz i tak się zapisze.").waitFor();
+			assert.equal(await buttonOf(page, "Generuj obraz").isVisible(), false);
+			const runningJob = imageJob.getState();
+			for (const [seconds, text] of [[95, "Generuję obraz, 95 s"], [200, lateText]]) {
+				imageJob.getState = () => ({ ...runningJob, elapsedMs: seconds * 1000 });
+				await page.clock.runFor(1000);
+				await page.getByText(text).waitFor();
+			}
+			await page.getByText(note).waitFor();
+		});
+	}
 });
 
 test("Cancel stops the job in the router and says that oMLX may still keep the GPU busy", async () => {
 	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page, imageJob, imagesDir }) => {
 		await generate(page);
 		await buttonOf(page, "Anuluj").click();
-		await page.getByText("oMLX kończy jednak obraz, który już zaczął, więc GPU może być zajęte jeszcze do około 30 s.").waitFor();
+		await page.getByText("oMLX kończy jednak obraz, który już zaczął, więc GPU może być jeszcze przez chwilę zajęte.").waitFor();
 		assert.equal(imageJob.getState().phase, "cancelled");
 		assert.equal(await promptOf(page).inputValue(), "Pies na unicyklu");
 		await buttonOf(page, "Generuj obraz").waitFor();
@@ -162,7 +184,7 @@ test("a failed image shows the provider's own message and keeps the prompt", asy
 test("a failure the router names is told in the panel's language, with the provider's own detail", async () => {
 	const failures = [
 		[{ code: "outOfMemory", params: { provider: "oMLX", seconds: 300, detail: "Waited 300 s" } }, "Nie udało się wygenerować obrazu: oMLX nie dostał pamięci na model obrazów przez 300 s: Waited 300 s"],
-		[{ code: "invalidImageSize", params: { text: "big" } }, "Nie udało się wygenerować obrazu: „big” nie jest rozmiarem obrazu"],
+		[{ code: "invalidImageSize", params: { text: "big", max: 8192 } }, "Nie udało się wygenerować obrazu: „big” nie jest rozmiarem obrazu"],
 		[{ code: "somethingNew", params: {} }, "Nie udało się wygenerować obrazu: written for agents"],
 	];
 	for (const [failure, text] of failures) {
@@ -178,14 +200,14 @@ test("a failure the router names is told in the panel's language, with the provi
 
 test("a panel opened again has the size and seed the image was asked for", async () => {
 	await runOnImagesTab({ generateImage: generateUntilAborted }, {}, async ({ page }) => {
-		await page.getByLabel("Rozmiar").selectOption("1536x1024");
+		await sizeOf(page).selectOption("2560x1440");
 		await seedOf(page).fill("7");
 		await generate(page);
 		await buttonOf(page, "Anuluj").waitFor();
 		await page.reload();
 		await openImagesTab(page);
 		await buttonOf(page, "Anuluj").waitFor();
-		assert.deepEqual([await promptOf(page).inputValue(), await page.getByLabel("Rozmiar").inputValue(), await seedOf(page).inputValue()], ["Pies na unicyklu", "1536x1024", "7"]);
+		assert.deepEqual([await promptOf(page).inputValue(), await sizeOf(page).inputValue(), await seedOf(page).inputValue()], ["Pies na unicyklu", "2560x1440", "7"]);
 	});
 });
 
@@ -197,10 +219,9 @@ test("a panel opened again after an image of the default size still follows a ne
 		await page.reload();
 		await openImagesTab(page);
 		await page.getByText("Ziarno 41, 33 s").waitFor();
-		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await page.getByLabel("Domyślny rozmiar").selectOption("1344x768");
-		await openImagesTab(page);
-		await eventually(async () => assert.equal(await page.getByLabel("Rozmiar").inputValue(), "1344x768"));
+		await buttonOf(page, "Rozmiary obrazów").click();
+		await buttonOf(page, "Ustaw Kwadrat jako domyślny").press("Enter");
+		await eventually(async () => assert.equal(await sizeOf(page).inputValue(), "1024x1024"));
 	});
 });
 
@@ -281,7 +302,6 @@ test("when only the list of chat models fails, images still work and each tab sa
 		await page.getByText("Ziarno 41, 33 s").waitFor();
 		await page.getByRole("tab", { name: "Providerzy" }).click();
 		await page.getByRole("img", { name: /nie da się odfiltrować modeli pomocniczych.*Modele obrazów działają/ }).waitFor();
-		await page.getByLabel("Domyślny model obrazów").waitFor();
 		assert.equal(await page.getByText("0 modeli").count(), 0);
 		await page.getByRole("tab", { name: "Modele" }).click();
 		await page.getByRole("button", { name: /^oMLX\s*brak listy modeli czatu$/ }).waitFor();
@@ -289,36 +309,74 @@ test("when only the list of chat models fails, images still work and each tab sa
 	});
 });
 
-const blockers = [
-	{
-		name: "no provider with images",
-		scenario: { imageModelIds: [], imageDefaults: undefined, providers: [], pinned: [] },
-		text: "Żaden provider nie generuje obrazów.",
-		button: "Dodaj providera",
-		isFormVisible: false,
-	},
-	{ name: "a provider that is down", scenario: { imageDefaults: undefined, isOmlxUp: false, providers: [], pinned: [] }, text: "Nie odpowiada: oMLX.", button: "Otwórz Providerów", isFormVisible: true },
-	{ name: "two models and no default", scenario: { imageModelIds: [painterId, sketcherId], imageDefaults: undefined }, text: "Jest kilka modeli obrazów i żaden nie jest domyślny.", button: "Otwórz Providerów", isFormVisible: true },
-	{ name: "a default model that is gone", scenario: { imageModelIds: [sketcherId] }, text: "Domyślny model obrazów Tiny Painter 1.0 jest niedostępny.", button: "Otwórz Providerów", isFormVisible: true },
-];
+test("with nothing pinned the tab says so and leads to the Models tab, and the library stays", async () => {
+	await runOnImagesTab({ imageSettings: undefined, imageFiles: createTimedImages(1) }, {}, async ({ page }) => {
+		await page.getByText("Żaden model obrazów nie jest przypięty.").waitFor();
+		assert.equal(await promptOf(page).isVisible(), false);
+		await thumbnailOf(page, "obraz 0").waitFor();
+		await buttonOf(page, "Otwórz Modele").click();
+		assert.equal(await page.getByRole("tab", { name: "Modele" }).getAttribute("aria-selected"), "true");
+	});
+});
 
-for (const { name, scenario, text, button, isFormVisible } of blockers) {
-	test(`${name}: the tab says so, offers the way out and does not generate`, async () => {
+for (const [name, scenario] of [["a provider that is down", { isOmlxUp: false }], ["a model that is gone", { imageModelIds: [sketcherId] }]]) {
+	test(`${name}: the tab names the model, does not generate and leads to the providers`, async () => {
 		await runOnImagesTab(scenario, {}, async ({ page }) => {
-			await page.getByText(text).waitFor();
-			assert.equal(await promptOf(page).isVisible(), isFormVisible);
-			if (isFormVisible) assert.equal(await buttonOf(page, "Generuj obraz").isDisabled(), true);
-			await buttonOf(page, button).click();
-			if (isFormVisible) assert.equal(await page.getByRole("tab", { name: "Providerzy" }).getAttribute("aria-selected"), "true");
-			else await page.getByRole("dialog").waitFor();
+			await page.getByText("Tiny Painter 1.0 jest niedostępny w oMLX.").waitFor();
+			assert.equal(await buttonOf(page, "Generuj obraz").isDisabled(), true);
+			await buttonOf(page, "Otwórz Providerów").click();
+			assert.equal(await page.getByRole("tab", { name: "Providerzy" }).getAttribute("aria-selected"), "true");
 		});
 	});
 }
 
+test("the model chosen for one image does not change the default, and only pinned models are offered", async () => {
+	const { requests, generateImage } = createGenerator();
+	await runOnImagesTab({ ...twoModels, imageModelIds: [painterId, sketcherId, "Loose-Model-1"], generateImage }, {}, async ({ page, paths }) => {
+		assert.deepEqual(await modelOf(page).locator("option").allTextContents(), ["Tiny Painter 1.0", "Big Sketcher 2"]);
+		await modelOf(page).selectOption({ label: "Big Sketcher 2" });
+		await generate(page);
+		await page.getByText("Ziarno 41, 33 s").waitFor();
+		assert.equal(requests[0].model, sketcherId);
+		assert.deepEqual(getProviderRoutes(paths).imageSettings.defaultModel, painter);
+	});
+});
+
+test("a size the model cannot draw is announced before and explained after, with the limits its provider reports", async () => {
+	const cases = [
+		[undefined, "3840x2160", "2048 × 1152"],
+		[undefined, "2560x1440", "2048 × 1152"],
+		[{ min_side: 256, max_side: 4096, max_pixels: 4_435_968, multiple_of: 16 }, "3840x2160", "2560 × 1440"],
+		[{ min_side: 256, max_side: 4096, max_pixels: 4_435_968, multiple_of: 16 }, "2560x1440", undefined],
+	];
+	for (const [imageLimits, size, drawnText] of cases) {
+		const wanted = size.replace("x", " × ");
+		const generateImage = async (request, { imagesDir }) => ({ path: saveImage(imagesDir, "a.png"), seed: 5, model: painterId, provider: "oMLX", size: request.size, seconds: 150, ...(drawnText && { drawnSize: drawnText.replace(" × ", "x") }) });
+		await runOnImagesTab({ imageLimits, generateImage }, {}, async ({ page }) => {
+			await sizeOf(page).selectOption(size);
+			if (drawnText) await page.getByText(`Model narysuje ${drawnText}, a plik zostanie powiększony do ${wanted}.`).waitFor();
+			else assert.equal(await page.getByText(/zostanie powiększony/).count(), 0);
+			await generate(page);
+			await page.getByText("Ziarno 5, 150 s").waitFor();
+			assert.equal(await page.getByText(/^Narysowany w/).count(), drawnText ? 1 : 0);
+		});
+	}
+});
+
+test("Full HD, whose edges are only cut, is not called enlarged", async () => {
+	const generateImage = async (_request, { imagesDir }) => ({ path: saveImage(imagesDir, "a.png"), seed: 5, model: painterId, provider: "oMLX", size: "1920x1080", drawnSize: "1920x1088", seconds: 89 });
+	await runOnImagesTab({ generateImage }, {}, async ({ page }) => {
+		assert.equal(await sizeOf(page).inputValue(), "1920x1080");
+		await generate(page);
+		await page.getByText("Ziarno 5, 89 s").waitFor();
+		assert.equal(await page.getByText(/powiększon/).count(), 0);
+	});
+});
+
 test("the cards keep their distance when there is no message between them", async () => {
 	await runOnImagesTab({}, {}, async ({ page }) => {
 		await page.getByText("Nie ma jeszcze obrazów.").waitFor();
-		const gapPx = await page.evaluate(() => document.querySelector(".router-image-recent").getBoundingClientRect().top - document.querySelector(".router-card").getBoundingClientRect().bottom);
+		const gapPx = await page.evaluate(() => document.querySelector(".router-library").getBoundingClientRect().top - document.querySelector(".router-card").getBoundingClientRect().bottom);
 		assert.equal(gapPx, 12);
 	});
 });
@@ -338,39 +396,12 @@ test("an image deleted from the folder says so, and Finder and Copy path go away
 	});
 });
 
-test("Copy path on an image deleted a moment ago fails with the reason and copies nothing", async () => {
-	await runOnImagesTab({ imageFiles: { [foxFile]: { bytes: pixel, savedAt: new Date(2026, 0, 2) } } }, {}, async ({ page, imagesDir, commands }) => {
-		await thumbnailOf(page, "rudy lis").click();
-		await page.getByRole("img", { name: "rudy lis" }).waitFor();
-		rmSync(join(imagesDir, foxFile));
-		await buttonOf(page, "Kopiuj ścieżkę").click();
-		await page.getByText("Tego pliku nie ma już w folderze.").first().waitFor();
-		assert.deepEqual(commands, []);
-	});
-});
-
-test("an older image opens from the recent ones, and Finder and Copy path get its path", async () => {
-	await runOnImagesTab({ imageFiles: { [foxFile]: { bytes: pixel, savedAt: new Date(2026, 0, 2) } } }, {}, async ({ page, imagesDir, commands }) => {
-		await thumbnailOf(page, "rudy lis").click();
-		await page.getByRole("img", { name: "rudy lis" }).waitFor();
-		assert.equal(await buttonOf(page, "Nowa wersja").count(), 0, "nobody knows the prompt of an older image");
-		await buttonOf(page, "Pokaż w Finderze").click();
-		await buttonOf(page, "Kopiuj ścieżkę").click();
-		await page.getByText("Ścieżka skopiowana.").waitFor();
-		const path = join(imagesDir, foxFile);
-		assert.deepEqual(commands[0].args, ["-R", path]);
-		assert.equal(commands[0].file, "/usr/bin/open");
-		assert.equal(commands[1].file, "/usr/bin/pbcopy");
-		assert.equal(commands[1].input, path);
-	});
-});
-
 test("the worker refuses every path outside the images folder", async () => {
 	await runOnImagesTab({}, {}, async ({ page, imagesDir, commands, paths }) => {
 		const attempts = [paths.claudeSettingsPath, join(dirname(imagesDir), "private.png"), `${imagesDir}/../private.png`, join(imagesDir, "notes.txt"), 7];
 		for (const path of attempts) {
-			for (const name of ["images.findPreview", "images.showInFinder", "images.copyPath"]) {
-				const refusal = await page.evaluate(([request, input]) => window.orca.plugin.request(request, input).then(() => "accepted", (error) => error.message), [name, { path }]);
+			for (const name of ["images.findPreview", "images.showInFinder", "images.copyPath", "images.moveToTrash", "images.listThumbnails"]) {
+				const refusal = await page.evaluate(([request, input]) => window.orca.plugin.request(request, input).then(() => "accepted", (error) => error.message), [name, { path, paths: [path] }]);
 				assert.match(refusal, /obrazu nie ma w/, `${name} ${path}`);
 			}
 		}
@@ -419,7 +450,7 @@ test("a refresh leaves the prompt being typed and the cursor alone", async () =>
 		const { page } = panel;
 		await promptOf(page).fill("Pies na");
 		await promptOf(page).press("ArrowLeft");
-		const countLists = () => panel.namesOf().filter((name) => name === "images.listRecent").length;
+		const countLists = () => panel.namesOf().filter((name) => name === "images.list").length;
 		const before = countLists();
 		await page.evaluate(() => {
 			window.__setVisibility("hidden");
@@ -465,7 +496,7 @@ test("the whole way from the prompt to the path works from the keyboard", async 
 		const getFocusedText = () => page.evaluate(() => document.activeElement.textContent);
 		await promptOf(page).focus();
 		await page.keyboard.type("Pies");
-		for (let press = 0; press < 3; press += 1) await page.keyboard.press("Tab");
+		for (let press = 0; press < 5; press += 1) await page.keyboard.press("Tab");
 		assert.equal(await getFocusedText(), "Generuj obraz");
 		await page.keyboard.press("Enter");
 		await eventually(async () => assert.equal(await getFocusedText(), "Anuluj"));
@@ -480,39 +511,12 @@ test("the whole way from the prompt to the path works from the keyboard", async 
 	});
 });
 
-test("each provider shows what it can do, and the one with images saves its defaults", async () => {
-	await runWithPanel({ ...oneModel, imageModelIds: [painterId, sketcherId] }, {}, async ({ page, paths }) => {
+test("each provider shows what it can do and has no image settings", async () => {
+	await runWithPanel(twoModels, {}, async ({ page }) => {
 		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await page.getByLabel("Kroki").waitFor();
-		const getDefaults = () => getProviderRoutes(paths).imageDefaults;
-		assert.deepEqual(await page.locator(".router-provider-details__badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy"], ["Czat"]]);
-		assert.equal(await page.getByText("Ten provider nie generuje obrazów.").count(), 1);
-		assert.deepEqual(await page.getByLabel("Domyślny model obrazów").locator("option").allTextContents(), ["Big Sketcher 2", "Tiny Painter 1.0"]);
-
-		await page.getByLabel("Kroki").fill("20");
-		await page.getByLabel("Kroki").press("Enter");
-		await eventually(() => assert.deepEqual(getDefaults(), { providerId: "omlx", model: painterId, size: "1024x1024", steps: 20 }));
-		await page.getByLabel("Domyślny rozmiar").selectOption("1536x1024");
-		await eventually(() => assert.equal(getDefaults().size, "1536x1024"));
-
-		await page.getByLabel("Kroki").fill("dużo");
-		await page.getByLabel("Kroki").press("Enter");
-		await page.getByText(/dużo/).waitFor();
-		assert.equal(getDefaults().steps, 20, "a bad value is refused and the saved one stays");
-
-		await page.getByLabel("Domyślny model obrazów").selectOption(sketcherId);
-		await eventually(() => assert.deepEqual(getDefaults(), { providerId: "omlx", model: sketcherId }));
-	});
-});
-
-test("choosing a default among two models unblocks the images tab", async () => {
-	await runWithPanel({ imageModelIds: [painterId, sketcherId] }, {}, async ({ page }) => {
-		await page.getByRole("tab", { name: "Providerzy" }).click();
-		await page.getByLabel("Domyślny model obrazów").selectOption(sketcherId);
-		await page.getByLabel("Kroki").waitFor();
-		await openImagesTab(page);
-		await page.getByText("Big Sketcher 2").waitFor();
-		assert.equal(await buttonOf(page, "Generuj obraz").isEnabled(), true);
+		await page.locator(".router-provider-badges").first().waitFor();
+		assert.deepEqual(await page.locator(".router-provider-badges").evaluateAll((all) => all.map((one) => [...one.children].map((badge) => badge.textContent))), [["Czat", "Obrazy"], ["Czat"]]);
+		assert.equal(await page.locator("main").getByRole("combobox").count(), 0);
 	});
 });
 
@@ -527,24 +531,13 @@ test("the form says that a description in English usually works better", async (
 	});
 });
 
-test("an automatic size is offered only when no default size would replace it", async () => {
-	const listSizes = (page) => page.getByLabel("Rozmiar").locator("option").allTextContents();
-	await runOnImagesTab({}, {}, async ({ page }) => {
-		await eventually(async () => assert.equal(await page.getByLabel("Rozmiar").inputValue(), "1024x1024"));
-		assert.equal((await listSizes(page)).includes("Automatyczny"), false);
-	});
-	await runOnImagesTab({ imageDefaults: { providerId: "omlx", model: painterId } }, {}, async ({ page }) => {
-		assert.equal((await listSizes(page))[0], "Automatyczny");
-	});
-});
-
 for (const width of [240, 340]) {
 	test(`nothing sticks out of a ${width} px panel`, async () => {
 		const { generateImage } = createGenerator();
 		await runOnImagesTab({ generateImage }, { width }, async ({ page }) => {
 			await generate(page);
 			await page.getByText("Ziarno 41, 33 s").waitFor();
-			for (const tab of ["Obrazy", "Providerzy"]) {
+			for (const tab of ["Obrazy", "Modele", "Providerzy"]) {
 				await page.getByRole("tab", { name: tab }).click();
 				const overflowPx = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth + document.querySelector("main").scrollWidth - document.querySelector("main").clientWidth);
 				assert.equal(overflowPx, 0, tab);

@@ -3,15 +3,20 @@ import type { Translate, Translator } from "../runtime/i18n/translator.mjs";
 import { calculateDefaultModelName, getModelName } from "../model-names.mjs";
 import { openRenameModelDialog } from "./rename-model-dialog.ts";
 import { openProviderDialog } from "./provider-dialog.ts";
-import { openConfirmRemovalDialog } from "./confirm-removal-dialog.ts";
+import { openConfirmDialog } from "./confirm-dialog.ts";
 import { createModelsView } from "./models-view.ts";
+import { isSameImageModel } from "./image-model-choice.ts";
 import { createImagesStore } from "./images-store.ts";
 import { createImagesView } from "./images-view.ts";
+import { openImageSizesDialog } from "./image-sizes-dialog.ts";
+import { createLibraryStore } from "./library-store.ts";
+import { createLibraryView } from "./library-view.ts";
 import { createNoProviderNote, createNote, createNoteWithButton, getFocusedKey, replaceChildrenInPlace, restoreFocus } from "./panel-elements.ts";
 import { createPanelStore, getProviderRowKey, type PanelState, type PanelTab } from "./panel-store.ts";
-import type { ImageDefaults, Provider } from "./protocol.ts";
+import type { ImageModelRef, Provider } from "./protocol.ts";
 import { addProviderFocusKey, createProvidersView } from "./providers-view.ts";
 import { startRefreshSchedule } from "./refresh-schedule.ts";
+import { createRowLock } from "./row-lock.ts";
 import { createSectionMemory } from "./section-memory.ts";
 import { createRestartNotice } from "./restart-notice.ts";
 import type { RouterAdminPort } from "./router-admin-port.ts";
@@ -44,9 +49,15 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	const store = createPanelStore(admin, translate, options.initialTab);
 	const sections = createSectionMemory(options.initialCollapsedSectionIds ?? [], (collapsedSectionIds) => options.onCollapsedSectionsChange?.(collapsedSectionIds));
 
+	function refreshImages() {
+		if (store.getState().tab !== "images") return;
+		void imagesStore.refresh();
+		void libraryStore.refresh();
+	}
+
 	function refreshImagesByHand() {
 		imagesStore.clearStartError();
-		if (store.getState().tab === "images") void imagesStore.refresh();
+		refreshImages();
 	}
 
 	function refreshByHand() {
@@ -62,12 +73,13 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	header.className = "router-header";
 	header.append(title, refreshButton);
 
-	const imagesStore = createImagesStore(admin, translate);
+	const imagesStore = createImagesStore(admin, translate, { onImageMade: () => void libraryStore.refresh() });
+	const libraryStore = createLibraryStore(admin, translate, { onMovedToTrash: imagesStore.forget });
 
 	function selectTab(tab: PanelTab) {
 		store.selectTab(tab);
 		options.onTabChange?.(tab);
-		if (tab === "images") void imagesStore.refresh();
+		refreshImages();
 	}
 
 	const tabs = createTabs({
@@ -86,6 +98,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 
 	const content = document.createElement("main");
 	content.className = "router-content";
+	const rowLock = createRowLock(content);
 	const panel = document.createElement("div");
 	panel.className = "router-panel";
 	panel.append(header, tabsBar, content);
@@ -110,7 +123,26 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 			() => restoreFocus(content, { row: rowKey, action: "rename" }),
 		);
 	};
+	const openImageModelDialog = (rowKey: string, imageModel: ImageModelRef) => {
+		const { config } = store.getState();
+		if (!config) return;
+		const { providerId, model } = imageModel;
+		const pinned = config.imageSettings.pinnedModels.find((candidate) => isSameImageModel(candidate, imageModel));
+		openRenameModelDialog(
+			translate,
+			{ id: model, name: getModelName(config.modelNames, providerId, model), defaultName: calculateDefaultModelName(model), steps: pinned?.steps },
+			{
+				renameModel: (name) => store.renameModel(providerId, model, name),
+				...(pinned && { setSteps: (steps: number | undefined) => store.setImageModelSteps(imageModel, steps) }),
+			},
+			() => restoreFocus(content, { row: rowKey, action: "rename" }),
+		);
+	};
 	const modelsActions = {
+		openImageModelDialog,
+		pinImageModel: (imageModel: ImageModelRef) => void store.pinImageModel(imageModel),
+		unpinImageModel: (imageModel: ImageModelRef) => void store.unpinImageModel(imageModel),
+		setDefaultImageModel: (imageModel: ImageModelRef) => void store.setDefaultImageModel(imageModel),
 		openRenameModelDialog: openRenameDialog,
 		pinModel: (providerId: string, model: string) => void store.pinModel(providerId, model),
 		unpinModel: (model: string) => void store.unpinModel(model),
@@ -122,23 +154,49 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		openAddProviderDialog: openAddDialog,
 		openEditProviderDialog: openEditDialog,
 		setDefaultProvider: (provider: { id: string; name: string }) => void store.setDefaultProvider(provider.id, provider.name),
-		setImageDefaults: (providerId: string, imageDefaults: ImageDefaults) => void store.setImageDefaults(providerId, imageDefaults),
 		requestProviderRemoval(provider: { id: string; name: string }) {
 			const { config } = store.getState();
-			const pinnedModels = (config?.pinnedModels ?? []).filter((pinned) => pinned.providerId === provider.id).map((pinned) => getModelName(config!.modelNames, provider.id, pinned.model));
-			if (pinnedModels.length === 0) return void store.removeProvider(provider.id, provider.name);
-			openConfirmRemovalDialog(
+			const listPinnedNames = (pinnedModels: { providerId?: string; model: string }[] = []) =>
+				pinnedModels.filter((pinned) => pinned.providerId === provider.id).map((pinned) => getModelName(config!.modelNames, provider.id, pinned.model));
+			const chatModels = listPinnedNames(config?.pinnedModels);
+			const imageModels = listPinnedNames(config?.imageSettings.pinnedModels);
+			const consequences = [
+				...(chatModels.length > 0 ? [translate("removal.description", { models: chatModels.join(", ") })] : []),
+				...(imageModels.length > 0 ? [translate("removal.imageModels", { models: imageModels.join(", ") })] : []),
+			];
+			if (consequences.length === 0) return void store.removeProvider(provider.id, provider.name);
+			openConfirmDialog(
 				translate,
-				provider.name,
-				pinnedModels,
-				() => void store.removeProvider(provider.id, provider.name),
+				{
+					title: translate("removal.title", { provider: provider.name }),
+					description: consequences.join(" "),
+					confirmLabel: translate("removal.confirm"),
+				},
+				() => {
+					// The dialog closes at once, and the second click of a double click would press what lies under it.
+					rowLock.lock();
+					void store.removeProvider(provider.id, provider.name);
+				},
 				() => restoreFocus(content, { row: `provider:${provider.id}`, action: "remove" }),
 			);
 		},
 	};
 
-	const imagesView = createImagesView(imagesStore, { openProviders: () => tabs.setValue("providers"), openAddProviderDialog: openAddDialog }, sections, translator);
+	const libraryView = createLibraryView(libraryStore, { reuseImage: (details) => imagesView.fillForm(details) }, sections, translator);
+	libraryStore.subscribe(libraryView.sync);
+	const imagesView = createImagesView(
+		imagesStore,
+		{
+			openModels: () => tabs.setValue("models"),
+			openProviders: () => tabs.setValue("providers"),
+			openImageSizes: (limits, onClose) => openImageSizesDialog(translate, store, limits, onClose),
+			listTimings: () => libraryStore.getState().timings,
+		},
+		libraryView.element,
+		translator,
+	);
 	imagesStore.subscribe(imagesView.sync);
+	libraryStore.subscribe(imagesView.syncEstimate);
 
 	const restartNotice = createRestartNotice(translate, () => void store.restartRouter().then(refreshImagesByHand));
 
@@ -150,11 +208,13 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 	}
 
 	let lastDrawnKey = "";
+	let lastDrawnTab: PanelTab | undefined;
 	function draw() {
 		const state = store.getState();
 		refreshButton.disabled = state.isRefreshing;
 		restartNotice.sync(state);
 		imagesView.showPanelState(state);
+		if (state.config) libraryView.showModelNames(state.config.modelNames);
 		// Refreshing or finishing a refresh with the same data must not rebuild the rows under the pointer.
 		const drawnKey = JSON.stringify([state.config, state.catalogs, state.loadError, state.rowErrors, state.busyRowKeys, state.tab]);
 		if (drawnKey === lastDrawnKey) return;
@@ -164,7 +224,10 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 		const body = createBody(state);
 		const loading = !state.config && state.loadError === null ? [createNote(translate("panel.loading"))] : [];
 		const drawn = [...(loadError ? [loadError] : []), ...loading, ...body];
-		replaceChildrenInPlace(content, drawn);
+		const replaceContent = () => replaceChildrenInPlace(content, drawn);
+		if (state.tab === lastDrawnTab) rowLock.redraw(replaceContent);
+		else replaceContent();
+		lastDrawnTab = state.tab;
 		restoreFocus(content, focused);
 	}
 	store.subscribe(draw);
@@ -172,7 +235,7 @@ export function mountPanel(root: HTMLElement, admin: RouterAdminPort, translator
 
 	function refresh() {
 		void store.refresh();
-		if (store.getState().tab === "images") void imagesStore.refresh();
+		refreshImages();
 	}
 	refresh();
 

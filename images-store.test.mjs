@@ -18,7 +18,6 @@ function createStore(changes) {
 			return { phase: "cancelled", prompt };
 		},
 		findImagePreview: async () => ({ previewUrl: "data:," }),
-		listRecentImages: async () => [],
 		...changes,
 	};
 	return { store: createImagesStore(admin, translate), cancelledPrompts };
@@ -73,5 +72,14 @@ test("the picture being looked at goes away once the router accepts the next ima
 	await store.refresh();
 	assert.equal(store.getState().selectedPath, "/images/old.png");
 	await store.start({ prompt: "new" });
+	assert.equal(store.getState().selectedPath, null);
+});
+
+test("a picture moved to the Trash is no longer shown, and another one stays", async () => {
+	const { store } = createStore({});
+	await store.refresh();
+	store.forget(["/images/other.png"]);
+	assert.equal(store.getState().selectedPath, "/images/old.png");
+	store.forget(["/images/old.png"]);
 	assert.equal(store.getState().selectedPath, null);
 });

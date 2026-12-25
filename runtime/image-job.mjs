@@ -28,9 +28,9 @@ export function createImageJob({ generate, getNowMs = Date.now }) {
 	return {
 		getState,
 		isRunning: () => state.phase === "running",
-		start({ prompt, size, seed }) {
+		start({ prompt, size, seed, providerId, model }) {
 			if (state.phase === "running") throw new Error("another image is being made");
-			const request = { prompt, size, seed };
+			const request = { prompt, size, seed, providerId, model };
 			controller = new AbortController();
 			startedAtMs = getNowMs();
 			state = { phase: "running", ...request };

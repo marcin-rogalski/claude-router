@@ -31,6 +31,7 @@ export function getRouterPaths(homeDir) {
 		previousPlistPath: join(homeDir, "Library", "LaunchAgents", `${previousRouterLabel}.plist`),
 		logPath: join(homeDir, "Library", "Logs", "claude-router.log"),
 		providerRoutesPath: join(runtimeDir, "provider-routes.json"),
+		imageSettingsPath: join(runtimeDir, "image-settings.json"),
 		localePath: join(runtimeDir, "locale.txt"),
 		claudeSettingsPath: join(homeDir, ".claude", "settings.json"),
 	};

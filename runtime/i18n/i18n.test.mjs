@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ProviderError, providerErrorCodes } from "../providers.mjs";
+import { ProviderError, providerErrorCodes } from "../provider-error.mjs";
 import { createTranslator, dictionariesByLanguage, getLanguageFromLocale } from "./translator.mjs";
 
 const { en, pl } = dictionariesByLanguage;

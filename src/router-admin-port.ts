@@ -1,4 +1,19 @@
-import type { HaikuRoute, ImageDefaults, ImageJob, ImageRequest, NewProvider, ProviderCheck, RecentImage, RouterConfig, RouterState, UpdatedProvider } from "./protocol.ts";
+import type {
+	HaikuRoute,
+	ImageJob,
+	ImageModelRef,
+	ImagePage,
+	ImagePageRequest,
+	ImagePreview,
+	ImageRequest,
+	ImageThumbnail,
+	NamedImageSize,
+	NewProvider,
+	ProviderCheck,
+	RouterConfig,
+	RouterState,
+	UpdatedProvider,
+} from "./protocol.ts";
 
 /** What the panel asks of the router plugin's worker. Every write answers with the new config. */
 export type RouterAdminPort = {
@@ -13,15 +28,29 @@ export type RouterAdminPort = {
 	removeProvider(providerId: string): Promise<RouterConfig>;
 	setDefaultProvider(providerId: string): Promise<RouterConfig>;
 	setHaikuRoute(haikuRoute: HaikuRoute | undefined): Promise<RouterConfig>;
-	setImageDefaults(imageDefaults: ImageDefaults): Promise<RouterConfig>;
+	pinImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
+	/** Unpinning the default makes the first model left the default. */
+	unpinImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
+	setDefaultImageModel(imageModel: ImageModelRef): Promise<RouterConfig>;
+	/** Without `steps` the provider decides. */
+	setImageModelSteps(imageModel: ImageModelRef, steps: number | undefined): Promise<RouterConfig>;
+	addImageSize(imageSize: NamedImageSize): Promise<RouterConfig>;
+	updateImageSize(previousSize: string, imageSize: NamedImageSize): Promise<RouterConfig>;
+	/** Rejects for the last size. Removing the default makes the first size left the default. */
+	removeImageSize(size: string): Promise<RouterConfig>;
+	setDefaultImageSize(size: string): Promise<RouterConfig>;
 	restartRouter(): Promise<RouterConfig>;
 	getImageJob(): Promise<ImageJob>;
 	/** Rejects while another image is being made. The image goes on when the panel closes. */
 	startImageJob(request: ImageRequest): Promise<ImageJob>;
 	cancelImageJob(): Promise<ImageJob>;
-	listRecentImages(): Promise<RecentImage[]>;
+	listImages(request: ImagePageRequest): Promise<ImagePage>;
+	/** May answer for fewer paths than asked, so that the answer stays small. Ask again for the rest. */
+	listImageThumbnails(paths: string[]): Promise<ImageThumbnail[]>;
 	/** Answers null when the file is gone. */
-	findImagePreview(path: string): Promise<{ previewUrl: string } | null>;
+	findImagePreview(path: string): Promise<ImagePreview | null>;
 	showImageInFinder(path: string): Promise<void>;
 	copyImagePath(path: string): Promise<void>;
+	/** Answers with the paths of the files that could not be moved. */
+	moveImagesToTrash(paths: string[]): Promise<{ remainingPaths: string[] }>;
 };

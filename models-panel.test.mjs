@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { after } from "node:test";
 import { test } from "orca/testing";
-import { closeBrowser, eventually, runWithPanel } from "./models-panel-harness.mjs";
+import { closeBrowser, eventually, pressTwice, runWithPanel } from "./models-panel-harness.mjs";
 import { getProviderRoutes } from "./model-pins.mjs";
 
 after(closeBrowser);
@@ -52,7 +52,7 @@ async function listAvailableTitles(page) {
 test("the models tab lists pinned models, then one section per provider", async () => {
 	await runWithPanel({}, {}, async ({ page }) => {
 		await rowOf(page, muse).waitFor();
-		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
+		assert.deepEqual(await page.getByRole("heading", { level: 2 }).allTextContents(), ["Przypięte3 modele", "Modele obrazów", "oMLX2 modele", "Ollama1 model", "LM Studionie odpowiada"]);
 		assert.equal(await page.getByText("widoczne w /model").count(), 0);
 		assert.deepEqual(await listTitlesBySection(page), {
 			Przypięte: [qwen, nemo, gemma],
@@ -144,15 +144,17 @@ test("a pinned row whose provider is down shows the problem instead of the pin",
 	});
 });
 
+const noImageModelsText = "Żaden provider nie ma modelu obrazów.";
+
 test("messages on the models tab are hints, and the one below the lists keeps clear space above it", async () => {
 	const omlxModelIds = [qwenId, nemoId, museId];
 	const allPinned = omlxModelIds.map((model) => ({ providerId: "omlx", model }));
 	await runWithPanel({ providers: [], omlxModelIds, pinned: allPinned, haikuModel: undefined }, {}, async ({ page }) => {
-		const hint = page.getByRole("note");
+		const hint = page.getByRole("note").filter({ hasNotText: noImageModelsText });
 		await hint.waitFor();
 		assert.equal(await hint.innerText(), "Wszystkie modele są przypięte albo providerzy nie mają innych.");
 		assert.equal(await hint.evaluate((element) => element.classList.contains("ds-hint")), true);
-		assert.equal(await page.locator(".ds-section .ds-hint").count(), 0, "the hint sits outside the section");
+		assert.equal(await page.locator(".ds-section .ds-hint").filter({ hasNotText: noImageModelsText }).count(), 0, "the hint sits outside the section");
 		const sectionBox = await page.locator(".ds-section").last().boundingBox();
 		const hintBox = await hint.boundingBox();
 		assert.ok(hintBox.y - (sectionBox.y + sectionBox.height) >= 16, "at least 16 px between the section and the hint");
@@ -164,7 +166,7 @@ test("messages on the models tab are hints, and the one below the lists keeps cl
 	});
 	await runWithPanel({ isOllamaUp: true }, {}, async ({ page }) => {
 		await page.getByRole("button", { name: /^LM Studio/ }).click();
-		assert.equal(await page.locator(".ds-section .ds-hint").innerText(), "Przypięte modele zostają.");
+		assert.equal(await page.locator(".ds-section .ds-hint").filter({ hasNotText: noImageModelsText }).innerText(), "Przypięte modele zostają.");
 		assert.equal(await page.locator(".router-note").count(), 0, "no plain note is left on the models tab");
 	});
 });
@@ -244,6 +246,32 @@ test("pinning moves a model to the pinned list, and unpinning returns it", async
 		await pressRowAction(page, gemma, "Odepnij");
 		await eventually(() => assert.deepEqual(requests.at(-1), { name: "models.unpin", input: { model: "gemma4:31b" } }));
 		await eventually(async () => assert.ok((await listAvailableTitles(page)).includes(gemma)));
+	});
+});
+
+test("a double click on Unpin or Pin changes one chat model", async () => {
+	await runWithPanel({}, {}, async (panel) => {
+		const { page } = panel;
+		const buttonIn = (title, name) => rowOf(page, title).getByRole("button", { name });
+		await pressTwice(page, buttonIn(qwen, "Odepnij"));
+		assert.deepEqual((await listTitlesBySection(page)).Przypięte, [nemo, gemma]);
+		assert.equal(countRequests(panel, "models.unpin"), 1);
+		await pressTwice(page, buttonIn(muse, "Przypnij"));
+		assert.equal(countRequests(panel, "models.pin"), 1);
+	});
+});
+
+test("a double click on Remove takes one provider away, with or without the question", async () => {
+	const providers = ["Ollama", "LM Studio", "Zapas", "Drugi zapas"].map((name, index) => ({ kind: "compatible", name, baseUrl: `http://127.0.0.1:${11434 + index}` }));
+	await runWithPanel({ providers, pinned: [{ providerId: "compatible", model: "gemma4:31b" }], haikuModel: undefined }, {}, async (panel) => {
+		const { page } = panel;
+		await page.getByRole("tab", { name: "Providerzy" }).click();
+		await pressTwice(page, rowOf(page, "LM Studio").getByRole("button", { name: "Usuń LM Studio" }));
+		assert.equal(countRequests(panel, "providers.remove"), 1);
+		await pressRowAction(page, "Ollama", "Usuń Ollama");
+		await pressTwice(page, page.getByRole("dialog").getByRole("button", { name: "Usuń i odepnij" }));
+		assert.equal(countRequests(panel, "providers.remove"), 2);
+		assert.equal(await page.getByRole("dialog").count(), 0);
 	});
 });
 
@@ -707,6 +735,25 @@ test("removing a provider with pinned models asks first, and cancelling removes 
 		await rowOf(page, muse).waitFor();
 		assert.equal(await rowOf(page, gemma).count(), 0, "its pinned model went with it");
 	});
+});
+
+test("removing a provider names its pinned image models too, also when no chat model is pinned", async () => {
+	const imageModel = { providerId: "ollama", model: "Tiny-Painter-1.0-4bit" };
+	const imageSettings = { pinnedModels: [imageModel], defaultModel: imageModel };
+	for (const [pinned, question] of [
+		[[], "Odepnie też z obrazów: Malarz."],
+		[[{ providerId: "ollama", model: "gemma4:31b" }], "Odepnie też z /model: gemma4 31b. Odepnie też z obrazów: Malarz."],
+	]) {
+		await runWithPanel({ pinned, imageSettings, modelNames: { ollama: { [imageModel.model]: "Malarz" } } }, {}, async ({ page, paths, namesOf }) => {
+			await page.getByRole("tab", { name: "Providerzy" }).click();
+			await pressRowAction(page, "Ollama", "Usuń Ollama");
+			const dialog = page.getByRole("dialog", { name: "Usunąć Ollama?" });
+			await dialog.getByText(question, { exact: true }).waitFor();
+			assert.equal(namesOf().includes("providers.remove"), false);
+			await dialog.getByRole("button", { name: "Usuń i odepnij" }).click();
+			await eventually(() => assert.deepEqual(getProviderRoutes(paths).imageSettings.pinnedModels, []));
+		});
+	}
 });
 
 test("a provider is added through the modal: kind, name and address filled in, checked, then added", async () => {
